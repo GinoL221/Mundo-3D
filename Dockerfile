@@ -1,4 +1,4 @@
-# Production image for the Mundo-3D backend (Northflank / container hosts).
+# Production image for the Mundo-3D backend (Render Existing Image / self-managed Docker hosts).
 # Preserves the existing deploy:start pipeline (env preflight, migrations, compiled server).
 FROM node:22-bookworm-slim AS build
 
