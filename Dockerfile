@@ -32,6 +32,7 @@ FROM node:22-bookworm-slim AS runtime
 
 WORKDIR /app
 
+ENV COREPACK_HOME=/opt/corepack
 RUN corepack enable && corepack prepare pnpm@11.0.9 --activate
 
 # Retain the workspace shape because deploy:start invokes root deploy scripts,
@@ -54,4 +55,8 @@ EXPOSE 10000
 
 WORKDIR /app/backend
 
-CMD ["pnpm", "--filter", "backend", "deploy:start"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 10000) + '/health/live').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+USER node
+# Replace the shell so the signal-forwarding supervisor receives SIGTERM as PID 1.
+CMD ["/bin/sh", "-c", "node ../scripts/deploy/env-preflight.js && exec node ../scripts/deploy/migrate-and-start.js"]
