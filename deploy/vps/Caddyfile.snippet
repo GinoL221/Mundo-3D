@@ -1,0 +1,10 @@
+# Append to ~/stacks/caddy/Caddyfile only after the mundo-3d-backend container answers
+# /health/ready inside the `web` network: a site block without a running app still obtains
+# a certificate and answers 502. Then run `docker compose restart` in ~/stacks/caddy
+# (restart, not reload: the bind-mounted Caddyfile is replaced on save).
+#
+# Default reverse_proxy discards client-supplied X-Forwarded-For and sends its TCP peer,
+# which the backend trusts as its single proxy hop (backend/src/app.js).
+mundo3d-api.ginolencina.com.ar {
+	reverse_proxy mundo-3d-backend:10000
+}
