@@ -1,0 +1,11 @@
+title = "Mundo-3D"
+
+[extend]
+useDefault = true
+
+# Fake secret used by the demo sandbox tests to satisfy the 32-character minimum
+# length guard. Allowlisted by exact value only: a path-based allowlist would hide
+# every finding in those files, including a real key added later.
+[[allowlists]]
+description = "Demo sandbox test fixture secret"
+regexes = ['''^\s*prod-secret-at-least-32-chars-long-0001\s*$''']
