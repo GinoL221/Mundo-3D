@@ -1,0 +1,20 @@
+services:
+  mundo-3d-backend:
+    image: ${MUNDO3D_BACKEND_IMAGE:?Set an immutable image digest}
+    env_file: .env
+    networks: [web]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    # Share the 3.8 GiB host with Engram; reassess under real load.
+    mem_limit: 768m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # No init: tini would forward SIGTERM during potentially non-transactional
+    # migrations. The image supervisor is PID 1 and forwards server signals.
+    # read_only is omitted until pnpm/runtime write paths are verified.
+networks:
+  web:
+    external: true

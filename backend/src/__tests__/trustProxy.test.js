@@ -60,6 +60,31 @@ describe('trust proxy — proxy-aware runtime and rate limiting', () => {
     return proxyApp;
   }
 
+  it.each(['198.51.100.23', '192.0.2.10, 198.51.100.23'])(
+    'resolves the authenticated Pages client behind Caddy with XFF %s',
+    async (xff) => {
+      process.env.PROXY_SHARED_SECRET = 'valid-proxy-secret';
+      const proxyApp = express();
+      proxyApp.set('trust proxy', 1);
+      proxyApp.use(require('../infrastructure/middlewares/trustedProxyIp').default);
+      proxyApp.get('/', (req, res) => res.json({ ip: req.ip }));
+
+      for (const [secret, expected] of [
+        ['valid-proxy-secret', '203.0.113.7'],
+        ['wrong-secret', '198.51.100.23'],
+        [undefined, '198.51.100.23'],
+      ]) {
+        let call = request(proxyApp)
+          .get('/')
+          .set('X-Forwarded-For', xff)
+          .set('X-Forwarded-Client-IP', '203.0.113.7');
+        if (secret) call = call.set('X-Proxy-Secret', secret);
+        const response = await call;
+        expect(response.body.ip).toBe(expected);
+      }
+    },
+  );
+
   it('the exported production app trusts exactly one proxy hop', () => {
     expect(app.get('trust proxy')).toBe(1);
   });

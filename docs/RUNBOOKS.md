@@ -207,9 +207,13 @@ Use the root `Dockerfile` when deploying as a container image (Render **New → 
    docker push docker.io/<user>/mundo-3d-backend:<immutable-tag>
    ```
 
-   The image sets `NODE_ENV=production`, `RUN_COMPILED=true`, `PORT=10000`, copies `patches/`, `backend/openapi.json`, `backend/dist`, `backend/src/database`, and `scripts/deploy`, and runs `pnpm --filter backend deploy:start` (`env-preflight && migrate-and-start`).
+   The image sets `NODE_ENV=production`, `RUN_COMPILED=true`, `PORT=10000`, copies `patches/`, `backend/openapi.json`, `backend/dist`, `backend/src/database`, and `scripts/deploy`, and runs preflight followed by `migrate-and-start` as the non-root `node` user. The shell executes the supervisor as PID 1 so it receives termination signals and forwards them to its child process group. Docker's `/health/live` check allows 60 seconds for startup; Render's readiness check remains separate. Production storage drivers use remote storage or disable uploads, so no `/app` upload directory needs write access.
 2. Leave Render's command/entrypoint unset and configure health check `/health/ready`.
 3. Provide the same environment variables listed in step 4 above in the Render dashboard (`PUBLIC_API_URL` is not needed by the backend container).
+
+### Self-managed VPS alternative — Docker + Caddy (`deploy/vps/`)
+
+The same image runs on a self-managed Docker host behind an existing Caddy reverse proxy: no published ports, shared external `web` network, pinned image digest, and a rehearsal-safe environment template. Setup, updates, rollback and the single-host demo sandbox rule live in [`deploy/vps/README.md`](../deploy/vps/README.md). Point Cloudflare Pages' `BACKEND_API_URL` at the VPS hostname only after its smoke test passes.
 
 ### 5. Cloudflare Pages — frontend & `/api/*` proxy
 
