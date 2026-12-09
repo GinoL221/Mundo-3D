@@ -69,7 +69,7 @@ Output hash: `sha256:5c9a844d9d3a15a5c84ae9512067b0b2dd760c88f629e3b8cf6b4c4d9c7
 Command: `pnpm run test:integration` (`DB_HOST=127.0.0.1 DB_USER=root DB_PASS=""`)
 
 **E2E (Playwright/Chromium)**: ✅ 16/16 passed, exit 0
-Command: `pnpm run test:e2e` (`DB_HOST=127.0.0.1 DB_USER=root DB_PASS="" SESSION_SECRET=ci_test_secret_key_9876543210`)
+Command: `pnpm run test:e2e` (`DB_HOST=127.0.0.1 DB_USER=root DB_PASS="" SESSION_SECRET=[REDACTED]`)
 
 **Independent GitHub Actions confirmation (PR #47, run 30500382380)**: ✅ all 4 jobs `pass` — `Quality` (52s), `Real-DB integration tests` (56s), `End-to-end (Playwright)` (2m3s), `Verification gate` (2s) — retrieved directly via `gh pr checks 47` and `gh run view --job 90738862235 --log`, independent of the implementing agent's or the user's report. The `Verification gate` job log shows the exact executed conditional: `quality: success`, `integration: success`, `e2e: success` → `"All mandatory checks succeeded."`, proving the success branch of the fail-closed `needs`+`if: always()` gate ran with real GitHub Actions job-result semantics, not just static YAML.
 
