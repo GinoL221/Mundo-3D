@@ -25,6 +25,8 @@ module.exports = {
     // `Number(undefined)` NaN never reaches the driver; omit the key otherwise.
     ...(process.env.DB_PORT ? { port: Number(process.env.DB_PORT) } : {}),
     dialect: 'mysql',
+    // Sequelize logs every SQL statement through console.log by default.
+    logging: false,
     // Enforce TLS with CA verification against the managed DB, but only when a
     // CA is actually supplied — env-preflight requires DB_CA_CERT before the
     // app is allowed to start in production, so this stays declarative rather
