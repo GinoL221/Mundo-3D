@@ -1,6 +1,12 @@
 # Runbooks
 
-Operational procedures for Mundo-3D's backend. These cover the application's own behavior (boot sequence, health checks, shutdown, migrations, secrets), CI triage, the platform-agnostic deploy pipeline scripts (see "Deploy Pipeline" below), and the verified cardless free-tier hosting stack — Cloudflare Pages + Render Free + TiDB Cloud Starter + Brevo + Supabase Storage S3, described by `render.yaml` and covered end to end in "Platform bring-up" below.
+Operational procedures for Mundo-3D's backend, deploy pipeline and hosting stack.
+
+## Current production topology
+
+Cloudflare Pages serves the frontend and proxies `/api/*` to `https://mundo3d-api.ginolencina.com.ar` → Caddy on the VPS → the backend container. TiDB, Brevo and Supabase Storage remain unchanged. Render Free is suspended and retained only as a fallback; when resumed, it builds from GitHub and auto-deploys on every main commit.
+
+For fallback, resume Render, disable the VPS sandbox before enabling it on Render (never run both schedulers), restore Pages `BACKEND_API_URL=https://mundo-3d-backend.onrender.com`, and redeploy Pages. The Render bring-up and sandbox sections below are historical/fallback procedures, not the current production topology.
 
 ## Reading logs
 
@@ -213,7 +219,7 @@ Use the root `Dockerfile` when deploying as a container image (Render **New → 
 
 ### Self-managed VPS alternative — Docker + Caddy (`deploy/vps/`)
 
-The same image runs on a self-managed Docker host behind an existing Caddy reverse proxy: no published ports, shared external `web` network, pinned image digest, and a rehearsal-safe environment template. Setup, updates, rollback and the single-host demo sandbox rule live in [`deploy/vps/README.md`](../deploy/vps/README.md). Point Cloudflare Pages' `BACKEND_API_URL` at the VPS hostname only after its smoke test passes.
+The same image runs on a self-managed Docker host behind an existing Caddy reverse proxy: no published ports, shared external `web` network, pinned image digest, and a rehearsal-safe environment template. Setup, updates, rollback and the single-host demo sandbox rule live in [`deploy/vps/README.md`](../deploy/vps/README.md). Cloudflare Pages currently points `BACKEND_API_URL` at the VPS hostname.
 
 ### 5. Cloudflare Pages — frontend & `/api/*` proxy
 

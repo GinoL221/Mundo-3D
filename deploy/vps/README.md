@@ -5,11 +5,11 @@ external Docker network `web`. The backend publishes no ports; Caddy reaches it 
 `mundo-3d-backend:10000`. The database, object storage and mail stay on their managed
 services, and Cloudflare Pages keeps proxying `/api/*` through `BACKEND_API_URL`.
 
-| File | Purpose |
-| --- | --- |
-| `compose.yaml` | Backend service: pinned image, `.env`, `web` network, 30s stop grace, 768 MiB limit, log rotation. |
-| `backend.env.template` | Every runtime variable with placeholders. Copy to `.env` on the VPS. |
-| `Caddyfile.snippet` | Site block for `mundo3d-api.ginolencina.com.ar`. |
+| File                   | Purpose                                                                                            |
+| ---------------------- | -------------------------------------------------------------------------------------------------- |
+| `compose.yaml`         | Backend service: pinned image, `.env`, `web` network, 30s stop grace, 768 MiB limit, log rotation. |
+| `backend.env.template` | Every runtime variable with placeholders. Copy to `.env` on the VPS.                               |
+| `Caddyfile.snippet`    | Site block for `mundo3d-api.ginolencina.com.ar`.                                                   |
 
 ## First start
 
@@ -27,6 +27,12 @@ services, and Cloudflare Pages keeps proxying `/api/*` through `BACKEND_API_URL`
    run `docker compose restart` in `~/stacks/caddy`, and smoke test from the workstation:
    `SMOKE_TEST_BASE_URL=https://mundo3d-api.ginolencina.com.ar pnpm --filter backend deploy:smoke-test`.
 
+## Editing .env
+
+Do not re-run `cp` over an existing `.env`; edit it in place. Quote multi-line PEMs
+with double quotes, and validate with `docker compose config` before `docker compose up`.
+Stop the container if it enters a crash loop: each restart re-runs migrations.
+
 ## Updates and rollback
 
 Publish a new immutable image, change `MUNDO3D_BACKEND_IMAGE` in `.env` to its digest and run
@@ -38,7 +44,7 @@ the older code (expand/contract, see `docs/RUNBOOKS.md`).
 
 Never run the sandbox scheduler on two hosts against the same slots. To move it: set
 `DEMO_SANDBOX_ENABLED=false` on the old host, wait until that deploy is live, then enable it
-here. Use `DEMO_SANDBOX_RECOVER_ON_BOOT=true` only while this VPS is the single instance.
+here. Use `DEMO_SANDBOX_RECOVER_ON_BOOT=true` only while this VPS is the single instance; once it is the sole instance, it is safe to enable.
 
 ## Shutdown
 
