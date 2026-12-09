@@ -53,9 +53,12 @@ function run() {
     // The negative pid targets the whole group, so the grandchild is signalled
     // directly rather than through pnpm. index.js's shutdown is idempotent, so
     // also receiving pnpm's own relayed signal is harmless.
+    // Set only once a shutdown signal was actually delivered to the group.
+    let forwardedSignal = null;
     const forward = (signal) => () => {
       try {
         process.kill(-child.pid, signal);
+        forwardedSignal = signal;
       } catch {
         // The group is already gone — there is nothing left to signal.
       }
@@ -68,7 +71,11 @@ function run() {
     child.on('exit', (code, signal) => {
       process.off('SIGTERM', onSigterm);
       process.off('SIGINT', onSigint);
-      resolve(exitCodeFrom(code, signal));
+      // pnpm exits 1 ("Command failed with signal") after a drained server it
+      // was told to stop; a shutdown this supervisor delivered is a clean stop.
+      const cleanStop =
+        forwardedSignal !== null && (code === 0 || code === 1 || signal === forwardedSignal);
+      resolve(cleanStop ? 0 : exitCodeFrom(code, signal));
     });
   });
 }

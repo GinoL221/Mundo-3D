@@ -119,6 +119,42 @@ test('forwards SIGINT to the whole start process group while it is active', asyn
   assert.deepEqual(killMock.mock.calls[0].arguments, [-child.pid, 'SIGINT']);
 });
 
+// pnpm reports a forwarded SIGTERM as `Command failed with signal "SIGTERM"`
+// and exits 1 even though the server drained cleanly. A shutdown this
+// supervisor initiated and delivered is a clean stop, not a failed deploy.
+for (const [label, exitArgs] of [
+  ['exit code 1 from pnpm', [1, null]],
+  ['the forwarded signal', [null, 'SIGTERM']],
+]) {
+  test(`a forwarded SIGTERM followed by ${label} reports a clean exit`, async () => {
+    mock.method(childProcess, 'spawnSync', () => ({ status: 0 }));
+    const child = fakeSpawnedChild();
+    mock.method(childProcess, 'spawn', () => child);
+    mock.method(process, 'kill', () => true);
+
+    const { run } = require('./migrate-and-start');
+    const resultPromise = run();
+    process.emit('SIGTERM');
+    child.emit('exit', ...exitArgs);
+
+    assert.equal(await resultPromise, 0);
+  });
+}
+
+test('a forwarded SIGTERM does not hide an unrelated child failure code', async () => {
+  mock.method(childProcess, 'spawnSync', () => ({ status: 0 }));
+  const child = fakeSpawnedChild();
+  mock.method(childProcess, 'spawn', () => child);
+  mock.method(process, 'kill', () => true);
+
+  const { run } = require('./migrate-and-start');
+  const resultPromise = run();
+  process.emit('SIGTERM');
+  child.emit('exit', 2, null);
+
+  assert.equal(await resultPromise, 2);
+});
+
 test('a signal arriving after the group is already gone is swallowed', async () => {
   mock.method(childProcess, 'spawnSync', () => ({ status: 0 }));
   const child = fakeSpawnedChild();
