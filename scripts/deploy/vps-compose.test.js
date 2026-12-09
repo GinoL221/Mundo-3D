@@ -34,6 +34,15 @@ test('environment template covers required keys with placeholders and rehearsal-
   }
 });
 
+test('template documents optional sandbox fallbacks and sender requirements', () => {
+  const text = read('backend.env.template');
+  for (const suffix of ['HOST', 'PORT', 'CA_CERT']) {
+    assert.match(text, new RegExp(`#.*DEMO_SANDBOX_DB_${suffix}.*DB_${suffix}`));
+  }
+  assert.match(text, /#.*MAIL_FROM.*verified sender email/);
+  assert.match(text, /#.*DELETE.*unused/);
+});
+
 test('Caddy snippet proxies the agreed hostname to the backend container port', () => {
   const text = read('Caddyfile.snippet');
   assert.match(text, /^mundo3d-api\.ginolencina\.com\.ar \{$/m);

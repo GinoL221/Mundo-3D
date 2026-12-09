@@ -73,7 +73,7 @@ Delivery priority: Buyer interaction first, public STAFF interaction second, and
 - Orders and order history (simulated checkout; no payment processing).
 - Informational pages: about, FAQ, help, step-by-step, terms, privacy.
 - Hybrid custom commission request intake (`/help#encargos`): visitors can submit without an account (collecting name, email, optional phone, idea, and optional catalog-product association), while authenticated buyers (`USER`) automatically bind their server-verified account and can inspect their active submissions in `/my-commissions` (`Mis encargos`, backed by `GET /api/custom-commission-requests/mine` and `GET /api/demo/custom-commission-requests/mine`). Requests are available for `STAFF`/`ADMIN` review in `/admin/commission-requests` and expire after 30 days; physical purge runs hourly while the backend is active or at its next startup. No automated contact or transaction is implied.
-- Deployment stack and container configuration: `render.yaml`, `Dockerfile`, Cloudflare Pages `/api/*` reverse proxy (`frontend/functions/api/[[path]].ts`), R2/Cloudinary storage drivers (`STORAGE_DRIVER`), and operational runbooks (`docs/RUNBOOKS.md`).
+- Deployment stack and container configuration: self-managed VPS backend (Docker + Caddy), Cloudflare Pages `/api/*` reverse proxy (`frontend/functions/api/[[path]].ts`), R2/Cloudinary storage drivers (`STORAGE_DRIVER`), and operational runbooks (`docs/RUNBOOKS.md`).
 - Light/dark theme.
 
 Public live deployment and operational verification of the visitor-isolated demo remain assessed separately from repository implementation.
@@ -112,7 +112,7 @@ Public live deployment and operational verification of the visitor-isolated demo
 
 - Real product imagery for the 17 seeded catalogue items, under `frontend/public/img/products/`.
 - A verifiable engineering trail: `odd/tasks/` (current per-feature requirements, decisions, and verification evidence), the frozen `openspec/` archive (specifications and closed change cycles through September 2026; some describe the earlier visual identity), and tests across unit, real-database, and Playwright tiers. Current execution results belong in verification records, not in a fixed test-count claim here.
-- `README.md` documents setup, architecture, and testing strategy; `docs/RUNBOOKS.md` documents the free-tier deployment stack and operational checks.
+- `README.md` documents setup, architecture, and testing strategy; `docs/RUNBOOKS.md` documents the VPS deployment stack, Render fallback, and operational checks.
 
 **Absences that must not be fabricated:** no customers, no testimonials, no sales figures, no press, no case studies, no pricing tiers, no delivery guarantees, no payment processing. Prices exist on catalogue items as seed data only.
 
