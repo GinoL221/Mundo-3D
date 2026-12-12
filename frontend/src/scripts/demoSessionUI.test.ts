@@ -59,6 +59,7 @@ function setupDom(initialCookie = '') {
   const noticeTitle = new FakeEl(false);
   const noticeText = new FakeEl(false);
   const retryBtn = new FakeEl(true);
+  const catalogLink = new FakeEl(true);
   const dismissBtn = new FakeEl(false);
   const entryBtn = new FakeEl(true);
 
@@ -76,9 +77,14 @@ function setupDom(initialCookie = '') {
     ['demo-notice-title', noticeTitle],
     ['demo-notice-text', noticeText],
     ['demo-notice-retry', retryBtn],
+    ['demo-notice-catalog', catalogLink],
     ['demo-notice-dismiss', dismissBtn],
   ]);
+  const docEvents = new EventTarget();
   const doc = {
+    visibilityState: 'visible',
+    addEventListener: docEvents.addEventListener.bind(docEvents),
+    removeEventListener: docEvents.removeEventListener.bind(docEvents),
     get cookie() {
       return [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
     },
@@ -126,6 +132,8 @@ function setupDom(initialCookie = '') {
   return {
     doc,
     win,
+    docEvents,
+    catalogLink,
     bar,
     roleBadge,
     roleControls,
@@ -154,6 +162,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 
 describe('initializeDemoSessionUI', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -204,6 +213,7 @@ describe('initializeDemoSessionUI', () => {
     expect(dom.noticeWrap.hidden).toBe(false);
     expect(dom.noticeTitle.textContent).toContain('ocupadas');
     expect(dom.retryBtn.hidden).toBe(false);
+    expect(dom.catalogLink.hidden).toBe(false);
 
     dom.retryBtn.click();
     await flush();
@@ -211,6 +221,34 @@ describe('initializeDemoSessionUI', () => {
     expect(dom.roleBadge.textContent).toBe('Comprador');
     expect(dom.entryBtn.hidden).toBe(true);
     cleanup();
+  });
+
+  it('renews a visible demo every minute, pauses while hidden, and resumes on return', async () => {
+    vi.useFakeTimers();
+    const dom = setupDom(`${DEMO_CSRF_COOKIE_NAME}=demo.sig`);
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(buyerSession)));
+    vi.stubGlobal('fetch', fetchMock);
+    const cleanup = initializeDemoSessionUI(dom.doc, dom.win, { reloadOnTransition: false });
+    try {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      Object.defineProperty(dom.doc, 'visibilityState', { value: 'hidden', configurable: true });
+      dom.docEvents.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      Object.defineProperty(dom.doc, 'visibilityState', { value: 'visible', configurable: true });
+      dom.docEvents.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      const restored = Object.assign(new Event('pageshow'), { persisted: true });
+      dom.win.dispatchEvent(restored);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally {
+      dom.exitBtn.click();
+      await vi.advanceTimersByTimeAsync(0);
+      cleanup();
+    }
   });
 
   it('switches Buyer <-> STAFF via segmented controls and redirects off /admin when returning to Buyer', async () => {

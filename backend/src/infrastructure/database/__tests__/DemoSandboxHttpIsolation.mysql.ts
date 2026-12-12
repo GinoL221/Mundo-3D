@@ -90,13 +90,13 @@ function readConfig() {
   return { passwords: passwords as string[], uuid };
 }
 
-function adminConn(password: string, database = ''): Sequelize {
+function adminConn(password: string, database = '', poolMax = 1): Sequelize {
   const conn = new Sequelize(database, 'root', password, {
     dialect: 'mysql',
     host: '127.0.0.1',
     port: PORT,
     logging: false,
-    pool: { min: 0, max: 1 },
+    pool: { min: 0, max: poolMax },
     retry: { max: 0 },
   });
   opened.push(conn);
@@ -158,7 +158,7 @@ beforeAll(async () => {
   for (const dbName of [CONTROL_DB, ...SLOT_DBS]) {
     await root.query(`CREATE DATABASE \`${dbName}\``);
   }
-  controlDb = adminConn(passwords[0], CONTROL_DB);
+  controlDb = adminConn(passwords[0], CONTROL_DB, 2);
   await CONTROL_MIGRATION.up({ context: controlDb.getQueryInterface() });
 
   for (const [index, dbName] of SLOT_DBS.entries()) {
@@ -605,5 +605,84 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
 
     const sesB = await send('get', '/api/demo/session', { ck: `${A}=${visitorB.auth}` });
     expect(sesB.status).toBe(200);
+  }, 30_000);
+
+  it('renews a lease, expires it after four minutes and only reassigns a verified reset slot', async () => {
+    const allocate = (ip: string) => send('post', '/api/demo/session', { ip });
+    // The previous case left B leased and reset A. Synchronize both HTTP requests
+    // before entering the real control-plane repository, whose pool has two connections.
+    const claim = slotRepo.claimAvailableSlot.bind(slotRepo);
+    let count = 0;
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = jest.spyOn(slotRepo, 'claimAvailableSlot').mockImplementation(async (...args) => {
+      if (++count === 2) release();
+      await barrier;
+      return claim(...args);
+    });
+    let attempts;
+    try {
+      attempts = await Promise.all([allocate('198.51.100.31'), allocate('198.51.100.32')]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(attempts.map((res) => res.status).sort()).toEqual([201, 503]);
+    const created = attempts.find((res) => res.status === 201)!;
+    const rejected = attempts.find((res) => res.status === 503)!;
+    expect(rejected.body.code).toBe('DEMO_SANDBOX_BUSY');
+    expect(rejected.headers['retry-after']).toBe('30');
+    const cookies = parseCk(created.headers['set-cookie']);
+    const auth = { ck: [`${A}=${cookies[A]}`, `${C}=${cookies[C]}`], csrf: cookies[C] };
+    const lease = ses.verifyDemoSandboxAccessToken(cookies[A], SANDBOX_SECRET)!;
+    try {
+      expect(lease.slotId).toBe(visitorA.slotId);
+      const initial = Date.parse(String(created.body.lease.idleExpiresAt));
+      const allocatedAt = Date.parse(String(created.body.lease.allocatedAt));
+      const absolute = Date.parse(String(created.body.lease.absoluteExpiresAt));
+      expect(initial - allocatedAt).toBe(240_000);
+      expect(absolute - allocatedAt).toBe(2_700_000);
+      const before = Date.now();
+      const heartbeat = await send('get', '/api/demo/session', auth);
+      const after = Date.now();
+      expect(heartbeat.status).toBe(200);
+      const renewed = Date.parse(String(heartbeat.body.lease.idleExpiresAt));
+      expect(renewed).toBeGreaterThan(initial);
+      expect(renewed - before).toBeGreaterThanOrEqual(240_000);
+      expect(renewed - after).toBeLessThanOrEqual(240_000);
+      expect(Date.parse(String(heartbeat.body.lease.absoluteExpiresAt))).toBe(absolute);
+      expect(
+        (await slotRepo.expireDueLeases(new Date(renewed - 1))).map((slot) => slot.id),
+      ).not.toContain(lease.slotId);
+      expect((await slotRepo.expireDueLeases(new Date(renewed))).map((slot) => slot.id)).toContain(
+        lease.slotId,
+      );
+      expect((await send('get', '/api/demo/session', auth)).status).toBe(401);
+      expect((await allocate('198.51.100.33')).status).toBe(503);
+      const reset = new ResetDemoSandboxSlotUseCase(
+        slotRepo,
+        resetAdapter,
+        { now: () => new Date(renewed) },
+        { next: () => crypto.randomUUID() },
+      );
+      await expect(reset.execute(lease.slotId, lease.leaseId)).resolves.toBe('available');
+      const replacement = await openVisitor('198.51.100.34');
+      try {
+        expect(replacement.slotId).toBe(lease.slotId);
+        expect(replacement.leaseId).not.toBe(lease.leaseId);
+      } finally {
+        await send('delete', '/api/demo/session', {
+          ck: [`${A}=${replacement.auth}`, `${C}=${replacement.csrf}`],
+          csrf: replacement.csrf,
+        });
+      }
+    } finally {
+      await send('delete', '/api/demo/session', auth);
+      await send('delete', '/api/demo/session', {
+        ck: [`${A}=${visitorB.auth}`, `${C}=${visitorB.csrf}`],
+        csrf: visitorB.csrf,
+      });
+    }
   }, 30_000);
 });

@@ -78,6 +78,9 @@ export function initializeDemoSessionUI(
   let demoAvailable = false;
   let starting = false;
   let switchingRole = false;
+  let exiting = false;
+  let heartbeating = false;
+  let active = true;
   let syncVersion = 0;
 
   const handleTransitionReload = (redirectHome = false): void => {
@@ -120,10 +123,11 @@ export function initializeDemoSessionUI(
   };
 
   const handleRoleSwitch = async (targetRole: DemoRole): Promise<void> => {
-    if (switchingRole) return;
+    if (switchingRole || exiting) return;
     const current = getDemoSession();
     if (!current || current.role === targetRole) return;
     switchingRole = true;
+    syncVersion += 1;
     hideDemoNotice(els);
     setDemoRoleSwitchBusy(els, true);
     try {
@@ -151,6 +155,8 @@ export function initializeDemoSessionUI(
   };
 
   const handleExit = async (): Promise<void> => {
+    if (exiting || switchingRole) return;
+    exiting = true;
     if (els.exitBtn) {
       els.exitBtn.disabled = true;
       els.exitBtn.setAttribute('aria-busy', 'true');
@@ -165,6 +171,7 @@ export function initializeDemoSessionUI(
       window.dispatchEvent(new Event('session-changed'));
       handleTransitionReload(isDemoProtectedPath(window.location?.pathname ?? '/'));
     } finally {
+      exiting = false;
       if (els.exitBtn) {
         els.exitBtn.disabled = false;
         els.exitBtn.removeAttribute('aria-busy');
@@ -289,10 +296,40 @@ export function initializeDemoSessionUI(
     renderDemoBar(document, els, null, demoAvailable);
   })();
 
-  let active = true;
+  const heartbeat = async (): Promise<void> => {
+    if (
+      !active ||
+      heartbeating ||
+      starting ||
+      switchingRole ||
+      exiting ||
+      document.visibilityState !== 'visible' ||
+      !isDemoSessionActive()
+    )
+      return;
+    heartbeating = true;
+    try {
+      await hydrateDemoSession();
+    } finally {
+      heartbeating = false;
+    }
+  };
+  const onVisibilityChange = (): void => {
+    void heartbeat();
+  };
+  const onPageShow = (event: PageTransitionEvent): void => {
+    if (event.persisted) void heartbeat();
+  };
+  const heartbeatTimer = globalThis.setInterval(onVisibilityChange, 60_000);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('pageshow', onPageShow);
+
   const cleanup = (): void => {
     if (!active) return;
     active = false;
+    globalThis.clearInterval(heartbeatTimer);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('pageshow', onPageShow);
     for (const btn of entries) btn.removeEventListener('click', onEntryClick);
     els.retryBtn?.removeEventListener('click', onEntryClick);
     els.buyerBtn?.removeEventListener('click', onBuyerRoleClick);
