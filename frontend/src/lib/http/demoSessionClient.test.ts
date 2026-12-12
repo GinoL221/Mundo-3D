@@ -164,6 +164,65 @@ describe('demoSessionClient', () => {
     expect(events.map((event) => event.detail.reason)).toEqual(['ended']);
   });
 
+  it.each(['exit', 'role'] as const)(
+    'cancels a stalled refresh before %s sends its request',
+    async (action) => {
+      vi.useFakeTimers();
+      const { cookies, store, events } = stubEnv(`${DEMO_CSRF_COOKIE_NAME}=demo.tok`);
+      store.set(DEMO_STORAGE_KEY, JSON.stringify(buyerSession));
+      const staffSession = { ...buyerSession, role: 'STAFF' };
+      const requests: string[] = [];
+      let releaseRefresh!: (response: Response) => void;
+      const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+        if (requests.length === 0) {
+          requests.push('refresh');
+          return new Promise<Response>((resolve, reject) => {
+            releaseRefresh = resolve;
+            init?.signal?.addEventListener(
+              'abort',
+              () => {
+                requests.push('abort');
+                reject(new DOMException('Aborted', 'AbortError'));
+              },
+              { once: true },
+            );
+          });
+        }
+        requests.push(init?.method ?? 'GET');
+        return Promise.resolve(
+          action === 'exit'
+            ? new Response(null, { status: 204 })
+            : new Response(JSON.stringify(staffSession), { status: 200 }),
+        );
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const refresh = ensureDemoRefreshed();
+      const transition = action === 'exit' ? endDemoSession() : switchDemoRole('STAFF');
+      try {
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(requests).toEqual(['refresh']);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(requests).toEqual(['refresh', 'abort', action === 'exit' ? 'DELETE' : 'POST']);
+        await expect(refresh).resolves.toBe(false);
+        if (action === 'exit') {
+          await expect(transition).resolves.toBeUndefined();
+          expect(cookies.has(DEMO_CSRF_COOKIE_NAME)).toBe(false);
+          expect(store.has(DEMO_STORAGE_KEY)).toBe(false);
+          expect(events.map((event) => event.detail.reason)).toEqual(['ended']);
+        } else {
+          await expect(transition).resolves.toEqual({ ok: true, session: staffSession });
+          expect(cookies.get(DEMO_CSRF_COOKIE_NAME)).toBe('demo.tok');
+          expect(store.get(DEMO_STORAGE_KEY)).toBe(JSON.stringify(staffSession));
+          expect(events.map((event) => event.detail.reason)).toEqual(['role-changed']);
+        }
+      } finally {
+        releaseRefresh(new Response(null, { status: 503 }));
+        await Promise.all([refresh, transition]);
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it('deduplicates concurrent demo refreshes via single-flight POST /api/demo/session/refresh', async () => {
     stubEnv(`${DEMO_CSRF_COOKIE_NAME}=demo.tok`);
     let resolveFetch!: (res: Response) => void;

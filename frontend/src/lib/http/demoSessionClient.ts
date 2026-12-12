@@ -29,6 +29,7 @@ export type HydrateDemoSessionResult =
   | { status: 'error' };
 
 type DemoRefreshResult = 'refreshed' | 'rejected' | 'transient';
+const DEMO_REFRESH_TIMEOUT_MS = 10_000;
 let demoRefreshInFlight: Promise<DemoRefreshResult> | null = null;
 let hydrationVersion = 0;
 let demoHydrateInFlight: Promise<HydrateDemoSessionResult> | null = null;
@@ -36,24 +37,29 @@ let demoHydrateInFlight: Promise<HydrateDemoSessionResult> | null = null;
 function refreshDemoSession(): Promise<DemoRefreshResult> {
   if (demoRefreshInFlight) return demoRefreshInFlight;
   const version = hydrationVersion;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), DEMO_REFRESH_TIMEOUT_MS);
   demoRefreshInFlight = (async (): Promise<DemoRefreshResult> => {
     try {
       const res = await fetch(`${API_URL}/api/demo/session/refresh`, {
         method: 'POST',
         credentials: 'include',
+        signal: controller.signal,
       });
       if (!res.ok) return res.status === 401 || res.status === 403 ? 'rejected' : 'transient';
       try {
         const body: unknown = await res.json();
         if (version === hydrationVersion && isValidDemoSession(body)) persistDemoSession(body);
       } catch {
-        // Refresh succeeded even if body is empty in a test stub.
+        if (controller.signal.aborted) return 'transient';
+        // A successful response may not have a usable session body.
       }
       return 'refreshed';
     } catch {
       return 'transient';
     }
   })().finally(() => {
+    clearTimeout(timeout);
     demoRefreshInFlight = null;
   });
   return demoRefreshInFlight;
@@ -63,7 +69,7 @@ export async function ensureDemoRefreshed(): Promise<boolean> {
   return (await refreshDemoSession()) === 'refreshed';
 }
 
-// A refresh already sent can set cookies. Let it settle before a role change or exit.
+// A refresh can set cookies. Wait for completion or cancellation before the next mutation.
 function invalidateHydration(): Promise<DemoRefreshResult> | null {
   hydrationVersion += 1;
   return demoRefreshInFlight;
