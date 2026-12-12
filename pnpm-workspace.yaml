@@ -81,6 +81,13 @@ overrides:
   ip-address: ^10.7.1
   sharp: ^0.35.5
   svgo: ^4.0.2
+  # SVGO 4.1.0 still uses css-what 7. Keep both selector paths on the
+  # patched parser (>=8.1.0) and align css-select with its supported parser major.
+  'svgo@4.1.0>css-select': 7.0.0
+  'svgo@4.1.0>css-what': 8.1.0
+  'css-select@7.0.0>css-what': 8.1.0
+  # Patch the existing development-tooling cross-spawn 7.x line in range.
+  cross-spawn@7: 7.1.2
   uuid: ^11.1.1
   body-parser: 1.20.9
   devalue: ^5.9.3
