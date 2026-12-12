@@ -28,31 +28,44 @@ export type HydrateDemoSessionResult =
   | { status: 'disabled' }
   | { status: 'error' };
 
-let demoRefreshInFlight: Promise<boolean> | null = null;
+type DemoRefreshResult = 'refreshed' | 'rejected' | 'transient';
+let demoRefreshInFlight: Promise<DemoRefreshResult> | null = null;
+let hydrationVersion = 0;
 let demoHydrateInFlight: Promise<HydrateDemoSessionResult> | null = null;
 
-export function ensureDemoRefreshed(): Promise<boolean> {
+function refreshDemoSession(): Promise<DemoRefreshResult> {
   if (demoRefreshInFlight) return demoRefreshInFlight;
-  demoRefreshInFlight = (async () => {
+  const version = hydrationVersion;
+  demoRefreshInFlight = (async (): Promise<DemoRefreshResult> => {
     try {
       const res = await fetch(`${API_URL}/api/demo/session/refresh`, {
         method: 'POST',
         credentials: 'include',
       });
-      if (!res.ok) return false;
+      if (!res.ok) return res.status === 401 || res.status === 403 ? 'rejected' : 'transient';
       try {
         const body: unknown = await res.json();
-        if (isValidDemoSession(body)) persistDemoSession(body);
+        if (version === hydrationVersion && isValidDemoSession(body)) persistDemoSession(body);
       } catch {
         // Refresh succeeded even if body is empty in a test stub.
       }
-      return true;
+      return 'refreshed';
     } catch {
-      return false;
+      return 'transient';
     }
   })().finally(() => {
     demoRefreshInFlight = null;
   });
+  return demoRefreshInFlight;
+}
+
+export async function ensureDemoRefreshed(): Promise<boolean> {
+  return (await refreshDemoSession()) === 'refreshed';
+}
+
+// A refresh already sent can set cookies. Let it settle before a role change or exit.
+function invalidateHydration(): Promise<DemoRefreshResult> | null {
+  hydrationVersion += 1;
   return demoRefreshInFlight;
 }
 
@@ -75,6 +88,15 @@ export async function startDemoSession(): Promise<StartDemoSessionResult> {
     });
     if (res.status === 404) return { ok: false, reason: 'disabled' };
     if (res.status === 503) {
+      const body: unknown = await res.json();
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        !('code' in body) ||
+        body.code !== 'DEMO_SANDBOX_BUSY'
+      ) {
+        return { ok: false, reason: 'error' };
+      }
       const retryRaw = Number.parseInt(res.headers.get('Retry-After') ?? '', 10);
       const retryAfterSeconds = Number.isFinite(retryRaw) && retryRaw > 0 ? retryRaw : 30;
       return { ok: false, reason: 'busy', retryAfterSeconds };
@@ -91,14 +113,19 @@ export async function startDemoSession(): Promise<StartDemoSessionResult> {
 }
 
 async function fetchHydrateDemoSession(): Promise<HydrateDemoSessionResult> {
+  const version = hydrationVersion;
+  const stale = () => version !== hydrationVersion;
   try {
     let res = await fetch(`${API_URL}/api/demo/session`, {
       method: 'GET',
       credentials: 'include',
     });
+    if (stale()) return { status: 'inactive' };
     if (res.status === 401) {
-      const refreshed = await ensureDemoRefreshed();
-      if (!refreshed) {
+      const refresh = await refreshDemoSession();
+      if (stale()) return { status: 'inactive' };
+      if (refresh === 'transient') return { status: 'error' };
+      if (refresh === 'rejected') {
         clearDemoSession('expired');
         return { status: 'expired' };
       }
@@ -107,6 +134,7 @@ async function fetchHydrateDemoSession(): Promise<HydrateDemoSessionResult> {
         credentials: 'include',
       });
     }
+    if (stale()) return { status: 'inactive' };
     if (res.status === 404) {
       clearDemoSession('disabled');
       return { status: 'disabled' };
@@ -115,10 +143,10 @@ async function fetchHydrateDemoSession(): Promise<HydrateDemoSessionResult> {
       clearDemoSession('expired');
       return { status: 'expired' };
     }
-    if (res.status >= 500) return { status: 'error' };
+    if (res.status === 429 || res.status >= 500) return { status: 'error' };
     if (!res.ok) return { status: 'inactive' };
     const body: unknown = await res.json();
-    if (!isValidDemoSession(body)) return { status: 'inactive' };
+    if (stale() || !isValidDemoSession(body)) return { status: 'inactive' };
     if (!readDemoCsrfToken()) return { status: 'inactive' };
     saveDemoSession(body, 'updated', { broadcast: false });
     return { status: 'active', session: body };
@@ -140,6 +168,8 @@ export function hydrateDemoSession(): Promise<HydrateDemoSessionResult> {
 }
 
 export async function switchDemoRole(role: DemoRole): Promise<SwitchDemoRoleResult> {
+  const pendingRefresh = invalidateHydration();
+  if (pendingRefresh) await pendingRefresh;
   const send = (): Promise<Response> => {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     const token = readDemoCsrfToken();
@@ -181,6 +211,8 @@ export async function switchDemoRole(role: DemoRole): Promise<SwitchDemoRoleResu
 }
 
 export async function endDemoSession(): Promise<void> {
+  const pendingRefresh = invalidateHydration();
+  if (pendingRefresh) await pendingRefresh;
   const token = readDemoCsrfToken();
   try {
     const headers: Record<string, string> = {};

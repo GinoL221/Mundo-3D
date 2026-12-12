@@ -98,6 +98,31 @@ describe('demoSessionClient', () => {
     await expect(startDemoSession()).resolves.toEqual({ ok: false, reason: 'rate-limit' });
   });
 
+  it('does not report a proxy 503 as occupied slots', async () => {
+    stubEnv();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'waking' }), { status: 503 })),
+    );
+    await expect(startDemoSession()).resolves.toEqual({ ok: false, reason: 'error' });
+  });
+
+  it.each([429, 503])('keeps the demo session on a transient refresh %s', async (status) => {
+    const { cookies, store, events } = stubEnv(`${DEMO_CSRF_COOKIE_NAME}=demo.tok`);
+    store.set(DEMO_STORAGE_KEY, JSON.stringify(buyerSession));
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockResolvedValueOnce(new Response(null, { status })),
+    );
+    await expect(hydrateDemoSession()).resolves.toEqual({ status: 'error' });
+    expect(cookies.get(DEMO_CSRF_COOKIE_NAME)).toBe('demo.tok');
+    expect(store.get(DEMO_STORAGE_KEY)).toBe(JSON.stringify(buyerSession));
+    expect(events).toEqual([]);
+  });
+
   it('hydrates active demo session, refreshes on 401, and clears on unrecoverable expiry or 404', async () => {
     const { cookies } = stubEnv(`${DEMO_CSRF_COOKIE_NAME}=demo.tok`);
     const fetchMock = vi
@@ -116,6 +141,27 @@ describe('demoSessionClient', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 })));
     await expect(hydrateDemoSession()).resolves.toEqual({ status: 'disabled' });
     expect(cookies.has(DEMO_CSRF_COOKIE_NAME)).toBe(false);
+  });
+
+  it('ignores an in-flight hydration response once explicit exit begins', async () => {
+    const { events } = stubEnv(`${DEMO_CSRF_COOKIE_NAME}=demo.tok`);
+    let resolveGet!: (res: Response) => void;
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveGet = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const hydration = hydrateDemoSession();
+    await endDemoSession();
+    resolveGet(new Response(null, { status: 401 }));
+    await expect(hydration).resolves.toEqual({ status: 'inactive' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(events.map((event) => event.detail.reason)).toEqual(['ended']);
   });
 
   it('deduplicates concurrent demo refreshes via single-flight POST /api/demo/session/refresh', async () => {

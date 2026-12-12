@@ -25,7 +25,7 @@ describe('demo sandbox cookie options', () => {
     expect(DEMO_AUTH_COOKIE_PATH).toBe('/api/demo');
     expect(DEMO_REFRESH_COOKIE_PATH).toBe('/api/demo/session/refresh');
     expect(DEMO_CSRF_COOKIE_PATH).toBe('/');
-    expect(DEMO_SANDBOX_IDLE_TIMEOUT_MS).toBe(15 * 60 * 1000);
+    expect(DEMO_SANDBOX_IDLE_TIMEOUT_MS).toBe(4 * 60 * 1000);
     expect(DEMO_SANDBOX_MAX_LIFETIME_MS).toBe(45 * 60 * 1000);
   });
 

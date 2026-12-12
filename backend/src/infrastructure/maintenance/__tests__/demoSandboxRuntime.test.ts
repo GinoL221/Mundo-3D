@@ -79,7 +79,7 @@ describe('startDemoSandboxRuntime', () => {
     expect(getActiveDemoSandboxRuntime()).toBe(runtime);
     expect(runtime).toMatchObject({
       jwtSecret: 'sandbox-secret-at-least-32-chars-long-01',
-      leasePolicy: { idleTimeoutMs: 15 * 60 * 1000, maxLifetimeMs: 45 * 60 * 1000 },
+      leasePolicy: { idleTimeoutMs: 4 * 60 * 1000, maxLifetimeMs: 45 * 60 * 1000 },
     });
     expect(runtime?.slotRepository).toBeDefined();
     expect(runtime?.connections).toBeDefined();
