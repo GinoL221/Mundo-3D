@@ -161,7 +161,7 @@ async function setupFixture(scope: 'isolation' | 'heartbeat') {
   expect(await sel<{ uuid: string }>(root, 'SELECT @@server_uuid AS uuid')).toEqual([{ uuid }]);
 
   const fixtureDatabases = [controlDatabase, ...slotDatabases];
-  // Sequelize creates databases with IF NOT EXISTS; never migrate a pre-existing fixture schema.
+  // Report every existing schema first; strict CREATE DATABASE still rejects a concurrent creator.
   const existing = await sel<{ schemaName: string }>(
     root,
     'SELECT SCHEMA_NAME AS schemaName FROM information_schema.SCHEMATA WHERE SCHEMA_NAME IN (?)',
@@ -173,7 +173,7 @@ async function setupFixture(scope: 'isolation' | 'heartbeat') {
     );
   }
   for (const dbName of fixtureDatabases) {
-    await root.getQueryInterface().createDatabase(dbName);
+    await root.query(`CREATE DATABASE ${root.getQueryInterface().quoteIdentifier(dbName)}`);
   }
   controlDb = adminConn(passwords[0], controlDatabase, 2);
   await CONTROL_MIGRATION.up({ context: controlDb.getQueryInterface() });
