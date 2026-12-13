@@ -251,6 +251,54 @@ describe('initializeDemoSessionUI', () => {
     }
   });
 
+  it.each(['headers', 'body'] as const)(
+    'cancels stalled heartbeat %s and renews on the next timer',
+    async (phase) => {
+      vi.useFakeTimers();
+      const dom = setupDom(`${DEMO_CSRF_COOKIE_NAME}=demo.sig`);
+      const renewed = { ...buyerSession, lease: { idleExpiresAt: '2030-01-01T00:00:00.000Z' } };
+      let aborted = false;
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify(buyerSession)))
+        .mockImplementationOnce((_url: string, init: RequestInit) => {
+          const onAbort = (fail: (error: DOMException) => void) => {
+            init.signal?.addEventListener(
+              'abort',
+              () => {
+                aborted = true;
+                fail(new DOMException('Aborted', 'AbortError'));
+              },
+              { once: true },
+            );
+          };
+          if (phase === 'headers') return new Promise<Response>((_, reject) => onAbort(reject));
+          const body = new ReadableStream({
+            start: (stream) => onAbort((error) => stream.error(error)),
+          });
+          return Promise.resolve(new Response(body));
+        })
+        .mockResolvedValue(new Response(JSON.stringify(renewed)));
+      vi.stubGlobal('fetch', fetchMock);
+      const cleanup = initializeDemoSessionUI(dom.doc, dom.win, { reloadOnTransition: false });
+      try {
+        await vi.advanceTimersByTimeAsync(60_000);
+        dom.win.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(aborted).toBe(true);
+        expect(dom.bar.hidden).toBe(false);
+        expect(dom.store.has(DEMO_STORAGE_KEY)).toBe(true);
+        await vi.advanceTimersByTimeAsync(50_000);
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(JSON.parse(dom.store.get(DEMO_STORAGE_KEY) ?? 'null')).toEqual(renewed);
+      } finally {
+        cleanup();
+      }
+    },
+  );
+
   it('switches Buyer <-> STAFF via segmented controls and redirects off /admin when returning to Buyer', async () => {
     const dom = setupDom(`${DEMO_CSRF_COOKIE_NAME}=demo.sig`);
     dom.win.location.pathname = '/admin/products';

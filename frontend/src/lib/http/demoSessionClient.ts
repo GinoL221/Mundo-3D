@@ -30,6 +30,7 @@ export type HydrateDemoSessionResult =
 
 type DemoRefreshResult = 'refreshed' | 'rejected' | 'transient';
 const DEMO_REFRESH_TIMEOUT_MS = 10_000;
+const DEMO_HYDRATION_TIMEOUT_MS = 10_000;
 let demoRefreshInFlight: Promise<DemoRefreshResult> | null = null;
 let hydrationVersion = 0;
 let demoHydrateInFlight: Promise<HydrateDemoSessionResult> | null = null;
@@ -118,14 +119,27 @@ export async function startDemoSession(): Promise<StartDemoSessionResult> {
   }
 }
 
+async function requestHydration(stale: () => boolean): Promise<{ res: Response; body: unknown }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), DEMO_HYDRATION_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${API_URL}/api/demo/session`, {
+      method: 'GET',
+      credentials: 'include',
+      signal: controller.signal,
+    });
+    const body: unknown = res.ok && !stale() ? await res.json() : undefined;
+    return { res, body };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function fetchHydrateDemoSession(): Promise<HydrateDemoSessionResult> {
   const version = hydrationVersion;
   const stale = () => version !== hydrationVersion;
   try {
-    let res = await fetch(`${API_URL}/api/demo/session`, {
-      method: 'GET',
-      credentials: 'include',
-    });
+    let { res, body } = await requestHydration(stale);
     if (stale()) return { status: 'inactive' };
     if (res.status === 401) {
       const refresh = await refreshDemoSession();
@@ -135,10 +149,7 @@ async function fetchHydrateDemoSession(): Promise<HydrateDemoSessionResult> {
         clearDemoSession('expired');
         return { status: 'expired' };
       }
-      res = await fetch(`${API_URL}/api/demo/session`, {
-        method: 'GET',
-        credentials: 'include',
-      });
+      ({ res, body } = await requestHydration(stale));
     }
     if (stale()) return { status: 'inactive' };
     if (res.status === 404) {
@@ -151,7 +162,6 @@ async function fetchHydrateDemoSession(): Promise<HydrateDemoSessionResult> {
     }
     if (res.status === 429 || res.status >= 500) return { status: 'error' };
     if (!res.ok) return { status: 'inactive' };
-    const body: unknown = await res.json();
     if (stale() || !isValidDemoSession(body)) return { status: 'inactive' };
     if (!readDemoCsrfToken()) return { status: 'inactive' };
     saveDemoSession(body, 'updated', { broadcast: false });
