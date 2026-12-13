@@ -11,6 +11,7 @@ export interface DemoNoticePresentation {
   title: string;
   text: string;
   retryLabel?: string;
+  showCatalog?: boolean;
 }
 
 export type DemoNoticeKind = 'disabled' | 'busy' | 'rate-limit' | 'error' | 'expired';
@@ -54,7 +55,8 @@ export function buildDemoNotice(
       return {
         tone: 'warning',
         title: 'Todas las sesiones demo están ocupadas',
-        text: `Hay otras pruebas activas ahora. Intentá de nuevo en unos ${retryAfterSeconds} segundos.`,
+        text: `Podés recorrer el catálogo mientras tanto. Te sugerimos esperar ${retryAfterSeconds} segundos antes de reintentar.`,
+        showCatalog: true,
         retryLabel: 'Reintentar',
       };
     case 'rate-limit':

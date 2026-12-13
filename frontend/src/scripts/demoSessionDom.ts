@@ -15,6 +15,7 @@ export interface DemoBarElements {
   noticeTitle: HTMLElement | null;
   noticeText: HTMLElement | null;
   retryBtn: HTMLButtonElement | null;
+  catalogLink: HTMLElement | null;
   dismissBtn: HTMLButtonElement | null;
 }
 
@@ -33,6 +34,7 @@ export function queryDemoBarElements(document: Document): DemoBarElements {
     noticeTitle: document.getElementById('demo-notice-title'),
     noticeText: document.getElementById('demo-notice-text'),
     retryBtn: document.getElementById('demo-notice-retry') as HTMLButtonElement | null,
+    catalogLink: document.getElementById('demo-notice-catalog'),
     dismissBtn: document.getElementById('demo-notice-dismiss') as HTMLButtonElement | null,
   };
 }
@@ -73,6 +75,7 @@ export function showDemoNotice(els: DemoBarElements, notice: DemoNoticePresentat
     els.retryBtn.hidden = !notice.retryLabel;
     if (notice.retryLabel) els.retryBtn.textContent = notice.retryLabel;
   }
+  if (els.catalogLink) els.catalogLink.hidden = !notice.showCatalog;
   els.noticeWrap.hidden = false;
   if (typeof els.noticeEl.focus === 'function') els.noticeEl.focus();
 }
