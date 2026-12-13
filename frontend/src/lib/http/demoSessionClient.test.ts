@@ -143,26 +143,32 @@ describe('demoSessionClient', () => {
     expect(cookies.has(DEMO_CSRF_COOKIE_NAME)).toBe(false);
   });
 
-  it('ignores an in-flight hydration response once explicit exit begins', async () => {
-    const { events } = stubEnv(`${DEMO_CSRF_COOKIE_NAME}=demo.tok`);
-    let resolveGet!: (res: Response) => void;
-    const fetchMock = vi
-      .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise<Response>((resolve) => {
-            resolveGet = resolve;
-          }),
-      )
-      .mockResolvedValueOnce(new Response(null, { status: 204 }));
-    vi.stubGlobal('fetch', fetchMock);
-    const hydration = hydrateDemoSession();
-    await endDemoSession();
-    resolveGet(new Response(null, { status: 401 }));
-    await expect(hydration).resolves.toEqual({ status: 'inactive' });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(events.map((event) => event.detail.reason)).toEqual(['ended']);
-  });
+  it.each([200, 401])(
+    'ignores an in-flight hydration %s once explicit exit begins',
+    async (status) => {
+      const { events } = stubEnv(`${DEMO_CSRF_COOKIE_NAME}=demo.tok`);
+      let resolveGet!: (res: Response) => void;
+      const fetchMock = vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              resolveGet = resolve;
+            }),
+        )
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      vi.stubGlobal('fetch', fetchMock);
+      const hydration = hydrateDemoSession();
+      await endDemoSession();
+      const response = new Response(null, { status });
+      const readBody = vi.spyOn(response, 'json');
+      resolveGet(response);
+      await expect(hydration).resolves.toEqual({ status: 'inactive' });
+      expect(readBody).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(events.map((event) => event.detail.reason)).toEqual(['ended']);
+    },
+  );
 
   it.each(['exit', 'role'] as const)(
     'cancels a stalled refresh before %s sends its request',
