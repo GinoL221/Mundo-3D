@@ -143,6 +143,64 @@ describe('demoSessionClient', () => {
     expect(cookies.has(DEMO_CSRF_COOKIE_NAME)).toBe(false);
   });
 
+  it('times out a stalled retry GET after a successful refresh without clearing the session', async () => {
+    vi.useFakeTimers();
+    const { cookies, store, events } = stubEnv(`${DEMO_CSRF_COOKIE_NAME}=demo.tok`);
+    const retrySession = { ...buyerSession, role: 'STAFF' as const };
+    store.set(DEMO_STORAGE_KEY, JSON.stringify(buyerSession));
+    let retrySignal: AbortSignal | undefined;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(retrySession), { status: 200 }))
+      .mockImplementationOnce((_url: string, init?: RequestInit) => {
+        retrySignal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          retrySignal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('Aborted', 'AbortError')),
+            { once: true },
+          );
+        });
+      })
+      .mockResolvedValueOnce(new Response(JSON.stringify(retrySession), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const hydration = hydrateDemoSession();
+      let settled = false;
+      void hydration.then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        `${API_URL}/api/demo/session`,
+        `${API_URL}/api/demo/session/refresh`,
+        `${API_URL}/api/demo/session`,
+      ]);
+      expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'POST', 'GET']);
+      expect(fetchMock.mock.calls.every(([, init]) => init?.credentials === 'include')).toBe(true);
+      expect(retrySignal).toBeDefined();
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(retrySignal?.aborted).toBe(false);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(retrySignal?.aborted).toBe(true);
+      await expect(hydration).resolves.toEqual({ status: 'error' });
+      expect(cookies.get(DEMO_CSRF_COOKIE_NAME)).toBe('demo.tok');
+      expect(store.get(DEMO_STORAGE_KEY)).toBe(JSON.stringify(retrySession));
+      expect(events).toEqual([]);
+      await expect(hydrateDemoSession()).resolves.toEqual({
+        status: 'active',
+        session: retrySession,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([200, 401])(
     'ignores an in-flight hydration %s once explicit exit begins',
     async (status) => {
