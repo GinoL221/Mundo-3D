@@ -58,6 +58,7 @@ const CONTROL_MIGRATION: Mig = require('../../../database/migrations/20261026000
 const opened: Sequelize[] = [];
 let controlDb: Sequelize;
 let connections: ManagedDemoSandboxConnections;
+let closeConnections: (() => Promise<void>) | undefined;
 let slotRepo: SequelizeDemoSandboxSlotRepository;
 let resetAdapter: SequelizeDemoSandboxResetAdapter;
 let runtime: DemoSandboxRuntimeHandle;
@@ -150,43 +151,60 @@ async function openVisitor(ip: string): Promise<Visitor> {
   };
 }
 
-beforeAll(async () => {
+async function setupFixture(scope: 'isolation' | 'heartbeat') {
+  const suffix = scope === 'heartbeat' ? '_heartbeat' : '';
+  const controlDatabase = `${CONTROL_DB}${suffix}`;
+  const slotDatabases = SLOT_DBS.map((name) => `${name}${suffix}`);
+  const slotUsers = SLOT_USERS.map((name) => `${name}${suffix}`);
   const { passwords, uuid } = readConfig();
   const root = adminConn(passwords[0]);
   expect(await sel<{ uuid: string }>(root, 'SELECT @@server_uuid AS uuid')).toEqual([{ uuid }]);
 
-  for (const dbName of [CONTROL_DB, ...SLOT_DBS]) {
-    await root.query(`CREATE DATABASE \`${dbName}\``);
+  const fixtureDatabases = [controlDatabase, ...slotDatabases];
+  // Report every existing schema first; strict CREATE DATABASE still rejects a concurrent creator.
+  const existing = await sel<{ schemaName: string }>(
+    root,
+    'SELECT SCHEMA_NAME AS schemaName FROM information_schema.SCHEMATA WHERE SCHEMA_NAME IN (?)',
+    [fixtureDatabases],
+  );
+  if (existing.length > 0) {
+    throw new Error(
+      `Disposable fixture schemas already exist: ${existing.map((row) => row.schemaName).join(', ')}`,
+    );
   }
-  controlDb = adminConn(passwords[0], CONTROL_DB, 2);
+  for (const dbName of fixtureDatabases) {
+    await root.query(`CREATE DATABASE ${root.getQueryInterface().quoteIdentifier(dbName)}`);
+  }
+  controlDb = adminConn(passwords[0], controlDatabase, 2);
   await CONTROL_MIGRATION.up({ context: controlDb.getQueryInterface() });
 
-  for (const [index, dbName] of SLOT_DBS.entries()) {
+  for (const [index, dbName] of slotDatabases.entries()) {
     const qi = adminConn(passwords[0], dbName).getQueryInterface();
     for (const mig of SLOT_MIGRATIONS) await mig.up({ context: qi });
     try {
       await root.query(
-        `CREATE USER '${SLOT_USERS[index]}'@'%' IDENTIFIED BY '${passwords[index + 1]}'`,
+        `CREATE USER '${slotUsers[index]}'@'%' IDENTIFIED BY '${passwords[index + 1]}'`,
       );
     } catch {
       throw new Error('Disposable slot account creation failed; credential SQL omitted');
     }
     await root.query(
-      `GRANT SELECT, INSERT, UPDATE, DELETE ON \`${dbName}\`.* TO '${SLOT_USERS[index]}'@'%'`,
+      `GRANT SELECT, INSERT, UPDATE, DELETE ON \`${dbName}\`.* TO '${slotUsers[index]}'@'%'`,
     );
   }
 
   connections = createDemoSandboxConnections({
     host: '127.0.0.1',
     port: PORT,
-    controlPlaneDatabase: CONTROL_DB,
+    controlPlaneDatabase: controlDatabase,
     slots: SLOT_IDS.map((slotId, i) => ({
       slotId,
-      database: SLOT_DBS[i],
-      username: SLOT_USERS[i],
+      database: slotDatabases[i],
+      username: slotUsers[i],
       password: passwords[i + 1],
     })),
   });
+  closeConnections = () => connections.closeAll();
   slotRepo = new SequelizeDemoSandboxSlotRepository(controlDb);
   await slotRepo.registerConfiguredSlots(SLOT_IDS, 5);
   resetAdapter = new SequelizeDemoSandboxResetAdapter(connections);
@@ -214,15 +232,22 @@ beforeAll(async () => {
   app.use('/api/demo', createDemoRouter(lim));
   app.get('/api/prod-probe', apiAuthMiddleware, (_req, res) => res.json({ ok: true }));
   app.use(errorHandler);
-}, 60_000);
+}
 
-afterAll(async () => {
+async function teardownFixture() {
   setActiveDemoSandboxRuntime(null);
-  if (connections) await connections.closeAll();
-  await Promise.allSettled(opened.splice(0).map((conn) => conn.close()));
-});
+  try {
+    await closeConnections?.();
+  } finally {
+    closeConnections = undefined;
+    await Promise.allSettled(opened.splice(0).map((conn) => conn.close()));
+  }
+}
 
 describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
+  beforeAll(() => setupFixture('isolation'), 60_000);
+  afterAll(teardownFixture);
+
   it('1. fails closed with 404 when runtime is disabled', async () => {
     setActiveDemoSandboxRuntime(null);
     const checks = [
@@ -606,11 +631,19 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
     const sesB = await send('get', '/api/demo/session', { ck: `${A}=${visitorB.auth}` });
     expect(sesB.status).toBe(200);
   }, 30_000);
+});
+
+describe('Demo Sandbox HTTP & MySQL 8.0 heartbeat contention', () => {
+  beforeAll(() => setupFixture('heartbeat'), 60_000);
+  afterAll(teardownFixture);
 
   it('renews a lease, expires it after four minutes and only reassigns a verified reset slot', async () => {
+    setActiveDemoSandboxRuntime(runtime);
+    const blocker = await openVisitor('198.51.100.30');
+    const availableSlotId = SLOT_IDS.find((slotId) => slotId !== blocker.slotId);
+    expect(availableSlotId).toBeDefined();
     const allocate = (ip: string) => send('post', '/api/demo/session', { ip });
-    // The previous case left B leased and reset A. Synchronize both HTTP requests
-    // before entering the real control-plane repository, whose pool has two connections.
+    // Hold one slot leased and synchronize both requests before they reach the two-connection pool.
     const claim = slotRepo.claimAvailableSlot.bind(slotRepo);
     let count = 0;
     let release!: () => void;
@@ -637,7 +670,7 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
     const auth = { ck: [`${A}=${cookies[A]}`, `${C}=${cookies[C]}`], csrf: cookies[C] };
     const lease = ses.verifyDemoSandboxAccessToken(cookies[A], SANDBOX_SECRET)!;
     try {
-      expect(lease.slotId).toBe(visitorA.slotId);
+      expect(lease.slotId).toBe(availableSlotId);
       const initial = Date.parse(String(created.body.lease.idleExpiresAt));
       const allocatedAt = Date.parse(String(created.body.lease.allocatedAt));
       const absolute = Date.parse(String(created.body.lease.absoluteExpiresAt));
@@ -680,8 +713,8 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
     } finally {
       await send('delete', '/api/demo/session', auth);
       await send('delete', '/api/demo/session', {
-        ck: [`${A}=${visitorB.auth}`, `${C}=${visitorB.csrf}`],
-        csrf: visitorB.csrf,
+        ck: [`${A}=${blocker.auth}`, `${C}=${blocker.csrf}`],
+        csrf: blocker.csrf,
       });
     }
   }, 30_000);
