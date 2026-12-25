@@ -129,6 +129,32 @@ describe('startDemoSandboxRuntime', () => {
     );
   });
 
+  it('recognizes only the reset attempts it started', async () => {
+    jest
+      .mocked(createDemoSandboxConnections)
+      .mockReturnValue({ get: jest.fn(), closeAll: jest.fn().mockResolvedValue(undefined) });
+    const beginReset = jest.fn().mockResolvedValue(null);
+    jest.mocked(SequelizeDemoSandboxSlotRepository).mockImplementation(
+      () =>
+        ({
+          registerConfiguredSlots: jest.fn().mockResolvedValue(undefined),
+          beginReset,
+        }) as never,
+    );
+    jest
+      .mocked(startDemoSandboxScheduler)
+      .mockReturnValue({ ready: Promise.resolve(), stop: jest.fn() });
+
+    const runtime = await startDemoSandboxRuntime(controlDb, logger, validEnv());
+    const [[deps]] = jest.mocked(startDemoSandboxScheduler).mock.calls;
+    await deps.resetSlot('slot-1', 'lease-1');
+    await runtime!.stop();
+
+    const [[, , attemptId]] = beginReset.mock.calls as [[string, string, string]];
+    expect(deps.ownsResetAttempt!(attemptId)).toBe(true);
+    expect(deps.ownsResetAttempt!('attempt-of-another-process')).toBe(false);
+  });
+
   it('closes opened slot connections if slot registration fails', async () => {
     const closeAll = jest.fn().mockResolvedValue(undefined);
     jest.mocked(createDemoSandboxConnections).mockReturnValue({ get: jest.fn(), closeAll });

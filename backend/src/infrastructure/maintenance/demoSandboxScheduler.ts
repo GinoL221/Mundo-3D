@@ -20,6 +20,11 @@ export interface DemoSandboxSchedulerDependencies {
   recoverInterruptedOnBoot: boolean;
   /** Returns and forgets the error behind the slot's last failed reset. */
   takeResetError?: (slotId: string) => unknown;
+  /**
+   * Whether this process started the attempt. Resets run one at a time and are awaited, so a
+   * row still `resetting` with such an attempt has no worker and is safe to recover.
+   */
+  ownsResetAttempt?: (resetAttemptId: string) => boolean;
   quarantineRecovery?: {
     listSlots: () => Promise<DemoSandboxSlotSnapshot[]>;
     requeue: (slotId: string) => Promise<DemoSandboxSlotSnapshot | null>;
@@ -36,26 +41,19 @@ export interface DemoSandboxScheduler {
 const DEFAULT_SWEEP_INTERVAL_MS = 30_000;
 const FIRST_RETRY_DELAY_MS = 60_000;
 const MAX_RETRY_DELAY_MS = 60 * FIRST_RETRY_DELAY_MS;
-const STUCK_RESET_MESSAGE = 'Demo sandbox slot reset failed and could not be quarantined';
+const STUCK_RESET_MESSAGE = 'Demo sandbox slot reset failed or its outcome could not be saved';
 
 /**
- * Error fields that are safe to log. Database errors carry hosts, users, SQL and parameters,
- * so connection-level messages are dropped and any remaining address is redacted.
+ * Error fields that are safe to log. Driver and database messages can name hosts, users,
+ * schemas, SQL and parameters, so only their name and code are kept.
  */
 function describeError(err: unknown): { name: string; code?: string; message?: string } {
   if (!(err instanceof Error)) return { name: typeof err };
   const { code: ownCode, parent } = err as Error & { code?: string; parent?: { code?: string } };
   const code = ownCode ?? parent?.code;
-  const isConnectionError =
-    /Connection|AccessDenied|Host/.test(err.name) ||
-    /^E(?!R_)[A-Z_]+$|ACCESS.*DENIED|BAD_DB/.test(code ?? '');
-  const message = isConnectionError
-    ? undefined
-    : err.message.replace(
-        /'[^']*'@'[^']*'|[a-z]+:\/\/\S+|\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?/gi,
-        '[redacted]',
-      );
-  return { name: err.name, ...(code && { code }), ...(message && { message }) };
+  const fromDatabase =
+    code !== undefined || parent !== undefined || 'sql' in err || err.name.startsWith('Sequelize');
+  return { name: err.name, ...(code && { code }), ...(!fromDatabase && { message: err.message }) };
 }
 
 export function startDemoSandboxScheduler(
@@ -70,14 +68,6 @@ export function startDemoSandboxScheduler(
   let inFlight = false;
   const retries = new Map<string, { failures: number; retryAt: number }>();
   const reportedExhausted = new Set<string>();
-  // Slots whose reset ended here without its outcome being saved. Their row may still say
-  // `resetting`, but no worker is running, so they can be recovered without waiting for a boot.
-  const abandonedResets = new Set<string>();
-
-  const markRestored = (slotId: string): void => {
-    retries.delete(slotId);
-    abandonedResets.delete(slotId);
-  };
 
   const recordFailure = (slotId: string): number => {
     const failures = (retries.get(slotId)?.failures ?? 0) + 1;
@@ -96,7 +86,6 @@ export function startDemoSandboxScheduler(
     if (result === 'quarantined') {
       deps.logger.warn({ ...fields, retryInMs: recordFailure(slotId) }, message);
     } else if (result === 'recovery_failed') {
-      abandonedResets.add(slotId);
       deps.logger.warn({ ...fields, retryInMs: recordFailure(slotId) }, STUCK_RESET_MESSAGE);
     } else {
       deps.logger.warn(fields, message);
@@ -107,12 +96,18 @@ export function startDemoSandboxScheduler(
     slotId: string,
     thrown: unknown,
     message: string,
-    retryInMs: number | null,
+    retryInMs: number | (() => number) | null,
   ): void => {
-    abandonedResets.add(slotId);
     const cause = deps.takeResetError?.(slotId);
     if (cause === undefined) {
-      deps.logger.error({ err: describeError(thrown), slotId, retryInMs }, message);
+      deps.logger.error(
+        {
+          err: describeError(thrown),
+          slotId,
+          retryInMs: typeof retryInMs === 'function' ? retryInMs() : retryInMs,
+        },
+        message,
+      );
       return;
     }
     deps.logger.error(
@@ -143,7 +138,7 @@ export function startDemoSandboxScheduler(
     for (const { id: slotId, status, quarantineReason } of slots) {
       if (stopped) return;
       if (status !== 'quarantined') {
-        markRestored(slotId);
+        retries.delete(slotId);
         continue;
       }
       if (quarantineReason === 'generation_exhausted') {
@@ -177,7 +172,7 @@ export function startDemoSandboxScheduler(
         }
       } catch (err) {
         deps.logger.error(
-          { err: describeError(err), slotId },
+          { err: describeError(err), slotId, retryInMs: recordFailure(slotId) },
           'Failed to requeue quarantined demo sandbox slot',
         );
       }
@@ -192,7 +187,7 @@ export function startDemoSandboxScheduler(
         try {
           const result = await deps.resetSlot(slot.id, slot.leaseId);
           if (result === 'available') {
-            markRestored(slot.id);
+            retries.delete(slot.id);
             deps.logger.info({ slotId: slot.id, result }, 'Demo sandbox slot reset completed');
           } else {
             reportUnrestored(
@@ -207,7 +202,8 @@ export function startDemoSandboxScheduler(
         continue;
       }
 
-      const abandoned = abandonedResets.has(slot.id);
+      const abandoned =
+        slot.resetAttemptId !== null && deps.ownsResetAttempt?.(slot.resetAttemptId) === true;
       if (
         (isBootPass || abandoned) &&
         slot.status === 'resetting' &&
@@ -231,7 +227,7 @@ export function startDemoSandboxScheduler(
             true,
           );
           if (result === 'available') {
-            markRestored(slot.id);
+            retries.delete(slot.id);
             deps.logger.info(
               { slotId: slot.id, result },
               abandoned
@@ -248,7 +244,12 @@ export function startDemoSandboxScheduler(
             );
           }
         } catch (err) {
-          reportThrown(slot.id, err, 'Failed to recover interrupted demo sandbox slot', null);
+          reportThrown(
+            slot.id,
+            err,
+            'Failed to recover interrupted demo sandbox slot',
+            abandoned ? () => recordFailure(slot.id) : null,
+          );
         }
       }
     }

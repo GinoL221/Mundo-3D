@@ -277,7 +277,7 @@ describe('demoSandboxScheduler quarantine recovery', () => {
         retryInMs: MINUTE,
         err: { name: 'SequelizeAccessDeniedError', code: 'ER_ACCESS_DENIED_ERROR' },
       }),
-      expect.stringContaining('could not be quarantined'),
+      expect.stringContaining('outcome could not be saved'),
     );
   });
 
@@ -303,6 +303,7 @@ describe('demoSandboxScheduler quarantine recovery', () => {
       recoverInterruptedSlot,
       recoverInterruptedOnBoot: false,
       takeResetError: () => new Error('seed failed'),
+      ownsResetAttempt: (attemptId) => attemptId === 'attempt-1',
       logger: makeLogger(),
     });
     await scheduler.ready;
@@ -311,6 +312,87 @@ describe('demoSandboxScheduler quarantine recovery', () => {
 
     expect(minutes).toEqual([1, 3]);
     expect(recoverInterruptedSlot).toHaveBeenCalledWith('slot-1', 'lease-1', 'attempt-1', true);
+  });
+
+  it.each([
+    ["Table 'mundo_3d_slot_1.Category' doesn't exist", { parent: { code: 'ER_NO_SUCH_TABLE' } }],
+    ["User 'm3d_slot_1' has exceeded the limit", { code: 'ER_USER_LIMIT_REACHED' }],
+    ['lost db.internal', { name: 'SequelizeDatabaseError' }],
+  ])('logs database errors without their message: %s', async (message, extra) => {
+    const { run, errors, resetSlot, logger } = harness();
+    resetSlot.mockImplementationOnce(async () => {
+      errors.set('slot-1', Object.assign(new Error(message), extra));
+      return 'quarantined' as const;
+    });
+    const scheduler = run();
+    await scheduler.ready;
+    scheduler.stop();
+
+    expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(message.slice(0, 12));
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.objectContaining({ name: expect.any(String) }) }),
+      'Demo sandbox slot reset did not restore availability',
+    );
+  });
+
+  it('waits longer after each failed requeue write', async () => {
+    const { run, requeue } = harness();
+    const minutes: number[] = [];
+    requeue.mockImplementation(async () => {
+      minutes.push((Date.now() - start.getTime()) / MINUTE);
+      throw new Error('lock wait');
+    });
+    const scheduler = run();
+    await scheduler.ready;
+    await jest.advanceTimersByTimeAsync(10 * MINUTE);
+    scheduler.stop();
+
+    expect(minutes).toEqual([0, 1, 3, 7]);
+  });
+
+  it('waits longer after each failure to start recovering an abandoned reset', async () => {
+    const minutes: number[] = [];
+    const scheduler = startDemoSandboxScheduler({
+      expireDueLeases: jest.fn().mockResolvedValue([]),
+      listPendingSlots: async () => [
+        slotSnapshot({ id: 'slot-1', status: 'resetting', resetAttemptId: 'mine' }),
+      ],
+      resetSlot: jest.fn(),
+      recoverInterruptedSlot: jest.fn(async () => {
+        minutes.push((Date.now() - start.getTime()) / MINUTE);
+        throw new Error('lock wait');
+      }),
+      recoverInterruptedOnBoot: false,
+      ownsResetAttempt: () => true,
+      logger: makeLogger(),
+    });
+    await scheduler.ready;
+    await jest.advanceTimersByTimeAsync(10 * MINUTE);
+    scheduler.stop();
+
+    expect(minutes).toEqual([0, 1, 3, 7]);
+  });
+
+  it('never takes over the reset of another process, even after abandoning its own', async () => {
+    const slot = slotSnapshot({ id: 'slot-1', status: 'draining' });
+    const recoverInterruptedSlot = jest.fn();
+    const scheduler = startDemoSandboxScheduler({
+      expireDueLeases: jest.fn().mockResolvedValue([]),
+      listPendingSlots: async () => [{ ...slot }],
+      resetSlot: jest.fn(async () => {
+        Object.assign(slot, { status: 'resetting', resetAttemptId: 'other-process' });
+        return 'recovery_failed' as const;
+      }),
+      recoverInterruptedSlot,
+      recoverInterruptedOnBoot: false,
+      ownsResetAttempt: (attemptId) => attemptId === 'mine',
+      logger: makeLogger(),
+    });
+    await scheduler.ready;
+    await jest.advanceTimersByTimeAsync(120 * MINUTE);
+    scheduler.stop();
+
+    expect(recoverInterruptedSlot).not.toHaveBeenCalled();
   });
 
   it('leaves alone a resetting slot that this process did not abandon', async () => {

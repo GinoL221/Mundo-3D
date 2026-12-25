@@ -72,7 +72,14 @@ export async function startDemoSandboxRuntime(
   }
 
   const clock = { now: () => new Date() };
-  const resetAttemptIds = { next: () => crypto.randomUUID() };
+  const ownAttempts = new Set<string>();
+  const resetAttemptIds = {
+    next: () => {
+      const id = crypto.randomUUID();
+      ownAttempts.add(id);
+      return id;
+    },
+  };
   const expireUseCase = new ExpireDemoSandboxLeasesUseCase(repository, clock);
   const resetAdapter = new SequelizeDemoSandboxResetAdapter(connections);
   const resetErrors = new Map<string, unknown>();
@@ -91,6 +98,7 @@ export async function startDemoSandboxRuntime(
     recoverInterruptedSlot: (slotId, leaseId, expectedAttemptId, confirmed) =>
       resetUseCase.recoverInterrupted(slotId, leaseId, expectedAttemptId, confirmed),
     recoverInterruptedOnBoot: config.recoverOnBoot,
+    ownsResetAttempt: (resetAttemptId) => ownAttempts.has(resetAttemptId),
     takeResetError: (slotId) => {
       const error = resetErrors.get(slotId);
       resetErrors.delete(slotId);
