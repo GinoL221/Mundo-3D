@@ -5,11 +5,12 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const crypto = require('node:crypto');
+const { canCheckEscapedNames } = require('./escaped-names');
 
 const script = path.resolve(__dirname, '../vps/mundo-3d-media-dump.sh');
 const restoreTest = path.resolve(__dirname, '../pc/mundo-3d-media-restore-test');
 const busybox = '/usr/bin/busybox';
-const names = [
+const allNames = [
   'with space.png',
   "it's.png",
   'say "hi".png',
@@ -66,6 +67,11 @@ for (const useBusybox of [false, true]) {
     `names with spaces, quotes and backslashes survive dump and restore (${tools} tools)`,
     options,
     (t) => {
+      // The busybox run, the one that matches production, always keeps the backslash.
+      const names = allNames.filter(
+        (name) => useBusybox || canCheckEscapedNames || !name.includes('\\'),
+      );
+      if (names.length < allNames.length) t.diagnostic('host sha256sum: backslash name left out');
       const r = dump(t, names, { useBusybox });
       assert.equal(r.status, 0, String(r.stderr));
       const archive = path.join(r.tmp, 'snapshot.tar');
@@ -83,7 +89,10 @@ for (const useBusybox of [false, true]) {
       const hashes = names.map((name) => crypto.createHash('sha256').update(name).digest('hex'));
       const restored = spawnSync('bash', [restoreTest, ...hashes], { encoding: 'utf8', env });
       assert.equal(restored.status, 0, restored.stderr);
-      assert.match(restored.stdout, /PASS 5 objects verified; 5 expected/);
+      assert.match(
+        restored.stdout,
+        new RegExp(`PASS ${names.length} objects verified; ${names.length} expected`),
+      );
     },
   );
 
