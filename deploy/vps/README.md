@@ -2,8 +2,10 @@
 
 Runs the production backend image on a shared VPS where Caddy owns ports 80/443 and the
 external Docker network `web`. The backend publishes no ports; Caddy reaches it as
-`mundo-3d-backend:10000`. The database, object storage and mail stay on their managed
-services, and Cloudflare Pages keeps proxying `/api/*` through `BACKEND_API_URL`.
+`mundo-3d-backend:10000`. The database and mail stay on their managed services. Uploaded
+images live in a separate Garage stack on the same VPS, which this directory does not define;
+see `media-backup/` for its backup. Cloudflare Pages keeps proxying `/api/*` through
+`BACKEND_API_URL`.
 
 | File                   | Purpose                                                                                            |
 | ---------------------- | -------------------------------------------------------------------------------------------------- |
