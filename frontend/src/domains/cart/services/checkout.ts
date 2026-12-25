@@ -1,11 +1,19 @@
 import { API_URL, authFetch, getSessionUser } from '../../../config';
 import { cartItems, persistCart } from './cartState';
-import { discardPendingSync, flushCartSync } from './cartSync';
+import { hydrateFromServer } from './cartHydration';
+import { confirmCartSync, discardPendingSync } from './cartSync';
+import {
+  clearCheckoutAttempt,
+  getUnresolvedCheckoutKey,
+  startCheckoutAttempt,
+} from './checkoutAttempt';
 
 export type CheckoutErrorCode =
   | 'UNAUTHENTICATED'
   | 'EMPTY_CART'
+  | 'CART_CHANGED'
   | 'INSUFFICIENT_STOCK'
+  | 'CART_SYNC'
   | 'NETWORK'
   | 'UNKNOWN';
 
@@ -31,13 +39,9 @@ interface OrderApiSuccessBody {
   totalAmount: number;
 }
 
-// Client-supplied dedup token (order-checkout spec, "Idempotency Key on
-// Checkout"). Cached at module scope so a NETWORK-failure retry of the SAME
-// checkout attempt reuses the SAME key — that is the entire point of the
-// header, letting the server replay the original committed order instead of
-// decrementing stock twice. Cleared on success and on any definitive 4xx
-// rejection, so a genuinely NEW checkout attempt gets a fresh key.
-let pendingCheckoutKey: string | null = null;
+// Rejections that say nothing about whether an EARLIER request of the same
+// attempt was committed: they are answered before the server looks the key up.
+const INCONCLUSIVE_STATUSES: readonly number[] = [401, 403, 408, 425, 429];
 
 const KNOWN_ERROR_CODES: readonly CheckoutErrorCode[] = ['EMPTY_CART', 'INSUFFICIENT_STOCK'];
 
@@ -47,12 +51,31 @@ function toCheckoutErrorCode(code: string | undefined): CheckoutErrorCode {
     : 'UNKNOWN';
 }
 
+// The order may or may not exist, so the attempt stays open: retrying the same
+// cart replays the committed order instead of creating another one.
+function unresolvedResult(): CheckoutResult {
+  return {
+    ok: false,
+    code: 'NETWORK',
+    message:
+      'No pudimos confirmar si el pedido se registró. Reintentá sin modificar el carrito: si ya se creó, no se va a duplicar.',
+  };
+}
+
+function sessionExpiredResult(): CheckoutResult {
+  return {
+    ok: false,
+    code: 'UNAUTHENTICATED',
+    message: 'Tu sesión expiró. Iniciá sesión o una nueva demo para finalizar la compra.',
+  };
+}
+
 /**
  * `POST /api/orders` — the real checkout call, replacing the previous fake
  * destroy-and-return-`true` implementation (design.md "CartService.checkout()
  * becomes genuinely async"). Fixes two pre-existing bugs: (1) the server's
- * `ACTIVE` cart is now guaranteed in sync before the order is built, because
- * `flushCartSync()` is awaited instead of fired-and-forgotten; (2) the local
+ * `ACTIVE` cart is confirmed in sync before the order is built, and checkout
+ * stops when `confirmCartSync()` cannot confirm it; (2) the local
  * cart is only cleared AFTER a genuine 201, never optimistically — an
  * all-or-nothing stock rejection leaves the buyer's visible cart untouched.
  */
@@ -65,14 +88,22 @@ export async function checkout(): Promise<CheckoutResult> {
     };
   }
 
-  // Correctness fix: today's checkout never awaits this, so the server's
-  // ACTIVE cart can lag what the buyer sees on screen when the order is built.
-  await flushCartSync();
-
-  if (pendingCheckoutKey === null) {
-    pendingCheckoutKey = crypto.randomUUID();
+  // A retry of an unresolved attempt skips the cart sync: the server already
+  // confirmed this cart, and if the order was committed, sending it again
+  // would recreate the purchased cart.
+  let idempotencyKey = getUnresolvedCheckoutKey();
+  if (idempotencyKey === null) {
+    if (!(await confirmCartSync())) {
+      if (!getSessionUser()) return sessionExpiredResult();
+      return {
+        ok: false,
+        code: 'CART_SYNC',
+        message:
+          'No pudimos actualizar tu carrito, así que no creamos el pedido. Revisá los productos y volvé a intentar.',
+      };
+    }
+    idempotencyKey = startCheckoutAttempt();
   }
-  const idempotencyKey = pendingCheckoutKey;
 
   let res: Response;
   try {
@@ -82,22 +113,22 @@ export async function checkout(): Promise<CheckoutResult> {
         'Content-Type': 'application/json',
         'Idempotency-Key': idempotencyKey,
       },
-      body: '{}',
+      body: JSON.stringify({
+        items: cartItems.get().map(({ productId, quantity }) => ({ productId, quantity })),
+      }),
     });
   } catch {
-    // fetch() itself threw: an ambiguous/genuine network failure. Keep the
-    // cached key so a retry of THIS SAME attempt reuses it; the local cart
-    // is left untouched (no side effect happened on the server either).
-    return {
-      ok: false,
-      code: 'NETWORK',
-      message: 'No se pudo conectar con el servidor. Intente nuevamente.',
-    };
+    return unresolvedResult();
   }
 
   if (res.ok) {
-    pendingCheckoutKey = null;
-    const body = (await res.json()) as OrderApiSuccessBody;
+    let body: OrderApiSuccessBody;
+    try {
+      body = (await res.json()) as OrderApiSuccessBody;
+    } catch {
+      return unresolvedResult();
+    }
+    clearCheckoutAttempt();
     // Clear locally WITHOUT scheduling a background sync: the server already
     // flipped the cart rows to ORDERED, so a redundant PUT /api/cart [] would
     // race the transaction that just committed.
@@ -107,25 +138,31 @@ export async function checkout(): Promise<CheckoutResult> {
     return { ok: true, idOrder: body.idOrder, totalAmount: body.totalAmount };
   }
 
-  // A definitive answer from the server (4xx) — not ambiguous like a thrown
-  // fetch. Clear the cached key so a genuinely NEW checkout attempt gets a
-  // fresh one next time. The local cart is deliberately left untouched: the
-  // order was rejected, nothing was committed server-side.
-  pendingCheckoutKey = null;
+  // A 5xx can come from a proxy, or from a failure after the commit.
+  if (res.status >= 500) return unresolvedResult();
 
-  if (res.status === 401) {
-    return {
-      ok: false,
-      code: 'UNAUTHENTICATED',
-      message: 'Tu sesión expiró. Iniciá sesión o una nueva demo para finalizar la compra.',
-    };
-  }
+  // Any other rejection is definitive: nothing was committed, so the next
+  // checkout is a new attempt. The local cart is deliberately left untouched.
+  if (!INCONCLUSIVE_STATUSES.includes(res.status)) clearCheckoutAttempt();
+
+  if (res.status === 401) return sessionExpiredResult();
 
   let body: OrderApiErrorBody = {};
   try {
     body = (await res.json()) as OrderApiErrorBody;
   } catch {
     // No/malformed body — fall through to the UNKNOWN default below.
+  }
+
+  if (body.code === 'CART_CHANGED') {
+    const { ok } = await hydrateFromServer();
+    return {
+      ok: false,
+      code: 'CART_CHANGED',
+      message: ok
+        ? 'Tu carrito había cambiado, así que no creamos el pedido. Ya lo actualizamos: revisalo y volvé a confirmar.'
+        : 'Tu carrito había cambiado, así que no creamos el pedido. Recargá la página para ver la versión actual.',
+    };
   }
 
   return {

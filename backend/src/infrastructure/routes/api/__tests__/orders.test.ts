@@ -1,6 +1,7 @@
 import request from 'supertest';
 import express, { Express } from 'express';
 import cookieParser from 'cookie-parser';
+import { CartChangedException } from '../../../../domain/exceptions/CartChangedException';
 import { EmptyCartException } from '../../../../domain/exceptions/EmptyCartException';
 import { InsufficientStockException } from '../../../../domain/exceptions/InsufficientStockException';
 import { IllegalOrderTransitionException } from '../../../../domain/exceptions/IllegalOrderTransitionException';
@@ -111,7 +112,7 @@ describe('api/orders routes', () => {
 
       expect(res.status).toBe(201);
       expect(res.body).toEqual(sampleOrder);
-      expect(mockCreateOrderExecute).toHaveBeenCalledWith(7, 'key-1');
+      expect(mockCreateOrderExecute).toHaveBeenCalledWith(7, 'key-1', undefined);
     });
 
     it('returns 409 EMPTY_CART when the cart is empty', async () => {
@@ -125,6 +126,40 @@ describe('api/orders routes', () => {
 
       expect(res.status).toBe(409);
       expect(res.body.code).toBe('EMPTY_CART');
+    });
+
+    it('passes the confirmed items on and returns 409 CART_CHANGED when they differ', async () => {
+      mockCreateOrderExecute.mockRejectedValue(new CartChangedException());
+      const items = [{ productId: 12, quantity: 2 }];
+
+      const res = await request(app)
+        .post('/api/orders')
+        .set('Cookie', buyer.cookie)
+        .set('X-CSRF-Token', buyer.csrfToken)
+        .set('Idempotency-Key', 'key-1')
+        .send({ items });
+
+      expect(mockCreateOrderExecute).toHaveBeenCalledWith(7, 'key-1', items);
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('CART_CHANGED');
+    });
+
+    it.each([
+      ['not a list', 'all'],
+      ['zero quantity', [{ productId: 12, quantity: 0 }]],
+      ['text product', [{ productId: '12', quantity: 1 }]],
+      ['null entry', [null]],
+    ])('returns 400 INVALID_ORDER_ITEMS for %s', async (_case, items) => {
+      const res = await request(app)
+        .post('/api/orders')
+        .set('Cookie', buyer.cookie)
+        .set('X-CSRF-Token', buyer.csrfToken)
+        .set('Idempotency-Key', 'key-1')
+        .send({ items });
+
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('INVALID_ORDER_ITEMS');
+      expect(mockCreateOrderExecute).not.toHaveBeenCalled();
     });
 
     it('returns 409 INSUFFICIENT_STOCK with the full shortages list', async () => {

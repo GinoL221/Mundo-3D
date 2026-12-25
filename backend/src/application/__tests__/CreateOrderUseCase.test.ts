@@ -17,6 +17,7 @@ import { Order, OrderStatus } from '../../domain/entities/Order';
 import { OrderItem } from '../../domain/entities/OrderItem';
 import { ShoppingCart, CartStatus } from '../../domain/entities/ShoppingCart';
 import { Product } from '../../domain/entities/Product';
+import { CartChangedException } from '../../domain/exceptions/CartChangedException';
 import { EmptyCartException } from '../../domain/exceptions/EmptyCartException';
 import { InsufficientStockException } from '../../domain/exceptions/InsufficientStockException';
 
@@ -397,6 +398,39 @@ describe('CreateOrderUseCase', () => {
     expect(paymentGateway.initiateCalls).toHaveLength(0);
   });
 
+  it.each([
+    ['another quantity', [{ productId: 10, quantity: 2 }]],
+    ['a missing product', []],
+    [
+      'an extra product',
+      [
+        { productId: 10, quantity: 1 },
+        { productId: 20, quantity: 1 },
+      ],
+    ],
+  ])('rejects an order whose confirmed items have %s', async (_case, confirmed) => {
+    const productA = makeProduct(10, 'Figure A', 5);
+    const { useCase, productRepo, cartRepo, orderRepo } = build(
+      [makeCartRow(1, userId, productA, 1)],
+      [productA],
+    );
+
+    await expect(useCase.execute(userId, 'key', confirmed)).rejects.toThrow(CartChangedException);
+
+    expect((await productRepo.findById(10))?.stock).toBe(5);
+    expect(cartRepo.markOrderedCalls).toHaveLength(0);
+    expect(orderRepo.createWithItemsCalls).toBe(0);
+  });
+
+  it('creates the order when the confirmed items match the cart', async () => {
+    const productA = makeProduct(10, 'Figure A', 5);
+    const { useCase, orderRepo } = build([makeCartRow(1, userId, productA, 1)], [productA]);
+
+    await useCase.execute(userId, 'key', [{ productId: 10, quantity: 1 }]);
+
+    expect(orderRepo.createWithItemsCalls).toBe(1);
+  });
+
   it('(c) all-or-nothing: collects every short line item, leaving stock and cart untouched', async () => {
     const productA = makeProduct(10, 'Figure A', 1); // requests 5, short
     const productB = makeProduct(20, 'Figure B', 10); // sufficient
@@ -451,6 +485,23 @@ describe('CreateOrderUseCase', () => {
 
     expect(second.idOrder).toBe(first.idOrder);
     expect(uow.transactionCount).toBe(1);
+    expect(paymentGateway.initiateCalls).toHaveLength(1);
+  });
+
+  it('replays the order when a concurrent request with the same key emptied the cart first', async () => {
+    const productA = makeProduct(10, 'Figure A', 5);
+    const { useCase, orderRepo, paymentGateway } = build(
+      [makeCartRow(1, userId, productA, 1)],
+      [productA],
+    );
+    const first = await useCase.execute(userId, 'shared-key');
+    // The retry looked the key up before the first request committed.
+    jest.spyOn(orderRepo, 'findByIdempotencyKey').mockResolvedValueOnce(null);
+
+    const retry = await useCase.execute(userId, 'shared-key');
+
+    expect(retry.idOrder).toBe(first.idOrder);
+    expect(orderRepo.createWithItemsCalls).toBe(1);
     expect(paymentGateway.initiateCalls).toHaveLength(1);
   });
 
