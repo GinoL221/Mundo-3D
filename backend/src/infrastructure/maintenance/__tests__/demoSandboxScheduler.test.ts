@@ -352,11 +352,11 @@ describe('demoSandboxScheduler quarantine recovery', () => {
 
   it('waits longer after each failure to start recovering an abandoned reset', async () => {
     const minutes: number[] = [];
+    const slot = slotSnapshot({ id: 'slot-1', status: 'resetting', resetAttemptId: 'mine' });
     const scheduler = startDemoSandboxScheduler({
       expireDueLeases: jest.fn().mockResolvedValue([]),
-      listPendingSlots: async () => [
-        slotSnapshot({ id: 'slot-1', status: 'resetting', resetAttemptId: 'mine' }),
-      ],
+      listPendingSlots: async () => [slot],
+      quarantineRecovery: { listSlots: async () => [slot], requeue: jest.fn() },
       resetSlot: jest.fn(),
       recoverInterruptedSlot: jest.fn(async () => {
         minutes.push((Date.now() - start.getTime()) / MINUTE);

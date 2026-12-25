@@ -138,7 +138,8 @@ export function startDemoSandboxScheduler(
     for (const { id: slotId, status, quarantineReason } of slots) {
       if (stopped) return;
       if (status !== 'quarantined') {
-        retries.delete(slotId);
+        // A `resetting` slot keeps its wait until its recovery succeeds.
+        if (status === 'available' || status === 'leased') retries.delete(slotId);
         continue;
       }
       if (quarantineReason === 'generation_exhausted') {
