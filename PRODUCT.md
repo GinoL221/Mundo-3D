@@ -63,7 +63,7 @@ Delivery priority: Buyer interaction first, public STAFF interaction second, and
 
 **Implemented capabilities** (repository functionality; deploying the stack alone does not verify public demo visitor isolation or automatic reset):
 
-- Catalogue with categories and franchises (17 seeded products in `backend/src/database/data/products.json`), plus product detail pages with Web Share / link copy.
+- Catalogue with categories and franchises (26 seeded products in `backend/src/database/data/products.json`), plus product detail pages with Web Share / link copy.
 - Registration and login with email confirmation (`confirm-email.astro`, Brevo HTTPS / SMTP via `MAIL_DRIVER`), JWT in an `httpOnly` cookie, signed double-submit CSRF, refresh-token rotation with family-wide reuse detection, and per-IP plus per-account login throttling.
 - Three-role model: `ADMIN` (1), `USER` (2), `STAFF` (3). See **Roles and responsibilities** below for each role's purpose, tools, and deliberate boundaries. Shopper vs. operational separation is enforced on both backend (`403` for `STAFF`/`ADMIN` on cart, checkout, and `/orders/mine` in real and demo APIs) and frontend (hidden header cart and `Mis pedidos`, workshop stock/edit panel on `/product`, operational notices on `/cart` and `/orders`).
 - Read-only self-profile (`/profile`, backed by `GET /api/users/me` and `GET /api/demo/users/me`) for all authenticated roles, showing account details, active role, permitted scope, demo note when applicable, and role-appropriate shortcuts.
@@ -110,7 +110,7 @@ Public live deployment and operational verification of the visitor-isolated demo
 
 ## Evidence on Hand
 
-- Real product imagery for the 17 seeded catalogue items, under `frontend/public/img/products/`.
+- Real product imagery for the 26 seeded catalogue items, under `frontend/public/img/products/`.
 - A verifiable engineering trail: `odd/tasks/` (current per-feature requirements, decisions, and verification evidence), the frozen `openspec/` archive (specifications and closed change cycles through September 2026; some describe the earlier visual identity), and tests across unit, real-database, and Playwright tiers. Current execution results belong in verification records, not in a fixed test-count claim here.
 - `README.md` documents setup, architecture, and testing strategy; `docs/RUNBOOKS.md` documents the VPS deployment stack, Render fallback, and operational checks.
 

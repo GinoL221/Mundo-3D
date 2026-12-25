@@ -6,11 +6,17 @@ El repositorio contiene una API REST de catálogo, autenticación, administraci�
 
 La intención, el público y los criterios de aceptación están en [`PRODUCT.md`](PRODUCT.md). Su traducción a experiencia y reglas visuales está en [`DESIGN.md`](DESIGN.md), subordinada al [manual de identidad](docs/diseno/manual-identidad.md).
 
-## Explorar la demo — objetivo
+## Explorar la demo
 
-La experiencia prevista permite navegar el catálogo sin registro, probar una compra simulada como comprador y explorar acciones STAFF con datos ficticios y aislados. No incluye cobros reales ni acceso público a ADMIN. Un recorrido breve será opcional; la tienda debe poder explorarse directamente.
+**[mundo-3d.pages.dev](https://mundo-3d.pages.dev)**
 
-**Estado:** este README no publica una URL de demo verificada. El código de la tienda y sus roles no prueba que existan acceso demo sin registro, aislamiento entre visitantes o restauración del estado. Esas capacidades y la disponibilidad pública requieren implementación y verificación separadas; el objetivo no se presenta como desplegado.
+No hace falta registrarse ni instalar nada. El catálogo se puede recorrer directamente, y al iniciar la demo cada visitante recibe un espacio aislado con datos ficticios, donde puede alternar entre tres roles:
+
+- **Comprador:** arma un carrito, confirma un pedido simulado y lo consulta en su historial.
+- **Taller:** revisa pedidos y encargos, y administra piezas y stock.
+- **Admin:** confirma pagos, cancela pedidos con reposición de stock y administra categorías y franquicias.
+
+No hay cobros reales. Los cambios de un visitante no afectan a otros, y el espacio se reinicia al terminar la sesión.
 
 ### Revisar la ingeniería
 
@@ -21,7 +27,7 @@ La experiencia prevista permite navegar el catálogo sin registro, probar una co
 
 ## Inicio rápido local
 
-Esta sección es para ejecutar y desarrollar el proyecto, no un requisito del recorrido previsto para reclutadores.
+Esta sección es para ejecutar y desarrollar el proyecto; no hace falta para probar la demo.
 
 ### Requisitos
 
@@ -183,9 +189,10 @@ Estas capacidades describen la implementación del repositorio; no certifican un
 - Registro y login con sesión JWT en una cookie `httpOnly` (`m3d_auth`), protección CSRF de doble envío firmado (`m3d_csrf`) en cada escritura autenticada, y roles para operaciones administrativas.
 - Administración de productos con stock e imágenes, categorías, franquicias y usuarios.
 - Carrito local con Nanostores y sincronización por API para usuarios autenticados.
-- Creación de pedidos desde el carrito e historial por usuario. El checkout descuenta stock y registra el pedido; el gateway manual genera una referencia sin cobrar dinero ni contactar un procesador externo.
+- Demo aislada por visitante: un esquema MySQL por espacio, cuentas ficticias y reinicio automático. Conexiones y límites en [`docs/demo-sandbox-connections.md`](docs/demo-sandbox-connections.md).
+- Creación de pedidos desde el carrito e historial por usuario. El pedido solo se crea si coincide con el carrito que vio el comprador, y un reintento con la misma clave de idempotencia devuelve el pedido original. El checkout descuenta stock y registra el pedido; el gateway manual genera una referencia sin cobrar dinero ni contactar un procesador externo.
 - Solicitud pública de encargos y consulta de solicitudes guardadas por STAFF/ADMIN, con retención de 30 días. Es recepción y revisión, no cotización, seguimiento de un encargo, pago ni correo automático. Requiere las migraciones aplicadas a la base de destino.
-- Roles ADMIN, USER y STAFF; STAFF puede crear y actualizar productos, pero no eliminarlos. No son, por sí solos, un mecanismo de acceso demo aislado.
+- Roles ADMIN, USER y STAFF; STAFF puede crear y actualizar productos, pero no eliminarlos. Los permisos se aplican en el backend.
 - Páginas informativas, tema claro/oscuro y layouts responsive. La identidad vigente está en el manual y `DESIGN.md`; las superficies PICO/CRT restantes se registran como deuda.
 - Seguridad HTTP con Helmet (política CSP explícita, no los defaults genéricos), CORS, rate limiting, validación y logging estructurado con identificadores de request.
 - Contrato OpenAPI 3.0 versionado en [`backend/openapi.json`](backend/openapi.json), servido en `GET /api/openapi.json` (solo lectura, sin autenticación ni UI `/docs`) y verificado con `pnpm check:openapi`.
@@ -270,16 +277,17 @@ En entornos no productivos sin ninguna de estas variables definidas, `backend/sr
 
 ## Integración continua
 
-El workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) se ejecuta en pushes y pull requests dirigidos a `main`. Usa Node 22, `pnpm 11.0.9` y MySQL 8, con cuatro jobs obligatorios y política fail-closed (ningún paso usa `continue-on-error`; un check que falla o no puede ejecutarse bloquea la integración, nunca se trata como éxito):
+El workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) se ejecuta en pushes y pull requests dirigidos a `main`. Usa Node 22, `pnpm 11.0.9` y MySQL 8, con cinco jobs obligatorios y política fail-closed (ningún paso usa `continue-on-error`; un check que falla o no puede ejecutarse bloquea la integración, nunca se trata como éxito):
 
 | Job                 | Contenido                                                                                                                                                                                                         | Requiere MySQL |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
 | `quality`           | Instalación, `architecture:check`, lint, `type-check`, build backend sin emisión, `test:fast`, scripts standalone `.test.js`/`.test.cjs`, `test:coverage` (sube `backend/coverage/{lcov.info,coverage-summary.json,risk-map.json}` como artefacto), `frontend:check`, `frontend:build`. | No             |
 | `integration`       | Migraciones sobre una base nueva (`mundo_3d_migrate_ci`) y `test:integration` real contra MySQL.                                                                                                                  | Sí             |
 | `e2e`               | Instalación/cache de Chromium y `test:e2e` supervisado con recursos por corrida; solo sube diagnósticos Playwright tras un fallo final.                                                                                       | Sí             |
-| `verification-gate` | Se ejecuta siempre (`if: always()`) y solo pasa si `quality`, `integration` y `e2e` resultaron en `success`; cualquier fallo o cancelación bloquea.                                                               | —              |
+| `sandbox-mysql`     | Aislamiento, reinicio y API de la demo contra contenedores MySQL 8.0 descartables. | Sí             |
+| `verification-gate` | Se ejecuta siempre (`if: always()`) y solo pasa si `quality`, `integration`, `sandbox-mysql` y `e2e` resultaron en `success`; cualquier fallo o cancelación bloquea.                                                               | —              |
 
-Los tres jobs de verificación corren en paralelo; `verification-gate` es el único check pensado para exigirse en la protección de la rama `main` (decisión pendiente de autorización explícita del mantenedor fuera de este repositorio — ver `openspec/changes/verification-baseline-and-ci-gates/`).
+Los cuatro jobs de verificación corren en paralelo; `verification-gate` es el único check pensado para exigirse en la protección de la rama `main` (decisión pendiente de autorización explícita del mantenedor fuera de este repositorio — ver `openspec/changes/verification-baseline-and-ci-gates/`).
 
 ### Dependencias CI y auditoría
 
@@ -331,10 +339,10 @@ Procedimientos ante incidentes (backend que no arranca, `/health/ready` trabado,
 
 Estas son restricciones del comportamiento implementado, no una promesa de roadmap:
 
-- El frontend no persiste el JWT ni lee `Authorization: Bearer`; toda petición autenticada depende de la cookie `httpOnly` `m3d_auth` (`credentials: 'include'`) más el token CSRF de `m3d_csrf`. Solo el carrito sigue en `localStorage` (ver limitación de reconciliación más abajo). `SameSite=Lax` asume que producción sirve el frontend y la API desde el mismo dominio registrable (p. ej. `mundo3d.com` y `api.mundo3d.com`); dos dominios no relacionados invalidarían esa decisión.
-- Los pedidos no representan cobros reales ni garantizan entrega o logística. El checkout modifica stock compartido; el historial por usuario no garantiza aislamiento de demo entre visitantes.
-- No se ha establecido aquí un modo demo con acceso sin registro, sesiones comprador/STAFF aisladas, límites específicos y recuperación del dataset. No se deben publicar credenciales compartidas como sustituto de esas garantías ni exponer ADMIN mediante el futuro acceso demo.
-- El flujo de encargos almacena nombre y email; no debe exponerse a STAFF de demo sin proteger los datos de otros visitantes. El objetivo público usa datos ficticios y no envía correos reales, pero esa restricción no demuestra que toda la aplicación ya bloquee envíos de email.
+- El frontend no persiste el JWT ni lee `Authorization: Bearer`; toda petición autenticada depende de la cookie `httpOnly` `m3d_auth` (`credentials: 'include'`) más el token CSRF de `m3d_csrf`. Solo el carrito sigue en `localStorage`. `SameSite=Lax` asume que producción sirve el frontend y la API desde el mismo dominio registrable (p. ej. `mundo3d.com` y `api.mundo3d.com`); dos dominios no relacionados invalidarían esa decisión.
+- Los pedidos no representan cobros reales ni garantizan entrega o logística. Fuera de la demo, el checkout modifica stock compartido.
+- La cantidad de visitantes simultáneos de la demo está limitada por los espacios configurados.
+- El flujo de encargos fuera de la demo almacena nombre y email de quien escribe.
 - Los uploads de desarrollo/test usan disco local bajo `backend/public/img/`; en producción el middleware selecciona el adaptador Cloudflare R2. El código del adaptador no demuestra que el bucket, las credenciales o la disponibilidad del servicio estén configurados y verificados.
-- El carrito aplica cambios optimistas y sincroniza en segundo plano, pero no dispone de una lectura de reconciliación desde el backend. Un fallo de red sin respuesta puede dejar el estado local y remoto divergentes hasta otra mutación.
+- El carrito aplica cambios optimistas y sincroniza en segundo plano. Si se pierde la respuesta de un pedido y el comprador modifica el carrito antes de reintentar, la nueva confirmación cuenta como otro pedido.
 - La preparación E2E recrea `mundo_3d_test`; nunca debe apuntarse esa ejecución a una base con datos que deban conservarse.
