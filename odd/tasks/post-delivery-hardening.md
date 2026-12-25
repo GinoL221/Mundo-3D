@@ -1,0 +1,26 @@
+# Post-delivery hardening
+
+Consolidate Mundo-3D before maintenance mode. Branch `fix/checkout-consistency`, based on `origin/main` 4f6a6d9.
+Push, pull requests, merges, and any VPS action need separate user approval.
+
+## Specs
+
+- S1 (P1): "Lo corregiría y agregaría pruebas de regresión para sincronizaciones lentas, rechazadas y fallidas." Checkout must not create an order until the server confirmed the cart the buyer sees.
+- S2 (P2): "Mejoraría el ciclo de vida de esa clave y probaría específicamente el escenario de **pedido confirmado en el servidor con respuesta perdida**." The key must survive 5xx responses, a page reload, and an unreadable success response.
+- S3 (P3): "Haría una última validación con: Dos visitantes simultáneos y aislados. Flujo de comprador, taller y administrador. Creación y gestión de pedidos. Expiración y reinicialización de sesiones. Recuperación ante interrupciones. Persistencia y disponibilidad de imágenes."
+- S4 (P4): "Revisaría qué corresponde integrar y qué es material exclusivamente local. También confirmaría la restauración de respaldos antes de considerar cerrada la migración de almacenamiento."
+- S5 (P5): "Revisión final de documentación y presentación profesional"
+
+## Tasks
+
+- [x] T1 (S1, S2): cart confirmation and checkout key lifecycle. Route: inline, one coupled unit. Commit: `fix(checkout): confirm the cart and keep the key of unresolved orders`.
+- [ ] T2 (S3): validate the demo end to end. Route: inline; needs a confirmed disposable database or approval for the public demo. Commit: none expected.
+- [ ] T3 (S4): classify local changes and check backup restoration. Route: inline; VPS access needs approval. Commit: pending.
+- [ ] T4 (S5): final documentation review. Route: inline. Commit: pending.
+
+## Log
+
+- L1 (user request, verbatim): "bien, lo hacemos". It approves the P1 to P5 plan quoted in the specs above.
+- D1: a cart change starts a new checkout attempt. Replaying the old key would return an order with the old contents.
+- D2: a retry of an unresolved, unchanged attempt skips the cart PUT. If the order was already committed, that PUT would recreate the purchased cart.
+- E1 (T1): 10 new frontend tests and 1 backend test failed on the previous code. After the change: frontend 603 passed, backend unit 1706 passed; lint, types, Astro check, formatting, and architecture passed. Real-database integration and Playwright were not run locally.

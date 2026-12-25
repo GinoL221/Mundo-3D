@@ -1,5 +1,6 @@
 import { API_URL, authFetch, getSessionUser } from '../../../config';
 import { cartItems, persistCart, type CartItem } from './cartState';
+import { clearCheckoutAttempt } from './checkoutAttempt';
 
 // Monotonic sequence guard: syncToBackend calls are fire-and-forget with no
 // sequencing between them, so responses can arrive out of order (e.g. an
@@ -10,15 +11,46 @@ import { cartItems, persistCart, type CartItem } from './cartState';
 // state that a newer, already-confirmed sync established.
 let syncSeq = 0;
 
+const inFlightSyncs = new Set<Promise<boolean>>();
+// True when the server's cart may differ from the local one: a sync failed,
+// two syncs overlapped (they can land in either order), or the server cart
+// could not be read.
+let serverCartUncertain = false;
+
+export function markServerCartUncertain(): void {
+  serverCartUncertain = true;
+}
+
 // Background sync to backend API.
 // `previousItems` must reflect the cart state BEFORE the optimistic local
 // update, so that a failed sync can roll back to a known-good state.
-export async function syncToBackend(items: CartItem[], previousItems: CartItem[]): Promise<void> {
+// Resolves to whether the server accepted the cart; it never rejects.
+export async function syncToBackend(
+  items: CartItem[],
+  previousItems: CartItem[],
+): Promise<boolean> {
   const sessionUser = getSessionUser();
-  if (!sessionUser) return; // Not authenticated — skip sync
+  if (!sessionUser) return true; // Not authenticated — skip sync
 
   const mySeq = ++syncSeq;
+  const overlapped = inFlightSyncs.size > 0;
+  if (overlapped) serverCartUncertain = true;
 
+  const request = sendCart(items, previousItems, mySeq);
+  inFlightSyncs.add(request);
+  const accepted = await request;
+  inFlightSyncs.delete(request);
+
+  if (!accepted) serverCartUncertain = true;
+  else if (!overlapped && mySeq === syncSeq) serverCartUncertain = false;
+  return accepted;
+}
+
+async function sendCart(
+  items: CartItem[],
+  previousItems: CartItem[],
+  mySeq: number,
+): Promise<boolean> {
   try {
     const payload = items.map((i) => ({ productId: i.productId, quantity: i.quantity }));
     const res = await authFetch(`${API_URL}/api/cart`, {
@@ -55,6 +87,7 @@ export async function syncToBackend(items: CartItem[], previousItems: CartItem[]
         }),
       );
     }
+    return res.ok;
   } catch {
     // `fetch()` itself threw, meaning we never got a response at all. This
     // is ambiguous — it can mean the network is genuinely down, but in
@@ -65,17 +98,14 @@ export async function syncToBackend(items: CartItem[], previousItems: CartItem[]
     // local state here: the optimistic update already reflects what the
     // user did, and undoing it based on a request we cancelled ourselves
     // would silently corrupt state the user already saw applied (e.g. a
-    // checkout that reported success). Known limitation: there is no
-    // reconciling GET anywhere in the frontend (loadCartFromStorage only
-    // reads localStorage), so a genuine dropped network failure does NOT
-    // self-heal — it silently persists until the user's next cart mutation,
-    // which re-sends the already-diverged local state rather than
-    // reconciling against the server.
+    // checkout that reported success). The server cart is marked uncertain,
+    // so checkout sends the cart again before it creates an order.
     window.dispatchEvent(
       new CustomEvent('cart-sync-error', {
         detail: { message: 'No se pudo sincronizar el carrito con el servidor.' },
       }),
     );
+    return false;
   }
 }
 
@@ -98,6 +128,9 @@ let pendingItems: CartItem[] | null = null;
 let burstPreviousItems: CartItem[] | null = null;
 
 export function scheduleSync(items: CartItem[], previousItems: CartItem[]): void {
+  // A changed cart is a new purchase, never a retry of the previous one.
+  clearCheckoutAttempt();
+
   if (!getSessionUser()) return; // Guest carts never arm a timer.
 
   pendingItems = items; // Latest snapshot wins.
@@ -137,18 +170,42 @@ export function hasPendingSync(): boolean {
 
 // Returns a Promise so a caller that needs the flushed PUT to actually land
 // before doing something else (cartHydration.ts's pre-GET flush) can await
-// it. Existing fire-and-forget callers (pagehide/hidden-tab listeners,
-// checkout(), the debounce/max-wait timers) are unaffected — they already
-// ignore the return value.
-export function flushCartSync(): Promise<void> {
+// it. Resolves to whether the server accepted the flushed cart (true when
+// there was nothing to flush). Fire-and-forget callers (pagehide/hidden-tab
+// listeners, the debounce/max-wait timers) ignore the result.
+export function flushCartSync(): Promise<boolean> {
   const items = pendingItems;
   const previous = burstPreviousItems;
   // Reset BEFORE issuing the request, so a mutation arriving during the
   // in-flight PUT opens a genuinely new burst instead of being folded into
   // the one that is already in flight.
   discardPendingSync();
-  if (items === null || previous === null) return Promise.resolve();
+  if (items === null || previous === null) return Promise.resolve(true);
   return syncToBackend(items, previous);
+}
+
+/**
+ * Resolves to true only when the server holds the cart the buyer sees now.
+ * Stops at the first failure instead of retrying: a rejected sync rolls the
+ * visible cart back, and the buyer has to see that before ordering.
+ */
+export async function confirmCartSync(): Promise<boolean> {
+  while (hasPendingSync() || inFlightSyncs.size > 0) {
+    const earlier = [...inFlightSyncs];
+    const results = await Promise.all([flushCartSync(), ...earlier]);
+    if (results.includes(false)) return false;
+  }
+  if (!serverCartUncertain) return true;
+
+  const items = cartItems.get();
+  return syncToBackend(items, items);
+}
+
+// Test-suite reset hook: module state is shared across a whole test file.
+export function resetCartSync(): void {
+  discardPendingSync();
+  inFlightSyncs.clear();
+  serverCartUncertain = false;
 }
 
 let teardownFlushListeners: (() => void) | null = null;

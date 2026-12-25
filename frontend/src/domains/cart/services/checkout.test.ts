@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkout } from './checkout';
 import { cartItems, type CartItem } from './cartState';
-import { discardPendingSync, hasPendingSync } from './cartSync';
+import { discardPendingSync, flushCartSync, hasPendingSync, resetCartSync } from './cartSync';
+import { clearCheckoutAttempt } from './checkoutAttempt';
 import { CartService } from './CartService';
 
 function createLocalStorageMock() {
@@ -62,7 +63,8 @@ describe('checkout', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    discardPendingSync();
+    resetCartSync();
+    clearCheckoutAttempt();
     cartItems.set([]);
     localStorageMock = createLocalStorageMock();
     fetchMock = vi.fn();
@@ -268,5 +270,180 @@ describe('checkout', () => {
       message: expect.stringMatching(/sesión/i),
     });
     expect(cartItems.get()).toHaveLength(1);
+  });
+
+  describe('cart confirmation before the order', () => {
+    const FIGURE = { id: 7, name: 'Figura', image: 'a.jpg', price: 100 };
+
+    function urls(): string[] {
+      return fetchMock.mock.calls.map((call) => String(call[0]).replace(/^.*\/api/, '/api'));
+    }
+
+    it('creates no order when the server rejects the cart', async () => {
+      stubCookie(LOGGED_IN_COOKIE);
+      CartService.addToCart(FIGURE);
+      fetchMock.mockResolvedValueOnce(jsonResponse(400, {}));
+
+      const result = await checkout();
+
+      expect(result).toEqual({ ok: false, code: 'CART_SYNC', message: expect.any(String) });
+      expect(urls()).toEqual(['/api/cart']);
+      expect(cartItems.get()).toEqual([]);
+    });
+
+    it('creates no order when the cart request fails, and sends the cart again on retry', async () => {
+      stubCookie(LOGGED_IN_COOKIE);
+      CartService.addToCart(FIGURE);
+      fetchMock.mockRejectedValueOnce(new Error('network down'));
+
+      const result = await checkout();
+
+      expect(result).toEqual({ ok: false, code: 'CART_SYNC', message: expect.any(String) });
+      expect(urls()).toEqual(['/api/cart']);
+      expect(cartItems.get()).toHaveLength(1);
+
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, {}));
+      fetchMock.mockResolvedValueOnce(jsonResponse(201, SAMPLE_ORDER_DTO));
+      expect((await checkout()).ok).toBe(true);
+      expect(urls()).toEqual(['/api/cart', '/api/cart', '/api/orders']);
+    });
+
+    it('waits for a cart request that was already in flight', async () => {
+      stubCookie(LOGGED_IN_COOKIE);
+      let resolvePut!: (value: unknown) => void;
+      fetchMock.mockImplementationOnce(() => new Promise((resolve) => (resolvePut = resolve)));
+      fetchMock.mockResolvedValueOnce(jsonResponse(201, SAMPLE_ORDER_DTO));
+      CartService.addToCart(FIGURE);
+      void flushCartSync();
+
+      const pending = checkout();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(urls()).toEqual(['/api/cart']);
+
+      resolvePut(jsonResponse(200, {}));
+      expect((await pending).ok).toBe(true);
+      expect(urls()).toEqual(['/api/cart', '/api/orders']);
+    });
+
+    it('sends the final cart again when two cart requests overlapped', async () => {
+      stubCookie(LOGGED_IN_COOKIE);
+      fetchMock.mockResolvedValue(jsonResponse(200, {}));
+      CartService.addToCart(FIGURE);
+      void flushCartSync();
+      CartService.updateQuantity(7, 3);
+      void flushCartSync();
+      fetchMock.mockImplementation((url: string) =>
+        Promise.resolve(
+          url.includes('/api/orders') ? jsonResponse(201, SAMPLE_ORDER_DTO) : jsonResponse(200, {}),
+        ),
+      );
+
+      expect((await checkout()).ok).toBe(true);
+
+      expect(urls()).toEqual(['/api/cart', '/api/cart', '/api/cart', '/api/orders']);
+      expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({
+        items: [{ productId: 7, quantity: 3 }],
+      });
+    });
+
+    it('sends the local cart first when hydration could not read the server cart', async () => {
+      stubCookie(LOGGED_IN_COOKIE);
+      seedCart([{ productId: 7, name: 'Figura', image: 'a.jpg', unitPrice: 100, quantity: 2 }]);
+      fetchMock.mockRejectedValueOnce(new Error('network down'));
+      await CartService.hydrateFromServer();
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, {}));
+      fetchMock.mockResolvedValueOnce(jsonResponse(201, SAMPLE_ORDER_DTO));
+
+      expect((await checkout()).ok).toBe(true);
+      expect(urls()).toEqual(['/api/cart', '/api/cart', '/api/orders']);
+      expect(fetchMock.mock.calls[1][1].method).toBe('PUT');
+    });
+  });
+
+  describe('order committed but response lost', () => {
+    const CART: CartItem[] = [
+      { productId: 1, name: 'X', image: 'a.jpg', unitPrice: 100, quantity: 1 },
+    ];
+    const keyOf = (call: number): string =>
+      fetchMock.mock.calls[call][1].headers['Idempotency-Key'];
+
+    beforeEach(() => {
+      stubCookie(LOGGED_IN_COOKIE);
+      vi.stubGlobal('sessionStorage', createLocalStorageMock());
+      seedCart(CART);
+    });
+
+    it('replays with the same key after a 5xx and never sends the cart again', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(502, {}));
+      fetchMock.mockResolvedValueOnce(jsonResponse(201, SAMPLE_ORDER_DTO));
+
+      const first = await checkout();
+      expect(first).toEqual({ ok: false, code: 'NETWORK', message: expect.any(String) });
+      expect(cartItems.get()).toEqual(CART);
+      expect(await checkout()).toEqual({ ok: true, idOrder: 41, totalAmount: 3000 });
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(keyOf(1)).toBe(keyOf(0));
+    });
+
+    it('replays with the same key after a success response that cannot be read', async () => {
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: () => Promise.reject(new Error('truncated')),
+      });
+      fetchMock.mockResolvedValueOnce(jsonResponse(201, SAMPLE_ORDER_DTO));
+
+      expect(await checkout()).toMatchObject({ ok: false, code: 'NETWORK' });
+      expect(cartItems.get()).toEqual(CART);
+      expect((await checkout()).ok).toBe(true);
+      expect(keyOf(1)).toBe(keyOf(0));
+    });
+
+    it('replays with the same key after a page reload', async () => {
+      fetchMock.mockRejectedValueOnce(new Error('network down'));
+      fetchMock.mockResolvedValueOnce(jsonResponse(201, SAMPLE_ORDER_DTO));
+      await checkout();
+
+      vi.stubGlobal('window', {
+        dispatchEvent: vi.fn(),
+        addEventListener: vi.fn(),
+        location: { port: '' },
+      });
+      vi.stubGlobal('document', { cookie: LOGGED_IN_COOKIE, addEventListener: vi.fn() });
+      vi.resetModules();
+      const reloadedState = await import('./cartState');
+      const reloaded = await import('./checkout');
+      reloadedState.cartItems.set(CART);
+
+      expect((await reloaded.checkout()).ok).toBe(true);
+      expect(keyOf(1)).toBe(keyOf(0));
+    });
+
+    it('keeps the key when a retry is rate limited, because the first request may have committed', async () => {
+      fetchMock.mockRejectedValueOnce(new Error('network down'));
+      fetchMock.mockResolvedValueOnce(jsonResponse(429, { error: 'Demasiados intentos' }));
+      fetchMock.mockResolvedValueOnce(jsonResponse(201, SAMPLE_ORDER_DTO));
+
+      await checkout();
+      expect(await checkout()).toMatchObject({ ok: false, message: 'Demasiados intentos' });
+      await checkout();
+
+      expect(keyOf(2)).toBe(keyOf(0));
+    });
+
+    it('starts a new attempt when the buyer changes the cart, even back to the same contents', async () => {
+      fetchMock.mockRejectedValueOnce(new Error('network down'));
+      await checkout();
+
+      CartService.updateQuantity(1, 2);
+      CartService.updateQuantity(1, 1);
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, {}));
+      fetchMock.mockResolvedValueOnce(jsonResponse(201, SAMPLE_ORDER_DTO));
+      expect((await checkout()).ok).toBe(true);
+
+      expect(fetchMock.mock.calls[1][0]).toContain('/api/cart');
+      expect(keyOf(2)).not.toBe(keyOf(0));
+    });
   });
 });

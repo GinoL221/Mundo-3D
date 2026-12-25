@@ -454,6 +454,23 @@ describe('CreateOrderUseCase', () => {
     expect(paymentGateway.initiateCalls).toHaveLength(1);
   });
 
+  it('replays the order when a concurrent request with the same key emptied the cart first', async () => {
+    const productA = makeProduct(10, 'Figure A', 5);
+    const { useCase, orderRepo, paymentGateway } = build(
+      [makeCartRow(1, userId, productA, 1)],
+      [productA],
+    );
+    const first = await useCase.execute(userId, 'shared-key');
+    // The retry looked the key up before the first request committed.
+    jest.spyOn(orderRepo, 'findByIdempotencyKey').mockResolvedValueOnce(null);
+
+    const retry = await useCase.execute(userId, 'shared-key');
+
+    expect(retry.idOrder).toBe(first.idOrder);
+    expect(orderRepo.createWithItemsCalls).toBe(1);
+    expect(paymentGateway.initiateCalls).toHaveLength(1);
+  });
+
   it('(e) calls the payment gateway strictly after the transaction commits, never inside the transactional callback', async () => {
     const productA = makeProduct(10, 'Figure A', 5);
     const cartRows = [makeCartRow(1, userId, productA, 1)];

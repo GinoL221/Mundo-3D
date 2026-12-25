@@ -44,7 +44,13 @@ export class CreateOrderUseCase {
     try {
       order = await this.uow.runInTransaction((tx) => this.checkout(userId, idempotencyKey, tx));
     } catch (error) {
-      if (error instanceof DuplicateIdempotencyKeyException) {
+      // A concurrent request with the same key may have committed after the
+      // lookup above. The loser then finds either the key taken or the cart
+      // already ordered, depending on which one it reaches first.
+      if (
+        error instanceof DuplicateIdempotencyKeyException ||
+        error instanceof EmptyCartException
+      ) {
         const replay = await this.orderRepo.findByIdempotencyKey(userId, idempotencyKey);
         if (replay) {
           return mapToOrderDTO(replay);

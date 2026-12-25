@@ -1,6 +1,6 @@
 import { API_URL, authFetch, getSessionUser, isOperationalRole } from '../../../config';
 import { cartItems, persistCart, type CartItem } from './cartState';
-import { flushCartSync, hasPendingSync, scheduleSync } from './cartSync';
+import { flushCartSync, hasPendingSync, markServerCartUncertain, scheduleSync } from './cartSync';
 
 // The frontend cannot import from backend/; this mirrors backend
 // ShoppingCartDTO / GetCartResult and is kept in sync by hand.
@@ -150,6 +150,7 @@ export async function hydrateFromServer(options?: {
     try {
       res = await authFetch(`${API_URL}/api/cart`, { method: 'GET' });
     } catch {
+      markServerCartUncertain();
       return {
         ok: false,
         items: cartItems.get(),
@@ -160,6 +161,7 @@ export async function hydrateFromServer(options?: {
     }
 
     if (!res.ok) {
+      markServerCartUncertain();
       return {
         ok: false,
         items: cartItems.get(),
@@ -176,6 +178,7 @@ export async function hydrateFromServer(options?: {
         throw new Error('malformed cart response: items is not an array');
       server = mapServerCart(body.items);
     } catch {
+      markServerCartUncertain();
       return {
         ok: false,
         items: cartItems.get(),

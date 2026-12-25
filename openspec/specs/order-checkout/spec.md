@@ -37,6 +37,30 @@ order instead.
 - THEN no second order MUST be created and no second stock decrement MUST occur
 - AND the response MUST return the original committed order
 
+#### Scenario: Retry overlaps the original request
+
+- GIVEN a request with key K is still being processed for user U
+- WHEN user U retries with the same key K and finds the cart already ordered
+- THEN the response MUST return the order committed for K, not an empty-cart error
+
+#### Scenario: Client retries an attempt with an unknown outcome
+
+- GIVEN a checkout ended in a network failure, a 5xx, or an unreadable success response
+- WHEN the buyer retries with the same cart, even after a page reload
+- THEN the client MUST send the same key and MUST NOT send the cart again
+- AND any change to the cart MUST start a new attempt with a new key
+
+### Requirement: Confirmed Cart Before Checkout
+
+The client MUST NOT call `POST /api/orders` for a new attempt until the server
+has accepted the cart the buyer sees, including any cart request in flight.
+
+#### Scenario: Cart update fails
+
+- GIVEN a cart change that the server rejected or never answered
+- WHEN the buyer checks out
+- THEN no order request MUST be sent and the buyer MUST be told that no order was created
+
 ### Requirement: All-or-Nothing Stock Decrement
 
 Order creation MUST decrement stock for every line item within one
