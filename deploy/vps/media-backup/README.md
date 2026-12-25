@@ -18,13 +18,41 @@ restic --stdin-from-command ◀────────────────�
 | `pc/config.example` | PC, once | Template for `~/.config/mundo-3d-media-backup/config`: private addresses, port and user. The real file is never committed. |
 | `pc/install-vps-side` | PC → VPS | Creates the read-only Garage key and stores its credentials only on the VPS (mode 600), installs the dump script, appends the restricted key to `authorized_keys`. |
 | `pc/install-local` | PC | Installs scripts into `~/.local/bin` and the systemd user units. Does not enable timers. |
-| `pc/mundo-3d-media-backup` | PC, daily 13:20 | Pulls the tar into restic (3 attempts), then `forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune`. |
-| `pc/mundo-3d-media-backup-check` | PC, daily 14:20 | `restic check --read-data-subset=25%` and fails when the latest snapshot is older than 48 h. |
+| `pc/mundo-3d-media-backup` | PC, daily 13:20 | Pulls the tar into restic (3 attempts), then `forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune`. Waits up to 10 minutes for a repository lock. |
+| `pc/mundo-3d-media-backup-check` | PC, daily 14:20 | Starts the backup unit first when the latest snapshot is missing or older than 48 h, then `restic check --read-data-subset=25%`. Fails if that backup fails or the snapshot is still stale. |
 | `pc/mundo-3d-media-restore-test` | PC, on demand | Restores the latest snapshot into a temporary directory and verifies every object against `SHA256SUMS`; optional expected hashes as arguments. |
 
-On reinstall, the VPS installer stops if the existing SSH key has a different restriction line or duplicate entries, or if the Garage key's permissions differ from one read-only grant on `mundo-3d-media` with bucket creation disabled. It does not repair existing permissions automatically. To check this behavior without connecting to the VPS, run `node --test deploy/vps/media-backup/tests/*.test.js`.
+On reinstall, the VPS installer stops if the existing SSH key has a different restriction line or duplicate entries, or if the Garage key's permissions differ from one read-only grant on `mundo-3d-media` with bucket creation disabled. It does not repair existing permissions automatically, with one exception: see "Rerun after a failed grant". To check this behavior without connecting to the VPS, run `node --test deploy/vps/media-backup/tests/*.test.js`.
 
 Failures of either service raise a desktop notification (`mundo-3d-media-backup-notify@`).
+
+After the PC has been off for more than 48 h both timers fire together. The check then starts
+the backup unit (joining the catch-up run if one is already in progress) and judges freshness
+afterwards, so it does not raise a false stale alert.
+
+Object names may hold spaces, quotes and backslashes. A name with a line break (LF or CR) stops
+the dump with an explicit error, because the busybox `sha256sum` in the rclone image cannot
+record it in `SHA256SUMS`.
+
+## Rerun after a failed grant
+
+`pc/install-vps-side` stores the new key's credentials before granting it read access. If the
+grant fails, it shows Garage's error and stops. Fix the cause and run it again: when the key
+recorded in the credentials file has no permission on any bucket and cannot create buckets, the
+read grant is retried. Any other mismatch (write, owner, extra buckets, bucket creation) is
+still refused and left for you to resolve.
+
+## Updating an existing installation
+
+From an up-to-date checkout:
+
+```bash
+deploy/vps/media-backup/pc/install-local     # PC scripts and systemd units; timers stay as they are
+deploy/vps/media-backup/pc/install-vps-side  # overwrites ~/bin/mundo-3d-media-dump.sh on the VPS
+```
+
+The second command copies the dump script on every successful run. It stops before copying if
+the SSH key line or the Garage key permissions do not match, so check that it exits 0.
 
 ## Setup
 

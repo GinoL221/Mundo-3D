@@ -22,7 +22,11 @@ restored=$(find objects -type f | wc -l)
 [[ "$listed" -eq "$restored" ]] || { echo "restore-test: $restored files restored, $listed listed" >&2; exit 1; }
 
 for expected in "$@"; do
-  if ! awk '{print $1}' SHA256SUMS | grep -qx "$expected"; then
+  # One awk, no pipe: an early-exit reader would trip pipefail through SIGPIPE.
+  # sha256sum prefixes the line with a backslash when it had to escape the name.
+  if ! awk -v expected="$expected" '
+    { hash = $1; sub(/^\\/, "", hash); if (hash "" == expected "") found = 1 }
+    END { exit !found }' SHA256SUMS; then
     echo "restore-test: expected hash $expected not found" >&2
     exit 1
   fi

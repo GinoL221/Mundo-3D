@@ -29,9 +29,15 @@ stage=/tmp/stage
 mkdir -p "$stage/objects"
 rclone copy garage:mundo-3d-media "$stage/objects" --retries 3 --s3-no-check-bucket -q
 cd "$stage"
-find objects -type f | sort > files.txt
+# busybox sha256sum does not escape line breaks, so such a name would corrupt SHA256SUMS.
+nl="
+"
+cr=$(printf "\r")
+[ -z "$(find objects -path "*$nl*" -o -path "*$cr*")" ] || { echo "mundo-3d-media-dump: an object name contains a line break" >&2; exit 1; }
+# NUL-delimited: object names may hold blanks, quotes and backslashes.
+find objects -type f -print0 | sort -z > files.txt
 [ -s files.txt ] || { echo "mundo-3d-media-dump: bucket listing is empty" >&2; exit 1; }
-xargs sha256sum < files.txt > SHA256SUMS
+xargs -0 sha256sum < files.txt > SHA256SUMS
 rm files.txt
 tar -cf - SHA256SUMS objects
 '
