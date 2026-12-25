@@ -67,7 +67,7 @@ describe('OrderApiController', () => {
 
       await controller.create(req as Request, res as Response, next);
 
-      expect(mockCreateOrderUseCase.execute).toHaveBeenCalledWith(7, 'key-1');
+      expect(mockCreateOrderUseCase.execute).toHaveBeenCalledWith(7, 'key-1', undefined);
       expect(res.status).toHaveBeenCalledWith(201);
       expect(res.json).toHaveBeenCalledWith(sampleOrder);
       expect(next).not.toHaveBeenCalled();

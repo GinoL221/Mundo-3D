@@ -12,14 +12,12 @@ import { clearCheckoutAttempt } from './checkoutAttempt';
 let syncSeq = 0;
 
 const inFlightSyncs = new Set<Promise<boolean>>();
-// True when the server's cart may differ from the local one: a sync failed,
-// two syncs overlapped (they can land in either order), or the server cart
-// could not be read.
+// True when the server's cart may differ from the local one: a sync failed, or
+// two syncs overlapped (they can land in either order).
 let serverCartUncertain = false;
 
-export function markServerCartUncertain(): void {
-  serverCartUncertain = true;
-}
+// Checkout waits for cart syncs, so a request that never ends must not block it.
+const SYNC_TIMEOUT_MS = 15_000;
 
 // Background sync to backend API.
 // `previousItems` must reflect the cart state BEFORE the optimistic local
@@ -68,6 +66,7 @@ async function sendCart(
       // ever get a response — see the catch block below for how that case
       // is handled.
       keepalive: true,
+      signal: AbortSignal.timeout(SYNC_TIMEOUT_MS),
     });
 
     if (!res.ok) {

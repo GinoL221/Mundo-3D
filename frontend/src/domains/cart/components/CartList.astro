@@ -267,6 +267,8 @@
     const button = document.querySelector('.cart__btn-checkout') as HTMLButtonElement | null;
     if (!button) return;
     button.disabled = busy;
+    // An edit made while the order is being created would belong to neither cart.
+    document.getElementById('cart-items-container')?.toggleAttribute('inert', busy);
     button.setAttribute('aria-busy', String(busy));
     syncCheckoutButtonLabel(busy);
   }

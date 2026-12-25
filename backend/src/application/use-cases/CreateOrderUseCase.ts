@@ -5,6 +5,8 @@ import { ProductRepositoryPort } from '../../domain/ports/ProductRepositoryPort'
 import { PaymentGatewayPort } from '../../domain/ports/PaymentGatewayPort';
 import { LoggerPort } from '../../domain/ports/LoggerPort';
 import { Order } from '../../domain/entities/Order';
+import { ShoppingCart } from '../../domain/entities/ShoppingCart';
+import { CartChangedException } from '../../domain/exceptions/CartChangedException';
 import { EmptyCartException } from '../../domain/exceptions/EmptyCartException';
 import {
   InsufficientStockException,
@@ -15,6 +17,20 @@ import { DuplicateIdempotencyKeyException } from '../../domain/exceptions/Duplic
 import { OrderDTO, mapToOrderDTO } from '../dtos/OrderDTO';
 
 const CHECKOUT_CURRENCY = 'ARS';
+
+export interface ConfirmedCartItem {
+  productId: number;
+  quantity: number;
+}
+
+function matchesCart(confirmed: ConfirmedCartItem[], cartRows: ShoppingCart[]): boolean {
+  const quantities = new Map(confirmed.map((item) => [item.productId, item.quantity]));
+  return (
+    confirmed.length === cartRows.length &&
+    quantities.size === cartRows.length &&
+    cartRows.every((row) => quantities.get(row.idProduct) === row.quantity)
+  );
+}
 
 // Checkout transaction flow (see design.md's Data Flow section):
 //   1. Idempotency short-circuit outside any transaction.
@@ -34,7 +50,15 @@ export class CreateOrderUseCase {
     private readonly logger: LoggerPort,
   ) {}
 
-  async execute(userId: number, idempotencyKey: string): Promise<OrderDTO> {
+  /**
+   * `confirmedItems` is the cart the buyer saw when ordering. When present, an
+   * order is created only if it matches the locked cart.
+   */
+  async execute(
+    userId: number,
+    idempotencyKey: string,
+    confirmedItems?: ConfirmedCartItem[],
+  ): Promise<OrderDTO> {
     const existing = await this.orderRepo.findByIdempotencyKey(userId, idempotencyKey);
     if (existing) {
       return mapToOrderDTO(existing);
@@ -42,7 +66,9 @@ export class CreateOrderUseCase {
 
     let order: Order;
     try {
-      order = await this.uow.runInTransaction((tx) => this.checkout(userId, idempotencyKey, tx));
+      order = await this.uow.runInTransaction((tx) =>
+        this.checkout(userId, idempotencyKey, confirmedItems, tx),
+      );
     } catch (error) {
       // A concurrent request with the same key may have committed after the
       // lookup above. The loser then finds either the key taken or the cart
@@ -68,11 +94,15 @@ export class CreateOrderUseCase {
   private async checkout(
     userId: number,
     idempotencyKey: string,
+    confirmedItems: ConfirmedCartItem[] | undefined,
     tx: TransactionContext,
   ): Promise<Order> {
     const cartRows = await this.cartRepo.findActiveForUpdate(userId, tx);
     if (cartRows.length === 0) {
       throw new EmptyCartException();
+    }
+    if (confirmedItems && !matchesCart(confirmedItems, cartRows)) {
+      throw new CartChangedException();
     }
 
     const shortages: StockShortage[] = [];

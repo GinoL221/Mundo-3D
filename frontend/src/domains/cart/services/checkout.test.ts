@@ -39,6 +39,11 @@ function seedCart(items: CartItem[]) {
   cartItems.set(items);
 }
 
+function serverCart(idProduct: number, quantity: number) {
+  const product = { idProduct, nameProduct: 'X', price: 100, image: null };
+  return { items: [{ idProduct, quantity, unitPrice: 100, product }], total: 100 * quantity };
+}
+
 const SAMPLE_ORDER_DTO = {
   idOrder: 41,
   idUser: 7,
@@ -368,17 +373,31 @@ describe('checkout', () => {
       });
     });
 
-    it('sends the local cart first when hydration could not read the server cart', async () => {
+    it('orders exactly the visible cart, and shows the stored one when they differ', async () => {
+      stubCookie(LOGGED_IN_COOKIE);
+      seedCart([{ productId: 1, name: 'X', image: 'a.jpg', unitPrice: 100, quantity: 1 }]);
+      fetchMock.mockResolvedValueOnce(jsonResponse(409, { error: 'x', code: 'CART_CHANGED' }));
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, serverCart(2, 3)));
+
+      const result = await checkout();
+
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+        items: [{ productId: 1, quantity: 1 }],
+      });
+      expect(result).toEqual({ ok: false, code: 'CART_CHANGED', message: expect.any(String) });
+      expect(cartItems.get()).toMatchObject([{ productId: 2, quantity: 3 }]);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('never overwrites the server cart after hydration failed to read it', async () => {
       stubCookie(LOGGED_IN_COOKIE);
       seedCart([{ productId: 7, name: 'Figura', image: 'a.jpg', unitPrice: 100, quantity: 2 }]);
-      fetchMock.mockRejectedValueOnce(new Error('network down'));
+      fetchMock.mockResolvedValueOnce(jsonResponse(503, {}));
       await CartService.hydrateFromServer();
-      fetchMock.mockResolvedValueOnce(jsonResponse(200, {}));
-      fetchMock.mockResolvedValueOnce(jsonResponse(201, SAMPLE_ORDER_DTO));
+      fetchMock.mockResolvedValueOnce(jsonResponse(409, { error: 'vacío', code: 'EMPTY_CART' }));
 
-      expect((await checkout()).ok).toBe(true);
-      expect(urls()).toEqual(['/api/cart', '/api/cart', '/api/orders']);
-      expect(fetchMock.mock.calls[1][1].method).toBe('PUT');
+      expect(await checkout()).toMatchObject({ ok: false, code: 'EMPTY_CART' });
+      expect(urls()).toEqual(['/api/cart', '/api/orders']);
     });
   });
 
@@ -452,6 +471,28 @@ describe('checkout', () => {
       await checkout();
 
       expect(keyOf(2)).toBe(keyOf(0));
+    });
+
+    it('does not replay the old order for an identical cart added later from another tab', async () => {
+      fetchMock.mockRejectedValueOnce(new Error('network down'));
+      await checkout();
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, serverCart(1, 1)));
+      await CartService.hydrateFromServer();
+      fetchMock.mockResolvedValueOnce(jsonResponse(201, SAMPLE_ORDER_DTO));
+      await checkout();
+
+      expect(keyOf(2)).not.toBe(keyOf(0));
+    });
+
+    it('does not bring back an ordered cart when the buyer logs in again', async () => {
+      fetchMock.mockRejectedValueOnce(new Error('network down'));
+      await checkout();
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { items: [], total: 0 }));
+
+      const result = await CartService.hydrateFromServer({ mergeLocal: true });
+
+      expect(result).toMatchObject({ ok: true, items: [], syncScheduled: false });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
     it('starts a new attempt when the buyer changes the cart, even back to the same contents', async () => {

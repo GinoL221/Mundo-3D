@@ -4,6 +4,12 @@ import { MAX_PAGE_SIZE } from '../../../application/use-cases/ListMyOrdersUseCas
 
 const IDEMPOTENCY_KEY_HEADER = 'idempotency-key';
 
+function isConfirmedItem(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const { productId, quantity } = value as Record<string, unknown>;
+  return [productId, quantity].every((field) => Number.isInteger(field) && Number(field) >= 1);
+}
+
 // `POST /api/orders` requires a client-generated `Idempotency-Key` header
 // (order-checkout spec, "Idempotency Key on Checkout"). Unlike the other
 // validators in this folder (express-validator chains consumed by the shared
@@ -25,6 +31,15 @@ export const orderCreateValidation = (
     return res.status(400).json({
       error: 'Falta el header Idempotency-Key',
       code: 'IDEMPOTENCY_KEY_REQUIRED',
+    });
+  }
+
+  // Optional: the cart the buyer saw, which the server compares with its own.
+  const { items } = (req.body ?? {}) as { items?: unknown };
+  if (items !== undefined && !(Array.isArray(items) && items.every(isConfirmedItem))) {
+    return res.status(400).json({
+      error: 'Los productos del pedido no son válidos',
+      code: 'INVALID_ORDER_ITEMS',
     });
   }
 

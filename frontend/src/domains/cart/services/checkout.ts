@@ -1,5 +1,6 @@
 import { API_URL, authFetch, getSessionUser } from '../../../config';
 import { cartItems, persistCart } from './cartState';
+import { hydrateFromServer } from './cartHydration';
 import { confirmCartSync, discardPendingSync } from './cartSync';
 import {
   clearCheckoutAttempt,
@@ -10,6 +11,7 @@ import {
 export type CheckoutErrorCode =
   | 'UNAUTHENTICATED'
   | 'EMPTY_CART'
+  | 'CART_CHANGED'
   | 'INSUFFICIENT_STOCK'
   | 'CART_SYNC'
   | 'NETWORK'
@@ -111,7 +113,9 @@ export async function checkout(): Promise<CheckoutResult> {
         'Content-Type': 'application/json',
         'Idempotency-Key': idempotencyKey,
       },
-      body: '{}',
+      body: JSON.stringify({
+        items: cartItems.get().map(({ productId, quantity }) => ({ productId, quantity })),
+      }),
     });
   } catch {
     return unresolvedResult();
@@ -148,6 +152,17 @@ export async function checkout(): Promise<CheckoutResult> {
     body = (await res.json()) as OrderApiErrorBody;
   } catch {
     // No/malformed body — fall through to the UNKNOWN default below.
+  }
+
+  if (body.code === 'CART_CHANGED') {
+    const { ok } = await hydrateFromServer();
+    return {
+      ok: false,
+      code: 'CART_CHANGED',
+      message: ok
+        ? 'Tu carrito había cambiado, así que no creamos el pedido. Ya lo actualizamos: revisalo y volvé a confirmar.'
+        : 'Tu carrito había cambiado, así que no creamos el pedido. Recargá la página para ver la versión actual.',
+    };
   }
 
   return {

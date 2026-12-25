@@ -61,6 +61,14 @@ has accepted the cart the buyer sees, including any cart request in flight.
 - WHEN the buyer checks out
 - THEN no order request MUST be sent and the buyer MUST be told that no order was created
 
+#### Scenario: Submitted items differ from the stored cart
+
+- GIVEN `POST /api/orders` includes `items`, the cart the buyer saw
+- WHEN they differ from the buyer's locked active cart
+- THEN the response MUST be HTTP 409 `CART_CHANGED` with no order and no stock change
+- AND the client MUST show the stored cart before the buyer can order again
+- AND a request without `items` MUST keep its previous behavior
+
 ### Requirement: All-or-Nothing Stock Decrement
 
 Order creation MUST decrement stock for every line item within one

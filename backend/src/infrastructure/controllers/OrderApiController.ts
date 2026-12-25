@@ -1,5 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
-import { CreateOrderUseCase } from '../../application/use-cases/CreateOrderUseCase';
+import {
+  ConfirmedCartItem,
+  CreateOrderUseCase,
+} from '../../application/use-cases/CreateOrderUseCase';
 import { GetOrderByIdUseCase } from '../../application/use-cases/GetOrderByIdUseCase';
 import { ListOrdersUseCase } from '../../application/use-cases/ListOrdersUseCase';
 import { ConfirmOrderPaymentUseCase } from '../../application/use-cases/ConfirmOrderPaymentUseCase';
@@ -8,6 +11,7 @@ import {
   ListMyOrdersUseCase,
   DEFAULT_PAGE_SIZE,
 } from '../../application/use-cases/ListMyOrdersUseCase';
+import { CartChangedException } from '../../domain/exceptions/CartChangedException';
 import { EmptyCartException } from '../../domain/exceptions/EmptyCartException';
 import { InsufficientStockException } from '../../domain/exceptions/InsufficientStockException';
 import { IllegalOrderTransitionException } from '../../domain/exceptions/IllegalOrderTransitionException';
@@ -30,7 +34,8 @@ export class OrderApiController {
   create = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const idempotencyKey = req.headers[IDEMPOTENCY_KEY_HEADER] as string;
-      const order = await this.createOrderUseCase.execute(req.user!.userId, idempotencyKey);
+      const { items } = (req.body ?? {}) as { items?: ConfirmedCartItem[] };
+      const order = await this.createOrderUseCase.execute(req.user!.userId, idempotencyKey, items);
       res.status(201).json(order);
     } catch (error) {
       if (this.handleDomainError(error, res)) {
@@ -130,6 +135,13 @@ export class OrderApiController {
   private handleDomainError(error: unknown, res: Response): boolean {
     if (error instanceof EmptyCartException) {
       res.status(409).json({ error: 'El carrito está vacío', code: 'EMPTY_CART' });
+      return true;
+    }
+    if (error instanceof CartChangedException) {
+      res.status(409).json({
+        error: 'El carrito cambió desde la última vez que lo viste',
+        code: 'CART_CHANGED',
+      });
       return true;
     }
     if (error instanceof InsufficientStockException) {

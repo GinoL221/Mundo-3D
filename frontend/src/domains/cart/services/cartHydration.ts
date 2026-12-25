@@ -1,6 +1,7 @@
 import { API_URL, authFetch, getSessionUser, isOperationalRole } from '../../../config';
 import { cartItems, persistCart, type CartItem } from './cartState';
-import { flushCartSync, hasPendingSync, markServerCartUncertain, scheduleSync } from './cartSync';
+import { flushCartSync, hasPendingSync, scheduleSync } from './cartSync';
+import { clearCheckoutAttempt, getUnresolvedCheckoutKey } from './checkoutAttempt';
 
 // The frontend cannot import from backend/; this mirrors backend
 // ShoppingCartDTO / GetCartResult and is kept in sync by hand.
@@ -150,7 +151,6 @@ export async function hydrateFromServer(options?: {
     try {
       res = await authFetch(`${API_URL}/api/cart`, { method: 'GET' });
     } catch {
-      markServerCartUncertain();
       return {
         ok: false,
         items: cartItems.get(),
@@ -161,7 +161,6 @@ export async function hydrateFromServer(options?: {
     }
 
     if (!res.ok) {
-      markServerCartUncertain();
       return {
         ok: false,
         items: cartItems.get(),
@@ -178,7 +177,6 @@ export async function hydrateFromServer(options?: {
         throw new Error('malformed cart response: items is not an array');
       server = mapServerCart(body.items);
     } catch {
-      markServerCartUncertain();
       return {
         ok: false,
         items: cartItems.get(),
@@ -188,7 +186,12 @@ export async function hydrateFromServer(options?: {
       };
     }
 
-    const shouldMerge = options?.mergeLocal === true && initialLocal.length > 0;
+    // The server already confirmed the cart of an unresolved checkout. Merging
+    // it again would double it, or bring back a cart that was ordered.
+    const shouldMerge =
+      options?.mergeLocal === true &&
+      initialLocal.length > 0 &&
+      getUnresolvedCheckoutKey() === null;
 
     if (!shouldMerge) {
       // A burst that opened DURING the GET (after our own pre-flush above)
@@ -203,6 +206,10 @@ export async function hydrateFromServer(options?: {
           reason: 'superseded',
         };
       }
+
+      // An active cart on the server was not ordered, so its next checkout is a
+      // new attempt and must not replay an earlier order.
+      if (server.length > 0) clearCheckoutAttempt();
 
       const priceDrifts = detectPriceDrift(initialLocal, server);
       cartItems.set(server);

@@ -67,6 +67,22 @@ const controller = new OrderApiController(
  *         required: true
  *         schema: { type: string }
  *         description: Client-generated dedup token (order-checkout spec). Missing/blank -> 400 IDEMPOTENCY_KEY_REQUIRED.
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               items:
+ *                 type: array
+ *                 description: Cart the buyer saw. If it differs from the stored cart, no order is created (409 CART_CHANGED).
+ *                 items:
+ *                   type: object
+ *                   required: [productId, quantity]
+ *                   properties:
+ *                     productId: { type: integer, minimum: 1 }
+ *                     quantity: { type: integer, minimum: 1 }
  *     responses:
  *       '201':
  *         description: Order created.
@@ -74,14 +90,14 @@ const controller = new OrderApiController(
  *           application/json:
  *             schema: { $ref: '#/components/schemas/Order' }
  *       '400':
- *         description: Missing Idempotency-Key header.
+ *         description: Missing Idempotency-Key header, or malformed items.
  *         content:
  *           application/json:
  *             schema: { $ref: '#/components/schemas/ErrorWithCode' }
  *       '401': { description: Not authenticated. }
  *       '403': { description: 'Authenticated as STAFF or ADMIN, or invalid/missing CSRF token.' }
  *       '409':
- *         description: Empty cart, or insufficient stock for one or more items.
+ *         description: Empty cart, cart different from the submitted items, or insufficient stock for one or more items.
  *         content:
  *           application/json:
  *             schema:

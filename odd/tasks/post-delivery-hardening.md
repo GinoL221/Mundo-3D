@@ -13,7 +13,7 @@ Push, pull requests, merges, and any VPS action need separate user approval.
 
 ## Tasks
 
-- [x] T1 (S1, S2): cart confirmation and checkout key lifecycle. Route: inline, one coupled unit. Commit: `fix(checkout): confirm the cart and keep the key of unresolved orders`.
+- [x] T1 (S1, S2): cart confirmation and checkout key lifecycle. Route: inline, one coupled unit. Commit: `fix(checkout): confirm the cart and keep the key of unresolved orders`, `fix(checkout): send cart changes made during confirmation`, `fix(checkout): reject orders that differ from the visible cart`.
 - [ ] T2 (S3): validate the demo end to end. Route: inline; needs a confirmed disposable database or approval for the public demo. Commit: none expected.
 - [ ] T3 (S4): classify local changes and check backup restoration. Route: inline; VPS access needs approval. Commit: pending.
 - [ ] T4 (S5): final documentation review. Route: inline. Commit: pending.
@@ -24,3 +24,6 @@ Push, pull requests, merges, and any VPS action need separate user approval.
 - D1: a cart change starts a new checkout attempt. Replaying the old key would return an order with the old contents.
 - D2: a retry of an unresolved, unchanged attempt skips the cart PUT. If the order was already committed, that PUT would recreate the purchased cart.
 - E1 (T1): 10 new frontend tests and 1 backend test failed on the previous code. After the change: frontend 603 passed, backend unit 1706 passed; lint, types, Astro check, formatting, and architecture passed. Real-database integration and Playwright were not run locally.
+- E2 (T1): native review `review-10d3a300b23eadc1` found one blocking defect (a cart change during confirmation was not sent). Fixed in `fix(checkout): send cart changes made during confirmation`; review approved and closed.
+- E3 (T1): the independent verifier reproduced more cases with a fake server. `POST /api/orders` now receives the visible cart, and the server rejects a mismatch with `CART_CHANGED`. This covers checkout before hydration, another tab, dropped products, and an unreadable server cart. The attempt also ends when the server shows an active cart, and login no longer merges the cart of an unresolved order.
+- E4 (T1): remaining limit: if the buyer changes the cart after a lost response, the next checkout is a new order (D1). The message asks to retry without changing the cart.
