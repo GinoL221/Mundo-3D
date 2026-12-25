@@ -289,6 +289,33 @@ export class DemoSandboxSlot {
     return true;
   }
 
+  /**
+   * Sends a quarantined slot back through the normal reset, never straight to available.
+   * The synthetic lease is already expired and only satisfies the `draining` invariant.
+   */
+  requeueQuarantined(leaseId: string, now: Date): boolean {
+    assertDate(now);
+    if (
+      this.state.status !== 'quarantined' ||
+      !leaseId.trim() ||
+      this.state.quarantineReason === 'generation_exhausted'
+    ) {
+      return false;
+    }
+
+    this.state = {
+      ...this.state,
+      status: 'draining',
+      leaseId,
+      allocatedAt: cloneDate(now),
+      lastActivityAt: cloneDate(now),
+      idleExpiresAt: cloneDate(now),
+      absoluteExpiresAt: cloneDate(now),
+      quarantineReason: null,
+    };
+    return true;
+  }
+
   private clearLeaseState(): DemoSandboxSlotSnapshot {
     return {
       ...this.state,

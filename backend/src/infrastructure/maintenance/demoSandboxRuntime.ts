@@ -72,14 +72,23 @@ export async function startDemoSandboxRuntime(
   }
 
   const clock = { now: () => new Date() };
-  const resetAttemptIds = { next: () => crypto.randomUUID() };
+  const ownAttempts = new Set<string>();
+  const resetAttemptIds = {
+    next: () => {
+      const id = crypto.randomUUID();
+      ownAttempts.add(id);
+      return id;
+    },
+  };
   const expireUseCase = new ExpireDemoSandboxLeasesUseCase(repository, clock);
   const resetAdapter = new SequelizeDemoSandboxResetAdapter(connections);
+  const resetErrors = new Map<string, unknown>();
   const resetUseCase = new ResetDemoSandboxSlotUseCase(
     repository,
     resetAdapter,
     clock,
     resetAttemptIds,
+    (slotId, error) => resetErrors.set(slotId, error),
   );
 
   const scheduler = startDemoSandboxScheduler({
@@ -89,6 +98,17 @@ export async function startDemoSandboxRuntime(
     recoverInterruptedSlot: (slotId, leaseId, expectedAttemptId, confirmed) =>
       resetUseCase.recoverInterrupted(slotId, leaseId, expectedAttemptId, confirmed),
     recoverInterruptedOnBoot: config.recoverOnBoot,
+    ownsResetAttempt: (resetAttemptId) => ownAttempts.has(resetAttemptId),
+    takeResetError: (slotId) => {
+      const error = resetErrors.get(slotId);
+      resetErrors.delete(slotId);
+      return error;
+    },
+    quarantineRecovery: {
+      // `available` and `leased` rows tell the scheduler to forget a slot's retry wait.
+      listSlots: () => repository.listSlotsByStatus(['quarantined', 'available', 'leased']),
+      requeue: (slotId) => repository.requeueQuarantined(slotId, crypto.randomUUID(), clock.now()),
+    },
     logger,
   });
 

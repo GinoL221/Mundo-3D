@@ -159,4 +159,53 @@ describe('DemoSandboxSlot', () => {
     expect(slot.recordActivity('lease-a', at(5), policy)).toBe(false);
     expect(slot.release('lease-a')).toBe(false);
   });
+
+  function quarantinedSlot(reason = 'reset_failed') {
+    const slot = DemoSandboxSlot.create('slot-a');
+    slot.allocate('lease-a', origin, policy);
+    slot.expireIfDue(at(20));
+    slot.beginReset('attempt-a');
+    slot.quarantine(reason, 'attempt-a');
+    return slot;
+  }
+
+  it('requeues a quarantined slot to draining with a synthetic lease, never to available', () => {
+    const slot = quarantinedSlot();
+
+    expect(slot.requeueQuarantined('lease-retry', at(30))).toBe(true);
+    expect(slot.snapshot()).toMatchObject({
+      status: 'draining',
+      generation: 0,
+      leaseId: 'lease-retry',
+      allocatedAt: at(30),
+      lastActivityAt: at(30),
+      idleExpiresAt: at(30),
+      absoluteExpiresAt: at(30),
+      resetAttemptId: null,
+      quarantineReason: null,
+    });
+    expect(slot.beginReset('attempt-b')).toBe(true);
+  });
+
+  it('refuses to requeue non-quarantined slots, blank lease ids and exhausted generations', () => {
+    const slot = DemoSandboxSlot.create('slot-a');
+    expect(slot.requeueQuarantined('lease-retry', at(1))).toBe(false);
+    slot.allocate('lease-a', origin, policy);
+    expect(slot.requeueQuarantined('lease-retry', at(1))).toBe(false);
+    slot.expireIfDue(at(20));
+    expect(slot.requeueQuarantined('lease-retry', at(21))).toBe(false);
+    slot.beginReset('attempt-a');
+    expect(slot.requeueQuarantined('lease-retry', at(21))).toBe(false);
+
+    const blank = quarantinedSlot();
+    expect(blank.requeueQuarantined('  ', at(30))).toBe(false);
+    expect(blank.snapshot().status).toBe('quarantined');
+
+    const exhausted = quarantinedSlot('generation_exhausted');
+    expect(exhausted.requeueQuarantined('lease-retry', at(30))).toBe(false);
+    expect(exhausted.snapshot()).toMatchObject({
+      status: 'quarantined',
+      quarantineReason: 'generation_exhausted',
+    });
+  });
 });

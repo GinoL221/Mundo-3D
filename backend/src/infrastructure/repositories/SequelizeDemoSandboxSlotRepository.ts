@@ -7,6 +7,7 @@ import {
 } from '../../domain/entities/DemoSandboxSlot';
 import {
   DemoSandboxLeaseReleasePort,
+  DemoSandboxQuarantineRequeuePort,
   DemoSandboxSlotQueryPort,
   DemoSandboxSlotRepositoryPort,
 } from '../../domain/ports/DemoSandboxSlotRepositoryPort';
@@ -17,7 +18,11 @@ import {
 } from '../../database/models/DemoSandboxSlot';
 
 export class SequelizeDemoSandboxSlotRepository
-  implements DemoSandboxSlotRepositoryPort, DemoSandboxSlotQueryPort, DemoSandboxLeaseReleasePort
+  implements
+    DemoSandboxSlotRepositoryPort,
+    DemoSandboxSlotQueryPort,
+    DemoSandboxLeaseReleasePort,
+    DemoSandboxQuarantineRequeuePort
 {
   private readonly model: ReturnType<typeof createDemoSandboxSlotModel>;
   private configuredSlotIds: readonly string[] = [];
@@ -279,6 +284,34 @@ export class SequelizeDemoSandboxSlotRepository
       }
       await this.persist(record, slot.snapshot(), transaction);
       return true;
+    });
+  }
+
+  async requeueQuarantined(
+    slotId: string,
+    leaseId: string,
+    now: Date,
+  ): Promise<DemoSandboxSlotSnapshot | null> {
+    if (!this.configuredSlotIds.includes(slotId)) {
+      return null;
+    }
+    return this.sequelize.transaction(async (transaction) => {
+      const record = await this.model.findOne({
+        where: { id: slotId, status: 'quarantined' },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!record) {
+        return null;
+      }
+
+      const slot = DemoSandboxSlot.restore(this.toSnapshot(record));
+      if (!slot.requeueQuarantined(leaseId, now)) {
+        return null;
+      }
+      const snapshot = slot.snapshot();
+      await this.persist(record, snapshot, transaction);
+      return snapshot;
     });
   }
 
