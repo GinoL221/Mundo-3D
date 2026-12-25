@@ -4,9 +4,9 @@ Operational procedures for Mundo-3D's backend, deploy pipeline and hosting stack
 
 ## Current production topology
 
-Cloudflare Pages serves the frontend and proxies `/api/*` to `https://mundo3d-api.ginolencina.com.ar` → Caddy on the VPS → the backend container. TiDB, Brevo and Supabase Storage remain unchanged. Render Free is suspended and retained only as a fallback; when resumed, it builds from GitHub and auto-deploys on every main commit.
+Cloudflare Pages serves the frontend and proxies `/api/*` to `https://mundo3d-api.ginolencina.com.ar` → Caddy on the VPS → the backend container. TiDB Cloud and Brevo remain managed services. Uploaded images live in Garage, a self-hosted S3-compatible store on the same VPS: the backend reaches it over the private Docker network, and Caddy serves the files read-only at `https://mundo3d-media.ginolencina.com.ar`. Their daily off-VPS backup is described in [`deploy/vps/media-backup/README.md`](../deploy/vps/media-backup/README.md). Render Free is suspended and retained only as a fallback; when resumed, it builds from GitHub and auto-deploys on every main commit.
 
-For fallback, resume Render, disable the VPS sandbox before enabling it on Render (never run both schedulers), restore Pages `BACKEND_API_URL=https://mundo-3d-backend.onrender.com`, and redeploy Pages. The Render bring-up and sandbox sections below are historical/fallback procedures, not the current production topology.
+For fallback, resume Render, disable the VPS sandbox before enabling it on Render (never run both schedulers), restore Pages `BACKEND_API_URL=https://mundo-3d-backend.onrender.com`, and redeploy Pages. Render cannot reach Garage's private S3 endpoint, so uploads there need another storage provider (step 3 below), and existing uploaded images load only while the VPS serves them. The Render bring-up and sandbox sections below are historical/fallback procedures, not the current production topology.
 
 ## Reading logs
 
@@ -183,6 +183,7 @@ Seeded catalog images are committed to the repo and served from Cloudflare Pages
 
 | Driver | `STORAGE_DRIVER` | Required Variables | Notes |
 | --- | --- | --- | --- |
+| **Garage (self-hosted, current production)** | `r2` | `R2_ENDPOINT`, `R2_REGION`, `R2_FORCE_PATH_STYLE=true`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_PUBLIC_URL_BASE` | `R2_ENDPOINT=http://garage:3900` works only from the VPS Docker network. `R2_REGION=garage`; `R2_PUBLIC_URL_BASE` is the public media host. |
 | **Supabase Storage (S3, cardless)** | `r2` | `R2_ENDPOINT`, `R2_REGION`, `R2_FORCE_PATH_STYLE=true`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_PUBLIC_URL_BASE` | Verified cardless S3 option (`mundo-3d-media` public bucket). `R2_ENDPOINT` is Supabase's S3 endpoint; `R2_PUBLIC_URL_BASE` is the public object URL base (`.../storage/v1/object/public/<bucket>`). |
 | **Cloudflare R2** | `r2` | `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_URL_BASE` | `R2_REGION` defaults to `auto`; `R2_FORCE_PATH_STYLE` defaults to `false`. Verify whether R2 activation requires a card. |
 | **Cloudinary Free** | `cloudinary` | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Signed uploads via native `fetch` + `node:crypto` (zero extra dependencies). |
