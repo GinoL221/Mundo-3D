@@ -27,7 +27,9 @@ jobs:
           persist-credentials: false
 
       - name: Validate gitleaks pin
-        run: node --test .github/scripts/install-gitleaks.test.js
+        run: >
+          node --test .github/scripts/install-gitleaks.test.js
+          .github/scripts/scan-new-commits.test.js
 
       - name: Install pinned gitleaks
         run: bash .github/scripts/install-gitleaks.sh
@@ -36,13 +38,9 @@ jobs:
       # that would keep a full scan failing.
       - name: Scan new commits
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: >-
             ${{ github.event.pull_request.base.sha
             || github.event.before }}
-        run: >
-          .tools/gitleaks detect
-          --source .
-          --log-opts "${BASE_SHA}..HEAD"
-          --config .gitleaks.toml
-          --redact
-          --no-banner
+          PUSHED_SHAS: ${{ join(github.event.commits.*.id, ' ') }}
+        run: bash .github/scripts/scan-new-commits.sh

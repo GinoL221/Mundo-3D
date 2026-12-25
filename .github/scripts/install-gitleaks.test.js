@@ -14,7 +14,9 @@ test('gitleaks workflow pins checkout and the verified 8.30.1 release', () => {
   assert.deepEqual(actionReferences, ['fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09']);
   assert.match(workflow, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
   assert.match(workflow, /fetch-depth:\s*0/);
-  assert.match(workflow, /--log-opts "\$\{BASE_SHA\}\.\.HEAD"/);
+  const scan = fs.readFileSync(path.join(__dirname, 'scan-new-commits.sh'), 'utf8');
+  assert.match(scan, /\.tools\/gitleaks detect/);
+  assert.match(scan, /--log-opts "\$\{log_opts\}"/);
   assert.match(workflow, /persist-credentials:\s*false/);
   assert.match(workflow, /permissions:\n {2}contents: read/);
   assert.match(installer, /version=8\.30\.1/);
