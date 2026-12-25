@@ -373,4 +373,45 @@ describe('SequelizeDemoSandboxResetAdapter on disposable MySQL 8.0', () => {
     await expect(resetAdapter.verify('slot-a', 99, staleAttempt)).resolves.toBe(false);
     await expect(resetAdapter.verify('slot-a', 0, crypto.randomUUID())).resolves.toBe(false);
   });
+
+  it('returns a slot quarantined by a failed reset to service through requeue and a normal reset', async () => {
+    const start = new Date('2026-11-23T13:00:00.000Z');
+    const policy = { idleTimeoutMs: 60_000, maxLifetimeMs: 300_000 };
+    const expiredAt = new Date(start.getTime() + 120_000);
+    const clock = { now: () => expiredAt };
+
+    const lease = await slotRepo.claimAvailableSlot(crypto.randomUUID(), start, policy);
+    expect(lease).toMatchObject({ id: 'slot-a', generation: 2 });
+    await new ExpireDemoSandboxLeasesUseCase(slotRepo, clock).execute();
+
+    // Fails after the slot-side commit, leaving both a fenced slot and a receipt behind.
+    const failingReset = new ResetDemoSandboxSlotUseCase(
+      slotRepo,
+      {
+        reset: (slotId, generation, attemptId) => resetAdapter.reset(slotId, generation, attemptId),
+        verify: () => Promise.reject(new Error('injected verification failure')),
+      },
+      clock,
+      { next: () => crypto.randomUUID() },
+    );
+    await expect(failingReset.execute('slot-a', lease!.leaseId!)).resolves.toBe('quarantined');
+
+    const connA = connections.get('slot-a');
+    await initializeModelsForConnection(connA).Category.create({ nameCategory: 'DirtyCat' });
+
+    const retryLeaseId = crypto.randomUUID();
+    await expect(
+      slotRepo.requeueQuarantined('slot-a', retryLeaseId, expiredAt),
+    ).resolves.toMatchObject({ status: 'draining', generation: 2 });
+    const retry = new ResetDemoSandboxSlotUseCase(slotRepo, resetAdapter, clock, {
+      next: () => crypto.randomUUID(),
+    });
+    await expect(retry.execute('slot-a', retryLeaseId)).resolves.toBe('available');
+
+    expect(await countTable(connA, 'Category')).toBe(DEMO_SANDBOX_EXPECTED_COUNTS.categories);
+    const available = await slotRepo.listSlotsByStatus(['available']);
+    expect(available.map((s) => ({ id: s.id, generation: s.generation }))).toEqual([
+      { id: 'slot-a', generation: 3 },
+    ]);
+  }, 30_000);
 });

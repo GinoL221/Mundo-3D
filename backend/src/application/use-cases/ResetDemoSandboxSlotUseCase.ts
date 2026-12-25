@@ -19,6 +19,7 @@ export class ResetDemoSandboxSlotUseCase {
     private readonly resetter: DemoSandboxResetPort,
     private readonly clock: DemoSandboxClockPort,
     private readonly resetAttemptIds: DemoSandboxResetAttemptIdGeneratorPort,
+    private readonly onResetFailure?: (slotId: string, error: unknown) => void,
   ) {}
 
   async execute(slotId: string, leaseId: string): Promise<DemoSandboxResetResult> {
@@ -88,7 +89,9 @@ export class ResetDemoSandboxSlotUseCase {
         return 'quarantined';
       }
       return 'not_resettable';
-    } catch {
+    } catch (error) {
+      // Report before quarantining: a failing quarantine write must not hide the cause.
+      this.onResetFailure?.(slot.id, error);
       const quarantined = await this.repository.quarantine(
         slot.id,
         leaseId,

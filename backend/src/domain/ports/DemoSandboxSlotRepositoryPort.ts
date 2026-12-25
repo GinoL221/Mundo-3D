@@ -13,6 +13,15 @@ export interface DemoSandboxLeaseReleasePort {
   releaseLease(slotId: string, leaseId: string): Promise<DemoSandboxSlotSnapshot | null>;
 }
 
+export interface DemoSandboxQuarantineRequeuePort {
+  /** Sends a quarantined slot back to `draining`; null when it is no longer eligible. */
+  requeueQuarantined(
+    slotId: string,
+    leaseId: string,
+    now: Date,
+  ): Promise<DemoSandboxSlotSnapshot | null>;
+}
+
 export interface DemoSandboxSlotRepositoryPort {
   registerConfiguredSlots(slotIds: readonly string[], maxSlots: number): Promise<void>;
   claimAvailableSlot(

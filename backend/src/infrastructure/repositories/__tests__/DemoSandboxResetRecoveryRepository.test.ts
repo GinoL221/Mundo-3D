@@ -134,3 +134,54 @@ describe('operator-mediated reset recovery repository fencing', () => {
     expect(record.resetAttemptId).toBeNull();
   });
 });
+
+describe('quarantined slot requeue', () => {
+  async function quarantinedRepository() {
+    const context = makeRepository();
+    await context.repository.registerConfiguredSlots(['slot-a'], 5);
+    await context.repository.quarantine('slot-a', 'lease-a', 'attempt-old', 'reset_failed');
+    context.record.update.mockClear();
+    context.findOne.mockClear();
+    return context;
+  }
+
+  it('requeues a configured quarantined slot under a row lock', async () => {
+    const { repository, record, findOne, transaction } = await quarantinedRepository();
+
+    await expect(
+      repository.requeueQuarantined('slot-a', 'lease-retry', now),
+    ).resolves.toMatchObject({
+      status: 'draining',
+      leaseId: 'lease-retry',
+      quarantineReason: null,
+    });
+    expect(findOne).toHaveBeenCalledWith({
+      where: { id: 'slot-a', status: 'quarantined' },
+      transaction,
+      lock: 'UPDATE_LOCK',
+    });
+    expect(record.update).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'draining', leaseId: 'lease-retry' }),
+      { transaction },
+    );
+  });
+
+  it('changes nothing for unconfigured slots or when the race is lost', async () => {
+    const { repository, record, findOne } = await quarantinedRepository();
+
+    await expect(repository.requeueQuarantined('slot-z', 'lease-retry', now)).resolves.toBeNull();
+    expect(findOne).not.toHaveBeenCalled();
+
+    findOne.mockResolvedValueOnce(null);
+    await expect(repository.requeueQuarantined('slot-a', 'lease-retry', now)).resolves.toBeNull();
+
+    record.status = 'available';
+    record.leaseId = null;
+    record.allocatedAt = null;
+    record.lastActivityAt = null;
+    record.idleExpiresAt = null;
+    record.absoluteExpiresAt = null;
+    await expect(repository.requeueQuarantined('slot-a', 'lease-retry', now)).resolves.toBeNull();
+    expect(record.update).not.toHaveBeenCalled();
+  });
+});

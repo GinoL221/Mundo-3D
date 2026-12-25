@@ -78,3 +78,25 @@ describe('operator-mediated recovery of interrupted demo sandbox resets', () => 
     expect(repository.quarantine).not.toHaveBeenCalled();
   });
 });
+
+describe('reset failure reporting', () => {
+  it('reports the original error before quarantining, even if the quarantine write fails', async () => {
+    const { repository, resetter } = makeRecoveryUseCase();
+    const failure = new Error('wipe failed');
+    jest.mocked(resetter.reset).mockRejectedValue(failure);
+    jest.mocked(repository.quarantine).mockRejectedValue(new Error('control plane down'));
+    const onResetFailure = jest.fn();
+    const useCase = new ResetDemoSandboxSlotUseCase(
+      repository,
+      resetter,
+      { now: () => now },
+      { next: () => 'attempt-new' },
+      onResetFailure,
+    );
+
+    await expect(
+      useCase.recoverInterrupted('slot-a', 'lease-a', 'attempt-old', true),
+    ).rejects.toThrow('control plane down');
+    expect(onResetFailure).toHaveBeenCalledWith('slot-a', failure);
+  });
+});

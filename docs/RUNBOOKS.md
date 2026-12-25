@@ -304,6 +304,12 @@ Set the `sync: false` keys declared in `render.yaml` in the Render dashboard **b
 
 ### 5. Crash recovery, rollback, and local-env notes
 
+- **Automatic recovery of quarantined slots**: a failed reset leaves the slot `quarantined`, and the scheduler sends it back through the normal reset (wipe, seed, verify) with a new attempt id. It waits 1 minute before the first retry, doubling after each failure up to 60 minutes, rounded up to the next 30-second sweep. A slot already quarantined at boot is retried in the boot pass. The wait is kept in memory, so a restart starts it over. Never set a slot to `available` by hand. Log lines to look for (error details omit connection settings):
+  - `Demo sandbox slot is quarantined` — `slotId`, `quarantineReason`.
+  - `Demo sandbox slot reset did not restore availability` — `slotId`, `err`, `retryInMs` (wait before the next retry).
+  - `Requeued quarantined demo sandbox slot for a full reset`, then `Demo sandbox slot reset completed` once it is back in service.
+  - `... quarantined with an exhausted generation and is never retried` — logged once per process; needs manual intervention.
+  - `Demo sandbox slot reset failed and could not be quarantined` — the database was probably unreachable. The same process retries it with the same waits. If the process restarts first, use crash recovery below.
 - **Crash recovery (`DEMO_SANDBOX_RECOVER_ON_BOOT=true`)**: if the Render instance crashed mid-reset and left slots stuck in a dirty/expired lease state, temporarily set `DEMO_SANDBOX_RECOVER_ON_BOOT=true`, redeploy/restart so boot resets orphaned slots, then return it to `"false"`.
 - **Instant kill-switch rollback**: set `DEMO_SANDBOX_ENABLED=false` in Render and restart. Demo endpoints immediately return `404` (verify with `SMOKE_EXPECT_DEMO_ENABLED=false`) while production traffic continues normally.
 - **Secret rotation**: see "Rotating a leaked secret" above for `DEMO_SANDBOX_JWT_SECRET` and slot DB password rotation.
