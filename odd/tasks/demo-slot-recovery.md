@@ -22,7 +22,7 @@ Branch `fix/demo-slot-recovery`, based on `origin/main` 4f6a6d9. No push, deploy
 
 ## Tasks
 
-- [x] T1 (S1-S7): recovery, tests, and runbook. Route: worker for S1-S6, inline for S7. Commit: `fix(demo): recover slots after a failed reset`, `fix(demo): recover only resets this process started`.
+- [x] T1 (S1-S7): recovery, tests, and runbook. Route: worker for S1-S6, inline for S7. Commit: `fix(demo): recover slots after a failed reset`, `fix(demo): recover only resets this process started`, `fix(demo): keep the wait of a slot that is still resetting`.
 
 ## Log
 
@@ -32,3 +32,4 @@ Branch `fix/demo-slot-recovery`, based on `origin/main` 4f6a6d9. No push, deploy
 - E1: the fence accepts a new attempt id for the same generation after any failed reset, so requeued slots are not rejected.
 - E2: native review `review-43185dc15c955af0` approved the first commit. The independent verifier ran 9,984 fault combinations in one process without a violation. It found that overlapping processes could take over each other's reset, that database messages could reach the logs, and that some failures retried every 30 seconds. The second commit fixes the three.
 - E3: known limits, unchanged: a boot sweep that hits an outage misses boot recovery, and a query that never returns stops the sweeps.
+- E4: native review `review-3d3632d9ae900ff0` approved the second and third commits. Backend unit 1726 passed; the disposable MySQL suites passed 16 of 16 before the third commit, which only changes the in-memory wait.
