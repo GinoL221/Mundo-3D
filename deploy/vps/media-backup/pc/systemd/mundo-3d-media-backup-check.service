@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the Mundo-3D media restic repo and the age of its latest snapshot
+OnFailure=mundo-3d-media-backup-notify@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/mundo-3d-media-backup-check
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=idle

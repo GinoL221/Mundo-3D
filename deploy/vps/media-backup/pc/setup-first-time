@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# One-time setup on pc-escritorio. Idempotent: existing keys, passwords and
+# repositories are kept. Prints no secret.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+config="$HOME/.config/mundo-3d-media-backup/config"
+[[ -r "$config" ]] || { echo "missing $config (copy pc/config.example)" >&2; exit 1; }
+ssh_key="$HOME/.ssh/id_ed25519_mundo3d_media_backup"
+password_file="$HOME/.config/restic-mundo-3d-media/password"
+export RESTIC_REPOSITORY="$HOME/Backups/restic-mundo-3d-media"
+export RESTIC_PASSWORD_FILE="$password_file"
+
+if [[ -e "$ssh_key" ]]; then
+  echo "ssh key: already present"
+else
+  ssh-keygen -q -t ed25519 -N '' -C 'mundo-3d-media-backup@pc-escritorio' -f "$ssh_key"
+  echo "ssh key: created"
+fi
+
+if [[ -s "$password_file" ]]; then
+  echo "restic password: already present"
+else
+  install -d -m 700 "$(dirname "$password_file")"
+  (umask 077; openssl rand -base64 32 > "$password_file")
+  echo "restic password: created at $password_file (save it in Bitwarden)"
+fi
+
+if restic cat config >/dev/null 2>&1; then
+  echo "restic repo: already initialized"
+else
+  restic init >/dev/null
+  echo "restic repo: initialized at $RESTIC_REPOSITORY"
+fi
+
+"$here/install-local"
+"$here/install-vps-side"
+echo "setup: done"

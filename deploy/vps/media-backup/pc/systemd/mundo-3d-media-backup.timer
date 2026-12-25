@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Mundo-3D media backup from the VPS
+
+[Timer]
+# 20 minutes after the Engram VPS backup, so both never share the link.
+OnCalendar=*-*-* 13:20
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

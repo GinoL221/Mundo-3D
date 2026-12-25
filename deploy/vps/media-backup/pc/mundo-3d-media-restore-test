@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Restores the latest media snapshot into a throwaway directory, verifies every
+# object against the SHA256SUMS captured on the VPS and, when given, checks that
+# the expected hashes are present. Prints counts and hashes only; never URLs.
+# Usage: mundo-3d-media-restore-test [EXPECTED_SHA256 ...]
+set -euo pipefail
+
+export RESTIC_REPOSITORY="${RESTIC_REPOSITORY:-$HOME/Backups/restic-mundo-3d-media}"
+export RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-$HOME/.config/restic-mundo-3d-media/password}"
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/mundo-3d-media-restore.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+restic dump --tag mundo-3d-media latest /mundo-3d-media.tar | tar -x -C "$work"
+
+cd "$work"
+[[ -s SHA256SUMS ]] || { echo "restore-test: SHA256SUMS missing" >&2; exit 1; }
+sha256sum --check --quiet --strict SHA256SUMS
+
+listed=$(wc -l < SHA256SUMS)
+restored=$(find objects -type f | wc -l)
+[[ "$listed" -eq "$restored" ]] || { echo "restore-test: $restored files restored, $listed listed" >&2; exit 1; }
+
+for expected in "$@"; do
+  if ! awk '{print $1}' SHA256SUMS | grep -qx "$expected"; then
+    echo "restore-test: expected hash $expected not found" >&2
+    exit 1
+  fi
+done
+
+echo "restore-test: PASS ${restored} objects verified; ${#} expected hashes present"
