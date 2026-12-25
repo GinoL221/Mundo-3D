@@ -1,0 +1,48 @@
+name: Gitleaks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: >-
+    gitleaks-${{ github.event_name == 'pull_request'
+    && github.ref || github.sha }}
+  # Each push scans only its own commits, so its run must finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate gitleaks pin
+        run: node --test .github/scripts/install-gitleaks.test.js
+
+      - name: Install pinned gitleaks
+        run: bash .github/scripts/install-gitleaks.sh
+
+      # Only new commits: the published history has three known findings
+      # that would keep a full scan failing.
+      - name: Scan new commits
+        env:
+          BASE_SHA: >-
+            ${{ github.event.pull_request.base.sha
+            || github.event.before }}
+        run: >
+          .tools/gitleaks detect
+          --source .
+          --log-opts "${BASE_SHA}..HEAD"
+          --config .gitleaks.toml
+          --redact
+          --no-banner
