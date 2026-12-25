@@ -346,6 +346,28 @@ describe('checkout', () => {
       });
     });
 
+    it('sends a change the buyer made while the cart was being confirmed', async () => {
+      stubCookie(LOGGED_IN_COOKIE);
+      CartService.addToCart(FIGURE);
+      fetchMock.mockRejectedValueOnce(new Error('network down'));
+      await checkout();
+
+      let resolvePut!: (value: unknown) => void;
+      fetchMock.mockImplementationOnce(() => new Promise((resolve) => (resolvePut = resolve)));
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, {}));
+      fetchMock.mockResolvedValueOnce(jsonResponse(201, SAMPLE_ORDER_DTO));
+      const pending = checkout();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      CartService.updateQuantity(7, 5);
+      resolvePut(jsonResponse(200, {}));
+
+      expect((await pending).ok).toBe(true);
+      expect(urls()).toEqual(['/api/cart', '/api/cart', '/api/cart', '/api/orders']);
+      expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({
+        items: [{ productId: 7, quantity: 5 }],
+      });
+    });
+
     it('sends the local cart first when hydration could not read the server cart', async () => {
       stubCookie(LOGGED_IN_COOKIE);
       seedCart([{ productId: 7, name: 'Figura', image: 'a.jpg', unitPrice: 100, quantity: 2 }]);

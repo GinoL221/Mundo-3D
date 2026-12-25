@@ -190,15 +190,18 @@ export function flushCartSync(): Promise<boolean> {
  * visible cart back, and the buyer has to see that before ordering.
  */
 export async function confirmCartSync(): Promise<boolean> {
-  while (hasPendingSync() || inFlightSyncs.size > 0) {
+  while (hasPendingSync() || inFlightSyncs.size > 0 || serverCartUncertain) {
     const earlier = [...inFlightSyncs];
-    const results = await Promise.all([flushCartSync(), ...earlier]);
-    if (results.includes(false)) return false;
+    if (hasPendingSync() || earlier.length > 0) {
+      const results = await Promise.all([flushCartSync(), ...earlier]);
+      if (results.includes(false)) return false;
+    } else {
+      // The buyer can change the cart during this request, so check again after it.
+      const items = cartItems.get();
+      if (!(await syncToBackend(items, items))) return false;
+    }
   }
-  if (!serverCartUncertain) return true;
-
-  const items = cartItems.get();
-  return syncToBackend(items, items);
+  return true;
 }
 
 // Test-suite reset hook: module state is shared across a whole test file.
