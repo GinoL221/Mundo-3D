@@ -11,7 +11,7 @@ const snapshot = (hoursAgo) =>
   JSON.stringify([{ time: new Date(Date.now() - hoursAgo * 3600e3).toISOString() }]);
 
 // `after` is what restic reports once the fake backup unit has run.
-function run(t, { before, after = before, backupStatus = 0 }) {
+function run(t, { before, after = before, backupStatus = 0, checkStatus = 0 }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'media-check-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const calls = path.join(tmp, 'calls');
@@ -20,7 +20,7 @@ function run(t, { before, after = before, backupStatus = 0 }) {
   fs.writeFileSync(snapshots, before);
   fs.writeFileSync(
     path.join(tmp, 'restic'),
-    '#!/bin/bash\necho "restic $*" >> "$FAKE_CALLS"\n[[ " $* " != *" snapshots "* ]] || cat "$FAKE_SNAPSHOTS"\n',
+    '#!/bin/bash\necho "restic $*" >> "$FAKE_CALLS"\n[[ " $* " != *" snapshots "* ]] || cat "$FAKE_SNAPSHOTS"\n[[ " $* " != *" check "* ]] || exit "$FAKE_CHECK_STATUS"\n',
     { mode: 0o700 },
   );
   fs.writeFileSync(
@@ -36,6 +36,7 @@ function run(t, { before, after = before, backupStatus = 0 }) {
     FAKE_SNAPSHOTS: snapshots,
     FAKE_AFTER: after,
     FAKE_STATUS: String(backupStatus),
+    FAKE_CHECK_STATUS: String(checkStatus),
   };
   delete env.MAX_AGE_HOURS;
   const r = spawnSync('bash', [script], { encoding: 'utf8', env });
@@ -49,6 +50,12 @@ test('a fresh snapshot passes without starting a backup', (t) => {
   const r = run(t, { before: snapshot(1) });
   assert.equal(r.status, 0, r.stderr);
   assert.doesNotMatch(r.calls, /systemctl/);
+  assert.match(r.calls, check);
+});
+
+test('fails when the integrity check fails, even with a fresh snapshot', (t) => {
+  const r = run(t, { before: snapshot(1), checkStatus: 1 });
+  assert.equal(r.status, 1);
   assert.match(r.calls, check);
 });
 

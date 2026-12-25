@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const crypto = require('node:crypto');
+const { canCheckEscapedNames } = require('./escaped-names');
 
 const script = path.resolve(__dirname, '../pc/mundo-3d-media-restore-test');
 const hash = (data) => crypto.createHash('sha256').update(data).digest('hex');
@@ -64,7 +65,10 @@ test('fails when an expected hash is not in the snapshot', (t) => {
   assert.match(r.stderr, /expected hash .* not found/);
 });
 
-test('finds the hash of an object whose manifest line is escaped', (t) => {
+const escaped = {
+  skip: canCheckEscapedNames ? false : 'host sha256sum cannot check escaped names',
+};
+test('finds the hash of an object whose manifest line is escaped', escaped, (t) => {
   const r = run(t, { 'back\\slash.png': 'escaped' }, [hash('escaped')]);
   assert.equal(r.status, 0, r.stderr);
 });
