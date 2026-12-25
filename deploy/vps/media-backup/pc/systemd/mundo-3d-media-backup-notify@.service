@@ -1,0 +1,6 @@
+[Unit]
+Description=Desktop notification for a failed %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/notify-send -u critical -a "Mundo-3D backup" "Mundo-3D media backup failed" "%i failed. Run: journalctl --user -u %i"

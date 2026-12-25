@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily check of the Mundo-3D media backup
+
+[Timer]
+OnCalendar=*-*-* 14:20
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

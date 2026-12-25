@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Pull a tar of the Mundo-3D Garage bucket from the VPS into a local encrypted
+# restic repo. The VPS side is a forced SSH command (mundo-3d-media-dump.sh);
+# no remote command is sent.
+set -euo pipefail
+
+export RESTIC_REPOSITORY="${RESTIC_REPOSITORY:-$HOME/Backups/restic-mundo-3d-media}"
+export RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-$HOME/.config/restic-mundo-3d-media/password}"
+config="$HOME/.config/mundo-3d-media-backup/config"
+[[ -r "$config" ]] || { echo "missing $config (copy pc/config.example)" >&2; exit 1; }
+# shellcheck source=/dev/null
+source "$config"
+: "${VPS_HOST:?}" "${VPS_PORT:?}" "${VPS_USER:?}" "${SNAPSHOT_HOST:?}"
+
+SSH_CMD=(
+  ssh -T -i "$HOME/.ssh/id_ed25519_mundo3d_media_backup"
+  -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20
+  -o ServerAliveInterval=30 -o ServerAliveCountMax=4
+  -p "$VPS_PORT" "${VPS_USER}@${VPS_HOST}"
+)
+
+attempt=1
+max_attempts=3
+until restic backup \
+  --stdin-from-command --stdin-filename mundo-3d-media.tar \
+  --tag mundo-3d-media --host "$SNAPSHOT_HOST" \
+  -- "${SSH_CMD[@]}"; do
+  if (( attempt >= max_attempts )); then
+    echo "mundo-3d-media-backup: backup failed after ${max_attempts} attempts" >&2
+    exit 1
+  fi
+  echo "mundo-3d-media-backup: attempt ${attempt} failed; retrying in 60s" >&2
+  attempt=$(( attempt + 1 ))
+  sleep 60
+done
+
+restic forget --tag mundo-3d-media \
+  --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune

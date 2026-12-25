@@ -1,0 +1,11 @@
+# Copy to ~/.config/mundo-3d-media-backup/config (mode 600) and fill in real values.
+# They describe private infrastructure: never commit them.
+
+# Address, SSH port and user of the VPS.
+VPS_HOST=192.0.2.10
+VPS_PORT=22
+VPS_USER=deploy
+# Address of this PC as the VPS sees it. The backup key works only from here.
+PC_ADDRESS=192.0.2.20
+# Host name stored in restic snapshots. Keep it stable: retention groups by it.
+SNAPSHOT_HOST=vps

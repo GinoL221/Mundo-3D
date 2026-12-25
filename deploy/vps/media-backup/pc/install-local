@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Installs the PC-side scripts and systemd user units. Timers are not enabled here.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+install -d -m 700 "$HOME/.local/bin" "$HOME/.config/systemd/user"
+for script in mundo-3d-media-backup mundo-3d-media-backup-check mundo-3d-media-restore-test; do
+  install -m 700 "$here/$script" "$HOME/.local/bin/$script"
+done
+install -m 644 "$here"/systemd/mundo-3d-media-backup* "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+echo "installed; enable with: systemctl --user enable --now mundo-3d-media-backup.timer mundo-3d-media-backup-check.timer"

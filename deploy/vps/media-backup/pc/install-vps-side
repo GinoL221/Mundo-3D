@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# One-time VPS setup, run from pc-escritorio through the `vps-hostgator` SSH alias.
+# 1. Creates the read-only Garage key and writes its credentials straight into a
+#    0600 file on the VPS (the secret is never printed or copied to the PC).
+# 2. Installs the forced-command dump script.
+# 3. Appends the restricted backup key to authorized_keys (idempotent).
+set -euo pipefail
+
+config="$HOME/.config/mundo-3d-media-backup/config"
+[[ -r "$config" ]] || { echo "missing $config (copy pc/config.example)" >&2; exit 1; }
+# shellcheck source=/dev/null
+source "$config"
+: "${VPS_USER:?}" "${PC_ADDRESS:?}"
+
+here="$(cd "$(dirname "$0")/.." && pwd)"
+pub="$HOME/.ssh/id_ed25519_mundo3d_media_backup.pub"
+[[ -f "$pub" ]] || { echo "missing $pub (run ssh-keygen first)" >&2; exit 1; }
+public_key=$(<"$pub")
+if [[ "$public_key" == *$'\n'* || ! "$public_key" =~ ^ssh-ed25519[[:blank:]]+([A-Za-z0-9+/]+={0,2})([[:blank:]]|$) ]]; then
+  echo 'Invalid backup SSH public key' >&2
+  exit 1
+fi
+key_body=${BASH_REMATCH[1]}
+line="restrict,from=\"$PC_ADDRESS\",command=\"/home/$VPS_USER/bin/mundo-3d-media-dump.sh\" $public_key"
+
+check_ssh_entry() {
+  printf '%s\n' "$1" "$key_body" "$line" | ssh vps-hostgator '
+    set -eu
+    IFS= read -r mode
+    IFS= read -r key_body
+    IFS= read -r expected
+    auth="$HOME/.ssh/authorized_keys"
+    if matches=$(grep -F -- "$key_body" "$auth"); then
+      if [ "$matches" != "$expected" ]; then
+        echo "Backup SSH key exists with different restrictions or duplicate entries" >&2
+        exit 1
+      fi
+      [ "$mode" != install ] || echo "backup key already present; not modified"
+    else
+      status=$?
+      [ "$status" -eq 1 ] || exit "$status"
+      if [ "$mode" = install ]; then
+        cp "$auth" "$auth.bak-mundo-3d-media-backup"
+        if [ -s "$auth" ] && [ "$(tail -c 1 "$auth")" != "" ]; then
+          echo >> "$auth"
+        fi
+        printf "%s\n" "$expected" >> "$auth"
+        echo "backup key added (backup: ~/.ssh/authorized_keys.bak-mundo-3d-media-backup)"
+      fi
+    fi
+  '
+}
+
+check_ssh_entry check
+
+ssh -n vps-hostgator '
+  set -eu
+  umask 077
+  dir="$HOME/.config/mundo-3d-media-backup"
+  cred="$dir/garage-ro.env"
+  mkdir -p "$dir"
+  if [ -s "$cred" ]; then
+    echo "read-only key credentials already present; not modified"
+  else
+    if docker exec garage-garage-1 /garage key info mundo-3d-backup-ro >/dev/null 2>&1; then
+      echo "key mundo-3d-backup-ro exists but $cred is missing; resolve manually" >&2
+      exit 1
+    fi
+    docker exec garage-garage-1 /garage key create mundo-3d-backup-ro 2>/dev/null \
+      | awk "/^Key ID:/ {print \"RCLONE_CONFIG_GARAGE_ACCESS_KEY_ID=\" \$3}
+             /^Secret key:/ {print \"RCLONE_CONFIG_GARAGE_SECRET_ACCESS_KEY=\" \$3}" > "$cred.tmp"
+    if [ "$(grep -cE "^RCLONE_CONFIG_GARAGE_(ACCESS_KEY_ID=GK[0-9a-f]+|SECRET_ACCESS_KEY=[0-9a-f]{64})$" "$cred.tmp")" -ne 2 ]; then
+      rm -f "$cred.tmp"
+      echo "unexpected garage key create output; credentials not written" >&2
+      exit 1
+    fi
+    mv "$cred.tmp" "$cred"
+    docker exec garage-garage-1 /garage bucket allow --read mundo-3d-media --key mundo-3d-backup-ro >/dev/null 2>&1
+    echo "read-only key created; credentials stored in $cred"
+  fi
+
+  if ! info=$(docker exec garage-garage-1 /garage key info mundo-3d-backup-ro 2>/dev/null) ||
+     ! printf "%s\n" "$info" | awk "
+       /^Can create buckets:/ { create++; if (NF != 4 || \$4 != \"false\") bad=1 }
+       /^==== BUCKETS FOR THIS KEY ====$/ { sections++; next }
+       sections && NF {
+         if (!headers++) {
+           if (\$1 != \"Permissions\" || \$2 != \"ID\") bad=1
+         } else {
+           grants++
+           if (NF != 3 || \$1 != \"R\" || \$2 !~ /^[0-9a-f]+$/ || \$3 != \"mundo-3d-media\") bad=1
+         }
+       }
+       END { exit !(create == 1 && sections == 1 && headers == 2 && grants == 1 && !bad) }
+     "; then
+    echo "Garage backup key permissions do not match the expected read-only grant" >&2
+    exit 1
+  fi
+  mkdir -p "$HOME/bin" && chmod 700 "$HOME/bin"
+'
+
+scp -q "$here/vps/mundo-3d-media-dump.sh" vps-hostgator:bin/mundo-3d-media-dump.sh
+ssh -n vps-hostgator 'chmod 700 ~/bin/mundo-3d-media-dump.sh'
+
+check_ssh_entry install

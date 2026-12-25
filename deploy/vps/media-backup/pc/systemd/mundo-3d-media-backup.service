@@ -1,0 +1,11 @@
+[Unit]
+Description=Pull the Mundo-3D Garage media bucket from the VPS into the local restic repo
+OnFailure=mundo-3d-media-backup-notify@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/mundo-3d-media-backup
+# Type=oneshot has no start timeout by default; a hung stream must fail and notify.
+TimeoutStartSec=1h
+Nice=10
+IOSchedulingClass=idle
