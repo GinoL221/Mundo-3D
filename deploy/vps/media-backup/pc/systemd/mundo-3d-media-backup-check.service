@@ -5,6 +5,7 @@ OnFailure=mundo-3d-media-backup-notify@%n.service
 [Service]
 Type=oneshot
 ExecStart=%h/.local/bin/mundo-3d-media-backup-check
-TimeoutStartSec=30min
+# May first wait for a catch-up backup (TimeoutStartSec=1h) and for its lock.
+TimeoutStartSec=2h
 Nice=10
 IOSchedulingClass=idle

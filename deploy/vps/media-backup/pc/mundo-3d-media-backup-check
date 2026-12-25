@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Daily integrity check plus a staleness guard: fails when the newest snapshot
-# is older than MAX_AGE_HOURS, so a silently broken timer is noticed.
+# Daily staleness guard plus integrity check. A missing or older than
+# MAX_AGE_HOURS snapshot first runs the backup unit: after the PC was off, both
+# timers fire together and the catch-up run may not have happened yet. Fails if
+# that backup fails or the snapshot is still stale, so a broken backup is noticed.
 set -euo pipefail
 
 export RESTIC_REPOSITORY="${RESTIC_REPOSITORY:-$HOME/Backups/restic-mundo-3d-media}"
 export RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-$HOME/.config/restic-mundo-3d-media/password}"
 MAX_AGE_HOURS="${MAX_AGE_HOURS:-48}"
 
-restic check --read-data-subset=25%
-
-restic snapshots --tag mundo-3d-media --latest 1 --json \
-  | python3 -I -c '
+check_freshness() {
+  restic --retry-lock 10m snapshots --tag mundo-3d-media --latest 1 --json \
+    | python3 -I -c '
 import json, re, sys
 from datetime import datetime, timezone
 
@@ -28,3 +29,19 @@ print(f"latest snapshot: {latest.isoformat()} ({age:.1f}h ago)")
 if age > max_age:
     sys.exit(f"mundo-3d-media-backup-check: latest snapshot is {age:.1f}h old (> {max_age:g}h)")
 ' "$MAX_AGE_HOURS"
+}
+
+status=0
+if ! check_freshness; then
+  echo "mundo-3d-media-backup-check: running the backup before judging freshness" >&2
+  # Blocks, and joins a run already in progress.
+  if ! systemctl --user start mundo-3d-media-backup.service; then
+    echo "mundo-3d-media-backup-check: backup failed" >&2
+    status=1
+  fi
+  check_freshness || status=1
+fi
+
+# Runs after any catch-up backup, so the two do not compete for the lock.
+restic --retry-lock 10m check --read-data-subset=25%
+exit "$status"

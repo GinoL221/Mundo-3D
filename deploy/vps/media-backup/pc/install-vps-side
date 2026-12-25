@@ -59,8 +59,29 @@ ssh -n vps-hostgator '
   dir="$HOME/.config/mundo-3d-media-backup"
   cred="$dir/garage-ro.env"
   mkdir -p "$dir"
+  grant_read() {
+    if ! docker exec garage-garage-1 /garage bucket allow --read mundo-3d-media --key "$1" >/dev/null; then
+      echo "read grant failed; fix the cause above and rerun this installer" >&2
+      exit 1
+    fi
+  }
   if [ -s "$cred" ]; then
     echo "read-only key credentials already present; not modified"
+    # An earlier run may have stored the key and then failed to grant it. Retry
+    # only when that exact key holds nothing: no bucket row and no bucket creation.
+    key_id=$(sed -n "s/^RCLONE_CONFIG_GARAGE_ACCESS_KEY_ID=\(GK[0-9a-f]*\)$/\1/p" "$cred")
+    if [ -n "$key_id" ] &&
+       info=$(docker exec garage-garage-1 /garage key info "$key_id" 2>/dev/null) &&
+       printf "%s\n" "$info" | awk "
+         /^Key name:/ { if (NF == 3 && \$3 == \"mundo-3d-backup-ro\") named=1 }
+         /^Can create buckets:/ { if (NF == 4 && \$4 == \"false\") nocreate=1 }
+         /^==== BUCKETS FOR THIS KEY ====$/ { section=1; next }
+         section && NF { if (\$1 == \"Permissions\" && \$2 == \"ID\") header++; else rows++ }
+         END { exit !(named && nocreate && header == 1 && !rows) }
+       "; then
+      echo "key has no bucket permission; retrying the read grant"
+      grant_read "$key_id"
+    fi
   else
     if docker exec garage-garage-1 /garage key info mundo-3d-backup-ro >/dev/null 2>&1; then
       echo "key mundo-3d-backup-ro exists but $cred is missing; resolve manually" >&2
@@ -75,7 +96,7 @@ ssh -n vps-hostgator '
       exit 1
     fi
     mv "$cred.tmp" "$cred"
-    docker exec garage-garage-1 /garage bucket allow --read mundo-3d-media --key mundo-3d-backup-ro >/dev/null 2>&1
+    grant_read mundo-3d-backup-ro
     echo "read-only key created; credentials stored in $cred"
   fi
 

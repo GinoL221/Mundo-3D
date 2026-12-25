@@ -21,7 +21,7 @@ SSH_CMD=(
 
 attempt=1
 max_attempts=3
-until restic backup \
+until restic --retry-lock 10m backup \
   --stdin-from-command --stdin-filename mundo-3d-media.tar \
   --tag mundo-3d-media --host "$SNAPSHOT_HOST" \
   -- "${SSH_CMD[@]}"; do
@@ -34,5 +34,5 @@ until restic backup \
   sleep 60
 done
 
-restic forget --tag mundo-3d-media \
+restic --retry-lock 10m forget --tag mundo-3d-media \
   --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune

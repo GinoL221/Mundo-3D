@@ -19,7 +19,7 @@ const keyInfo = (permissions = 'R') => [
   '',
 ].join('\n');
 
-function setup(t, info, entry = expected, existing = true, config = 'VPS_USER=deploy\nPC_ADDRESS=192.0.2.20\n') {
+function setup(t, info, entry = expected, existing = true, config = 'VPS_USER=deploy\nPC_ADDRESS=192.0.2.20\n', { ungranted = '', cred: credText = 'fixture only\n', failGrant = false } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'garage-installer-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const local = path.join(tmp, 'local');
@@ -36,7 +36,7 @@ function setup(t, info, entry = expected, existing = true, config = 'VPS_USER=de
   if (existing) {
     const cred = path.join(remote, '.config/mundo-3d-media-backup/garage-ro.env');
     fs.mkdirSync(path.dirname(cred), { recursive: true });
-    fs.writeFileSync(cred, 'fixture only\n');
+    fs.writeFileSync(cred, credText);
   }
   const trace = path.join(tmp, 'trace');
   fs.writeFileSync(trace, '');
@@ -45,15 +45,22 @@ function setup(t, info, entry = expected, existing = true, config = 'VPS_USER=de
   fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/bash
 case "$4 $5" in
   'key info')
-    if [[ $FAKE_EXISTING != true ]] && ! grep -qx allow "$FAKE_TRACE"; then exit 1; fi
-    printf '%s' "$FAKE_INFO" ;;
+    if [[ $FAKE_EXISTING != true ]] && ! grep -qx create "$FAKE_TRACE"; then exit 1; fi
+    if [[ -n $FAKE_UNGRANTED ]] && ! grep -qx allow "$FAKE_TRACE"; then printf '%s' "$FAKE_UNGRANTED"; else printf '%s' "$FAKE_INFO"; fi ;;
   'key create') printf 'Key ID: GK0123456789abcdef01234567\\nSecret key: %064d\\n' 0; echo create >> "$FAKE_TRACE" ;;
-  'bucket allow') echo allow >> "$FAKE_TRACE" ;;
+  'bucket allow')
+    if [[ -e $FAKE_REMOTE/fail-grant ]]; then echo 'Error: grant refused' >&2; exit 1; fi
+    echo allow >> "$FAKE_TRACE" ;;
   *) exit 99 ;;
 esac
 `, { mode: 0o700 });
-  const result = spawnSync('bash', [installer], { encoding: 'utf8', env: { ...process.env, HOME: local, PATH: `${bin}:${process.env.PATH}`, FAKE_REMOTE: remote, FAKE_TRACE: trace, FAKE_INFO: info, FAKE_EXISTING: String(existing) } });
-  return { ...result, auth: fs.readFileSync(auth, 'utf8'), trace: fs.readFileSync(trace, 'utf8') };
+  const failMarker = path.join(remote, 'fail-grant');
+  if (failGrant) fs.writeFileSync(failMarker, '');
+  const run = () => {
+    const result = spawnSync('bash', [installer], { encoding: 'utf8', env: { ...process.env, HOME: local, PATH: `${bin}:${process.env.PATH}`, FAKE_REMOTE: remote, FAKE_TRACE: trace, FAKE_INFO: info, FAKE_UNGRANTED: ungranted, FAKE_EXISTING: String(existing) } });
+    return { ...result, auth: fs.readFileSync(auth, 'utf8'), trace: fs.readFileSync(trace, 'utf8') };
+  };
+  return { ...run(), rerun: () => (fs.rmSync(failMarker, { force: true }), run()) };
 }
 
 test('rejects any Garage permissions other than exactly read-only on the intended bucket', (t) => {
@@ -99,6 +106,42 @@ test('stops before contacting the VPS when the private configuration is missing 
     assert.equal(r.status, 1);
     assert.match(r.stderr, /config|PC_ADDRESS/);
     assert.equal(r.auth, '');
+    assert.equal(r.trace, '');
+  }
+});
+
+const emptyKeyInfo = keyInfo().replace(/^R .*\n/m, '');
+const keyId = 'GK0123456789abcdef01234567';
+const recorded = `RCLONE_CONFIG_GARAGE_ACCESS_KEY_ID=${keyId}\nRCLONE_CONFIG_GARAGE_SECRET_ACCESS_KEY=${'0'.repeat(64)}\n`;
+
+test('a failed grant is reported and a rerun recovers', (t) => {
+  const first = setup(t, keyInfo(), '', false, undefined, { ungranted: emptyKeyInfo, failGrant: true });
+  assert.notEqual(first.status, 0);
+  assert.match(first.stderr, /Error: grant refused/);
+  assert.match(first.stderr, /rerun/);
+  assert.equal(first.trace, 'create\n');
+  assert.equal(first.auth, '');
+
+  const second = first.rerun();
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(second.trace, 'create\nallow\nscp\n');
+  assert.equal(second.auth, expected);
+  for (const out of [first.stdout, first.stderr, second.stdout, second.stderr]) {
+    assert.doesNotMatch(out, /0{64}/);
+  }
+});
+
+test('never retries the grant for a key that already has any permission', (t) => {
+  for (const info of [
+    keyInfo('RW'),
+    keyInfo('W'),
+    emptyKeyInfo.replace('false', 'true'),
+    emptyKeyInfo + 'R  abc123  another-bucket\n',
+    'unexpected output\n',
+  ]) {
+    const r = setup(t, info, expected, true, undefined, { cred: recorded });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /do not match the expected read-only grant/);
     assert.equal(r.trace, '');
   }
 });
