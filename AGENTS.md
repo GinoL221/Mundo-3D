@@ -10,7 +10,8 @@ Project-wide guidance for coding agents. Keep changes scoped to the user's reque
 | Visual identity and interface design | [DESIGN.md](DESIGN.md), including its referenced design guidance |
 | TypeScript and linting standards | [.agents/AGENTS.md](.agents/AGENTS.md) |
 | Available commands | [package.json](package.json) and the relevant workspace's package scripts |
-| Required CI checks | [.github/workflows/ci.yml](.github/workflows/ci.yml) |
+| Required CI checks | [.github/workflows/ci.yml](.github/workflows/ci.yml); secret scan of new commits in [.github/workflows/gitleaks.yml](.github/workflows/gitleaks.yml) |
+| Deployment and operations | [docs/RUNBOOKS.md](docs/RUNBOOKS.md), [deploy/vps/README.md](deploy/vps/README.md), and [deploy/vps/media-backup/README.md](deploy/vps/media-backup/README.md) |
 | Dependency trust and release-age policies | [pnpm-workspace.yaml](pnpm-workspace.yaml) |
 
 This file defines cross-cutting agent rules; it does not replace the documents above. `PRODUCT.md` separates target experience from implemented capabilities: do not treat demo goals as proof of implementation, public deployment, or operational safety. Read any more specific instructions applicable to the files being changed. If requirements conflict, surface the conflict before changing code; do not silently choose a different product, security, or quality policy.
@@ -72,10 +73,13 @@ If a referenced note or MCP is unavailable, state that limitation and continue f
 - Before DB-mutating tests or migrations, confirm the exact host and disposable schema. Test mode alone does not prove isolation; never fall back to a development or production database.
 - Shared containers, networks, temporary files, and services may belong to another project. Verify ownership and obtain explicit authorization before stopping, deleting, or recreating them.
 - When temporary service changes are authorized, capture the original state, arrange restoration, and verify it after success, failure, or interruption. Do not assume cleanup hooks ran after a tool timeout.
+- Never run the demo sandbox scheduler on two hosts against the same slots. Follow the move procedure in [deploy/vps/README.md](deploy/vps/README.md).
 - Preserve diagnostic evidence. Do not use broad cleanup commands to resolve a resource problem without a reviewed, authorized scope.
 
 ## Git and delivery
 
 - Use Conventional Commits (`feat:`, `fix:`, `chore:`, ...). No AI attribution in commit messages. This formatting rule is not permission to commit.
 - Never push, pull, delete remote branches, or run any remote-mutating Git operation without asking the user first.
+- A merge into `main` republishes the frontend through Cloudflare Pages; the backend is deployed separately. Before merging, check that the new frontend works with the backend currently in production.
+- Deploy the backend by immutable image digest: build from a clean checkout of the merged commit, test the image before publishing it, and record the previous digest and any migrations before the change. A person edits the VPS `.env`; agents do not read or write it. Verify readiness afterwards.
 - Obtain explicit authorization before rewriting history, force-pushing, merging into the default branch, or deploying. An approved review or green checks do not grant delivery permission.
