@@ -91,10 +91,39 @@
       <div class="order-detail__status-wrap">
         <span id="order-status" class="ui-badge ui-badge--neutral"></span>
       </div>
+      <div id="order-payment" class="demo-payment" hidden>
+        <h3 id="order-payment-title" tabindex="-1"></h3>
+        <p id="order-payment-text"></p>
+        <dl class="demo-payment__facts">
+          <div><dt>Entrega</dt><dd id="order-delivery"></dd></div>
+          <div><dt>Medio de pago</dt><dd id="order-method"></dd></div>
+          <div><dt>Subtotal</dt><dd id="order-subtotal" class="orders-tabular"></dd></div>
+          <div><dt>Envío</dt><dd id="order-shipping" class="orders-tabular"></dd></div>
+        </dl>
+      </div>
       <p class="order-detail__total">
         <span>Total</span>
         <strong id="order-total" class="orders-tabular"></strong>
       </p>
+      <div id="order-payment-actions" class="demo-payment__actions" hidden>
+        <p id="order-payment-error" class="demo-payment__error" role="alert" hidden></p>
+        <p id="order-payment-status" class="demo-payment__status" role="status"></p>
+        <form id="order-payment-retry" class="demo-payment__form" hidden>
+          <fieldset id="order-payment-outcome">
+            <legend>Resultado que querés probar</legend>
+            <label><input type="radio" name="outcome" value="approved" checked /> Pago aprobado</label>
+            <label><input type="radio" name="outcome" value="pending" /> Pago pendiente</label>
+            <label><input type="radio" name="outcome" value="rejected" /> Pago rechazado</label>
+          </fieldset>
+          <button id="order-payment-submit" type="submit" class="ui-btn ui-btn--primary"></button>
+        </form>
+        <a id="order-payment-gateway" class="ui-btn ui-btn--primary" href="/orders" hidden>
+          Ir a Mercado Pago
+        </a>
+        <button id="order-payment-refresh" type="button" class="ui-btn ui-btn--secondary" hidden>
+          Actualizar estado
+        </button>
+      </div>
     </section>
 
     <div class="ui-table-wrap orders-table-wrap">
@@ -126,10 +155,21 @@
 </template>
 
 <script>
+  import { isDemoSessionActive } from '../../../config';
   import { formatPrice } from '../../../lib/format/price';
   import { fetchOrder } from '../services/order.service';
   import type { OrderViewModel } from '../services/order.service';
-  import { presentOrder } from '../services/orderPresenter';
+  import { formatOrderStatus, presentOrder } from '../services/orderPresenter';
+  import {
+    clearDemoRetry,
+    fetchDemoPayment,
+    getUnresolvedDemoRetry,
+    presentDemoPayment,
+    retryDemoPayment,
+    type DemoPayment,
+    type DemoPaymentLookup,
+    type DemoRetryOutcome,
+  } from '../services/demoPayment';
 
   const regionEl = document.getElementById('order-region');
   const loadingEl = document.getElementById('order-loading');
@@ -156,6 +196,81 @@
     setHidden(errorEl, true);
     setHidden(contentEl, true);
     setHidden(backLinkEl, true);
+  }
+
+  const byId = <T extends HTMLElement = HTMLElement>(id: string): T | null =>
+    document.getElementById(id) as T | null;
+  const setText = (id: string, text: string): void => {
+    const el = byId(id);
+    if (el) el.textContent = text;
+  };
+
+  const retryForm = byId<HTMLFormElement>('order-payment-retry');
+  const outcomeGroup = byId<HTMLFieldSetElement>('order-payment-outcome');
+  const submitBtn = byId<HTMLButtonElement>('order-payment-submit');
+  const refreshBtn = byId<HTMLButtonElement>('order-payment-refresh');
+  let payment: DemoPayment | null = null;
+  let paymentBusy = false;
+
+  function renderRetryControls(current: DemoPayment): void {
+    const attempt = getUnresolvedDemoRetry(current.orderId);
+    if (attempt?.outcome) {
+      const input = retryForm?.querySelector<HTMLInputElement>(`input[value="${attempt.outcome}"]`);
+      if (input) input.checked = true;
+    }
+    if (outcomeGroup) {
+      outcomeGroup.hidden = current.method !== 'card';
+      outcomeGroup.disabled = paymentBusy || attempt !== null;
+    }
+    if (submitBtn) {
+      submitBtn.disabled = paymentBusy;
+      submitBtn.textContent = paymentBusy
+        ? 'Procesando…'
+        : `Reintentar pago de ${formatPrice(current.total)}`;
+    }
+  }
+
+  function renderPayment(lookup: DemoPaymentLookup): void {
+    payment = lookup.kind === 'ok' ? lookup.payment : null;
+    setHidden(byId('order-payment'), lookup.kind === 'none');
+    setHidden(byId('order-payment-actions'), lookup.kind === 'none');
+    if (lookup.kind === 'none') return;
+
+    const view = payment ? presentDemoPayment(payment, formatPrice) : null;
+    setText('order-payment-title', view?.title ?? 'Pago sin consultar');
+    setText(
+      'order-payment-text',
+      view?.text ?? 'No pudimos consultar el pago ni el envío de este pedido.',
+    );
+    setHidden(document.querySelector<HTMLElement>('.demo-payment__facts'), !view);
+    setText('order-delivery', view?.deliveryLabel ?? '');
+    setText('order-method', view?.methodLabel ?? '');
+    setText('order-subtotal', view?.subtotalLabel ?? '');
+    setText('order-shipping', view?.shippingLabel ?? '');
+    if (view) setText('order-total', view.totalLabel);
+
+    const status = payment?.status;
+    if (payment && status !== 'rejected') clearDemoRetry(payment.orderId);
+    setHidden(retryForm, status !== 'rejected');
+    if (payment && status === 'rejected') renderRetryControls(payment);
+    setHidden(refreshBtn, status !== undefined && status !== 'pending');
+
+    const gateway = byId<HTMLAnchorElement>('order-payment-gateway');
+    if (gateway && view?.gatewayUrl) gateway.href = view.gatewayUrl;
+    setHidden(gateway, !view?.gatewayUrl);
+  }
+
+  // The order's own state changes along with its payment.
+  async function refreshOrderStatus(idOrder: number): Promise<void> {
+    const result = await fetchOrder(idOrder);
+    if (result.ok) setText('order-status', formatOrderStatus(result.order.status));
+  }
+
+  function showPaymentError(message: string): void {
+    const el = byId('order-payment-error');
+    if (!el) return;
+    el.textContent = message;
+    el.hidden = !message;
   }
 
   function getOrderId(): number | null {
@@ -247,9 +362,15 @@
     }
 
     showLoading();
-    const result = await fetchOrder(idOrder);
+    const [result, lookup] = await Promise.all([
+      fetchOrder(idOrder),
+      isDemoSessionActive()
+        ? fetchDemoPayment(idOrder)
+        : Promise.resolve<DemoPaymentLookup>({ kind: 'none' }),
+    ]);
     if (result.ok) {
       renderOrder(result.order);
+      renderPayment(lookup);
     } else if (result.code === 'UNAUTHENTICATED') {
       showUnauthenticated();
     } else if (result.code === 'NOT_FOUND') {
@@ -261,6 +382,58 @@
 
   retryBtn?.addEventListener('click', () => {
     void loadOrder();
+  });
+
+  refreshBtn?.addEventListener('click', async () => {
+    const idOrder = getOrderId();
+    if (idOrder === null || paymentBusy) return;
+    refreshBtn.disabled = true;
+    showPaymentError('');
+    setText('order-payment-status', 'Consultando el estado del pago…');
+    const lookup = await fetchDemoPayment(idOrder);
+    refreshBtn.disabled = false;
+    if (lookup.kind !== 'ok') {
+      setText('order-payment-status', '');
+      showPaymentError('No pudimos actualizar el estado. Probá de nuevo en unos instantes.');
+      return;
+    }
+    renderPayment(lookup);
+    const { title } = presentDemoPayment(lookup.payment, formatPrice);
+    setText('order-payment-status', `Estado consultado: ${title}.`);
+    if (lookup.payment.status !== 'pending') byId('order-payment-title')?.focus();
+    await refreshOrderStatus(idOrder);
+  });
+
+  retryForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!payment || paymentBusy) return;
+    const current = payment;
+    const outcome =
+      current.method === 'card'
+        ? (retryForm.querySelector<HTMLInputElement>('input[name="outcome"]:checked')
+            ?.value as DemoRetryOutcome)
+        : undefined;
+    paymentBusy = true;
+    showPaymentError('');
+    setText('order-payment-status', 'Procesando el pago…');
+    const pending = retryDemoPayment(current.orderId, outcome);
+    renderRetryControls(current);
+    const result = await pending;
+    paymentBusy = false;
+    setText('order-payment-status', '');
+
+    if (!result.ok) {
+      // A definitive refusal usually means the state moved on: show the current one.
+      if (!result.unresolved) renderPayment(await fetchDemoPayment(current.orderId));
+      else renderRetryControls(current);
+      showPaymentError(result.message);
+      return;
+    }
+    renderPayment({ kind: 'ok', payment: result.payment });
+    byId('order-payment-title')?.focus();
+    await refreshOrderStatus(current.orderId);
+    const { gatewayUrl } = presentDemoPayment(result.payment, formatPrice);
+    if (gatewayUrl) window.location.assign(gatewayUrl);
   });
 
   void loadOrder();

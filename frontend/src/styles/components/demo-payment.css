@@ -1,0 +1,127 @@
+/* ============================================================
+   components/demo-payment.css — Demo payment inside the order summary
+   Sections are separated by rules, not nested cards.
+   ============================================================ */
+
+.demo-payment,
+.demo-payment__actions {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.demo-payment {
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--border);
+}
+
+.demo-payment h3 {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.25rem;
+  font-weight: 900;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.demo-payment h3:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.demo-payment p {
+  text-wrap: pretty;
+}
+
+.demo-payment__facts {
+  display: grid;
+  gap: var(--space-sm);
+  margin: var(--space-sm) 0 0;
+}
+
+.demo-payment__facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-md);
+}
+
+.demo-payment__facts dt {
+  color: var(--sys-text-muted);
+}
+
+.demo-payment__facts dd {
+  margin: 0;
+  font-weight: 700;
+  text-align: right;
+}
+
+.demo-payment__actions p {
+  margin: 0;
+}
+
+.demo-payment__error {
+  color: var(--danger-text);
+  font-weight: 700;
+}
+
+.demo-payment__status {
+  color: var(--sys-text-muted);
+  font-size: var(--text-small);
+}
+
+.demo-payment__status:empty {
+  position: absolute;
+}
+
+.demo-payment__form {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.demo-payment__form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.demo-payment__form legend {
+  padding: 0;
+  font-weight: 800;
+}
+
+.demo-payment__form label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-block-size: 44px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.demo-payment__form input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent-strong);
+}
+
+.demo-payment__form input:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.demo-payment__form fieldset:disabled label {
+  color: var(--sys-text-muted);
+  cursor: default;
+}
+
+/* The sticky summary must not trap its own actions below the fold. */
+@media (min-width: 1024px) {
+  .order-detail__summary:has(.demo-payment:not([hidden])) {
+    position: static;
+  }
+}
