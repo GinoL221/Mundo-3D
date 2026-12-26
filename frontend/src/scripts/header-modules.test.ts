@@ -174,7 +174,12 @@ describe('Shared route shell', () => {
       '../pages/products.astro',
       '../pages/product.astro',
       '../pages/cart.astro',
+      '../pages/encargos.astro',
+      '../pages/ayuda.astro',
+      '../pages/proyecto.astro',
+      '../pages/legal.astro',
     ].map(source);
+    const astroConfig = source('../../astro.config.mjs');
     const baseStyles = source('../styles/components/home-responsive-base.css');
     const responsiveStyles = source('../styles/components/home-responsive.css');
     const desktopStyles = source('../styles/components/home-responsive-desktop.css');
@@ -192,6 +197,7 @@ describe('Shared route shell', () => {
     expect(layout).toContain('<body class="home-shell">');
     expect(layout).toContain('<a class="skip-link" href="#main-content">Saltar al contenido</a>');
     expect(layout).toContain('<span id="main-content" class="skip-target" tabindex="-1"></span>');
+    expect(layout).toContain('<StorefrontIcons />');
     expect(layout).toContain('<HomeHeader pathname={Astro.url.pathname} />');
     expect(layout).not.toContain('showUnavailableSearch');
     expect(layout).toContain('<HomeFooter />');
@@ -207,10 +213,11 @@ describe('Shared route shell', () => {
     expect(homePage).not.toContain('home-featured-card__label');
     expect(homePage).not.toContain('home-catalogue-intro');
     expect(homePage).toContain('id="catalogo"');
+    expect(homePage).toContain('id="materiales"');
+    expect(homePage).toContain('id="franquicias"');
     expect(homePage).toContain(
-      '<h1 class="home-hero__title" id="home-hero-title">Piezas impresas para tener cerca</h1>',
+      '<h1 class="home-cover__title" id="home-hero-title">Impresas en 3D, listas para tu estante</h1>',
     );
-    expect(homePage).not.toContain('Piezas impresas para tener cerca.');
 
     const homeErrorTemplate = homePage.match(
       /<template id="home-error-state-template">[\s\S]*?<\/template>/,
@@ -231,7 +238,7 @@ describe('Shared route shell', () => {
     const homeEmptyTemplate = homePage.match(
       /<template id="home-empty-state-template">[\s\S]*?<\/template>/,
     )?.[0];
-    expect(homeEmptyTemplate).toContain('href="/help"');
+    expect(homeEmptyTemplate).toContain('href="/encargos"');
 
     expect(homePage).toContain(
       "import { initializeHomeCatalog } from '../scripts/homeCatalogLoader';",
@@ -276,8 +283,8 @@ describe('Shared route shell', () => {
     expect(header).not.toContain('href="/#encargos"');
     for (const href of [
       '/products',
-      '/help',
-      '/step-by-step',
+      '/encargos',
+      '/ayuda',
       '/login',
       '/register',
       '/orders',
@@ -313,16 +320,16 @@ describe('Shared route shell', () => {
     expect(headerStyles).not.toContain('theme-toggle-btn__label');
     expect(headerStyles).not.toMatch(/@media \(min-width: 1024px\) \{[\s\S]*?\.home-header__theme/);
     expect(header).not.toContain('showUnavailableSearch');
-    expect(header).not.toContain('home-header__search');
+    expect(header).toContain('action="/products" method="get" role="search"');
     expect(header).not.toContain('Búsqueda próximamente');
     expect(header).not.toContain('home-search-availability');
     expect(header).not.toContain('La búsqueda todavía no está disponible');
     expect(header).toContain("aria-current={productsIsCurrent ? 'page' : undefined}");
-    expect(header).toContain("aria-current={helpIsCurrent ? 'page' : undefined}");
-    expect(header).toContain("aria-current={stepByStepIsCurrent ? 'page' : undefined}");
-    expect(header).toContain('>Catálogo</a>');
-    expect(header).toContain('>Encargos</a>');
-    expect(header).toContain('>Cómo funciona</a>');
+    expect(header).toContain("aria-current={encargosIsCurrent ? 'page' : undefined}");
+    expect(header).toContain("aria-current={ayudaIsCurrent ? 'page' : undefined}");
+    expect(header).toContain('Catálogo');
+    expect(header).toContain('Encargos');
+    expect(header).toContain('Ayuda');
     expect(header).toContain('<span>Taller</span>');
     expect(header).toContain('Pedidos');
     expect(header).toContain('Catálogo y stock');
@@ -336,7 +343,6 @@ describe('Shared route shell', () => {
     expect(responsiveStyles).toMatch(
       /^@import '.\/home-responsive-base\.css';\n@import '.\/home-responsive-desktop\.css';\n@import '.\/home-responsive-tablet\.css';\n@import '.\/home-responsive-motion\.css';/,
     );
-    expect(responsiveStyles).not.toContain('.home-header__search');
     expect(responsiveStyles).toContain('@media (min-width: 1024px)');
     expect(responsiveStyles).toContain('@media (min-width: 1200px)');
     expect(responsiveStyles).not.toContain('.home-header__cart > span:not(.cart-link__badge)');
@@ -344,8 +350,8 @@ describe('Shared route shell', () => {
     expect(homeStyles).not.toContain('image-rendering: pixelated');
     expect(productsStyles).not.toContain('image-rendering: pixelated');
     const retiredToken = ['--home', 'line', 'hover'].join('-');
-    expect(colorTokens).toContain('--border-hover: #cbd5e1;');
-    expect(colorTokens).toContain('--border-hover: #46403a;');
+    expect(colorTokens).toContain('--border-hover: #b8c1d1;');
+    expect(colorTokens).toContain('--border-hover: #464e61;');
     expect(headerStyles).not.toContain(retiredToken);
     expect(headerStyles).toContain('border-color: var(--border-hover);');
     expect(brandStyles).toContain('--home-line: var(--border);');
@@ -354,10 +360,8 @@ describe('Shared route shell', () => {
     expect(productsStyles).toMatch(
       /\.home-product-card \{[\s\S]*?border-radius: var\(--radius-surface\);/,
     );
-    expect(homeStyles).toMatch(
-      /\.hero-specimen__media \{[\s\S]*?border-radius: var\(--radius-surface\);/,
-    );
-    expect(productsStyles).toMatch(/\.home-product-card__footer \{[\s\S]*?align-items: baseline;/);
+    expect(homeStyles).toMatch(/\.home-plate \{[\s\S]*?border-radius: var\(--radius-plate\);/);
+    expect(productsStyles).toMatch(/\.home-product-card__footer \{[\s\S]*?align-items: center;/);
     expect(productsStyles).toMatch(
       /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.home-product-card__image/,
     );
@@ -365,13 +369,13 @@ describe('Shared route shell', () => {
       /\.home-product-card__price \{[\s\S]*?font-variant-numeric: tabular-nums;/,
     );
     expect(homeStyles).toMatch(
-      /\.hero-specimen__price \{[\s\S]*?font-variant-numeric: tabular-nums;/,
+      /\.home-plate__cell dd \{[\s\S]*?font-variant-numeric: tabular-nums;/,
     );
     expect(baseLayoutStyles).toContain('::selection');
     expect(baseLayoutStyles).toContain('.skip-link');
     expect(baseLayoutStyles).toContain('accent-color: var(--accent);');
-    expect(baseLayoutStyles).toContain('scrollbar-color: var(--border) var(--bg);');
-    expect(baseLayoutStyles).toContain('text-underline-offset: 0.2em;');
+    expect(baseLayoutStyles).toContain('scrollbar-color: var(--accent) var(--surface-subtle);');
+    expect(baseLayoutStyles).toContain('text-underline-offset: 0.22em;');
     expect(baseLayoutStyles).not.toContain('scrollbar-width: thin');
     expect(desktopStyles).toContain('@media (min-width: 1024px)');
     expect(desktopStyles).not.toContain('@media (min-width: 640px)');
@@ -386,17 +390,18 @@ describe('Shared route shell', () => {
 
     const footerLinks = [
       ['Catálogo', '/products'],
-      ['Encargos', '/help'],
-      ['Cómo funciona', '/step-by-step'],
-      ['Preguntas frecuentes', '/faq'],
-      ['Nosotros', '/aboutUs'],
-      ['Términos', '/terms'],
-      ['Privacidad', '/privacy'],
+      ['Materiales', '/#materiales'],
+      ['Franquicias', '/#franquicias'],
+      ['Encargos', '/encargos'],
+      ['Ayuda y preguntas', '/ayuda'],
+      ['Términos de uso', '/legal#terminos'],
+      ['Privacidad', '/legal#privacidad'],
+      ['Sobre el proyecto', '/proyecto'],
     ] as const;
     for (const [label, href] of footerLinks) {
       expect(footer).toContain(`<a href="${href}">${label}</a>`);
     }
-    for (const heading of ['Tienda', 'Información', 'Proyecto']) {
+    for (const heading of ['Tienda', 'Ayuda', 'Proyecto']) {
       expect(footer).toContain(`<p class="home-footer__col-title">${heading}</p>`);
     }
     expect(footer).not.toContain('<h2 class="home-footer__col-title">');
@@ -405,7 +410,21 @@ describe('Shared route shell', () => {
       footer
         .match(/<nav class="home-footer__columns"[\s\S]*?<\/nav>/)?.[0]
         .match(/<a[\s\S]*?href="/g),
-    ).toHaveLength(9);
+    ).toHaveLength(10);
+
+    for (const [from, to] of [
+      ['/help', '/encargos'],
+      ['/faq', '/ayuda'],
+      ['/step-by-step', '/proyecto'],
+      ['/aboutUs', '/proyecto'],
+      ['/terms', '/legal#terminos'],
+      ['/privacy', '/legal#privacidad'],
+    ] as const) {
+      expect(astroConfig).toContain(`'${from}': '${to}'`);
+    }
+    for (const pageSource of routeSources) {
+      expect(pageSource).not.toContain('17 piezas');
+    }
     expect(footer).not.toContain('openspec');
     expect(footer).not.toContain('instagram.com');
     expect(footer).not.toContain('x.com');
@@ -416,48 +435,41 @@ describe('Shared route shell', () => {
     expect(footer).not.toContain('home-footer__heading');
     expect(footer).toContain('id="ayuda"');
     expect(footer).toContain('<div class="home-footer__bottom">');
-    expect(footer).toContain('Código fuente en GitHub');
+    expect(footer).toContain('Código en GitHub');
     expect(footer).toContain(
       'Mundo 3D · Proyecto de portfolio (demo interactiva, sin operación comercial real).',
     );
 
-    expect(headerStyles).toMatch(
-      /\.home-header \.cart-link__badge \{[^}]*?background: var\(--sys-action-bg\);/,
-    );
+    expect(headerStyles).toMatch(/\.home-header \.cart-link__badge \{[^}]*?background: #ffffff;/);
     expect(baseLayoutStyles).toMatch(
       /\[data-theme='dark'\] ::selection \{[^}]*?background: var\(--sys-action-bg\);/,
     );
     for (const styles of [homeStyles, headerStyles, productsStyles, baseLayoutStyles]) {
       expect(styles).not.toContain('var(--sys-action-bg,');
     }
-    const commissionBlock = productsStyles.match(/\.home-commission \{[^}]*\}/)?.[0] ?? '';
-    expect(commissionBlock).toContain('border-top: 1px solid var(--border);');
-    expect(commissionBlock).not.toContain('background');
-    expect(commissionBlock).not.toContain('accent-tint');
-    expect(productsStyles).toMatch(/\.home-commission__title \{[^}]*?color: var\(--fg\);/);
-    expect(productsStyles).toMatch(
-      /\.home-commission__description \{[^}]*?max-width: 60ch;[^}]*?color: var\(--sys-text-muted\);/,
-    );
-    expect(indexPage).toContain(
-      '<a class="ui-btn ui-btn--primary home-commission__cta" href="/help">',
-    );
+    const commissionBlock = homeStyles.match(/\.home-ask__card \{[^}]*\}/)?.[0] ?? '';
+    expect(commissionBlock).toContain('border-radius: 16px 16px 56px 16px;');
+    expect(commissionBlock).toContain('background: var(--accent-strong);');
+    expect(indexPage).toContain('<a class="home-cta home-cta--white" href="/encargos">');
     expect(header).toContain(
       '<div class="home-header__primary" id="home-primary-navigation" hidden>',
     );
     expect(header).toContain('<nav class="home-header__nav" aria-label="Navegación principal">');
-    expect(header).toContain('class="home-header__link home-header__register" href="/register"');
+    expect(header).toContain('class="home-header__link home-header__register"');
     expect(header).not.toContain('home-header__account-heading');
     expect(header).not.toContain('>Cuenta<');
     expect(header.indexOf('class="home-header__logo"')).toBeLessThan(
       header.indexOf('id="home-primary-navigation"'),
     );
     expect(header.indexOf('id="home-primary-navigation"')).toBeLessThan(
+      header.indexOf('href="/login"'),
+    );
+    expect(header.indexOf('href="/login"')).toBeLessThan(
       header.indexOf('id="navbar-cart-trigger"'),
     );
     expect(header.indexOf('id="navbar-cart-trigger"')).toBeLessThan(
-      header.indexOf('href="/login"'),
+      header.indexOf('id="theme-toggle"'),
     );
-    expect(header.indexOf('href="/register"')).toBeLessThan(header.indexOf('id="theme-toggle"'));
     expect(headerStyles).toMatch(
       /\.home-header \{[^}]*?border-bottom: 1px solid var\(--home-brand-line\);/,
     );
@@ -474,7 +486,7 @@ describe('Shared route shell', () => {
     expect(desktopStyles).not.toContain('position: absolute');
     expect(desktopStyles).not.toMatch(/\border:\s*\d+/);
     expect(desktopStyles).toMatch(
-      /\.home-header__inner \{[^}]*?display: grid;[^}]*?grid-template-columns: minmax\(140px, 1fr\) auto minmax\(max-content, 1fr\);/,
+      /\.home-header__inner \{[^}]*?display: flex;[^}]*?align-items: center;/,
     );
     expect(desktopStyles).toMatch(
       /\.home-header__inner:has\(\.user-only\[style\*='display: block'\]\) \.home-header__account-section \{[^}]*?display: none;/,
@@ -490,21 +502,27 @@ describe('Shared route shell', () => {
       /\.home-header \.cart-link__badge \{[\s\S]*?font-size: var\(--text-xs\);/,
     );
     expect(desktopStyles).toMatch(
-      /\.home-header__account-section,\s*\.home-header__account \{[^}]*?margin-inline-start: 14px;[^}]*?padding-inline-start: 14px;[^}]*?border-inline-start: 1px solid var\(--home-brand-line\);/,
-    );
-    expect(desktopStyles).toMatch(/\.home-header__theme \{[^}]*?margin-inline-start: 10px;/);
-    expect(desktopStyles).toMatch(
-      /\.home-header__account-section \.home-header__register \{[^}]*?border: 1px solid var\(--border\);[^}]*?border-radius: var\(--radius-control\);[^}]*?background: var\(--surface\);[^}]*?color: var\(--fg\);/,
+      /\.home-header__account-section \.home-header__login \{[^}]*?border-radius: var\(--radius-btn-sm\);/,
     );
 
     expect(footerStyles).toContain('@media (min-width: 640px)');
     expect(footerStyles).toContain('@media (min-width: 1024px)');
     expect(footerStyles).toContain('grid-template-columns: repeat(2, minmax(0, 1fr))');
     expect(footerStyles).toContain(
-      'grid-template-columns: minmax(220px, 1.4fr) repeat(3, minmax(0, 1fr))',
+      'grid-template-columns: minmax(260px, 2fr) repeat(3, minmax(0, 1fr))',
     );
     expect(footerStyles).toMatch(
       /\.home-footer__links a \{[\s\S]*?min-width: 44px;[\s\S]*?min-height: 44px;[\s\S]*?box-sizing: border-box;[\s\S]*?\}/,
+    );
+  });
+
+  it('keeps [hidden] elements including .home-cta hidden in home.css', () => {
+    const homeStyles = readFileSync(
+      fileURLToPath(new URL('../styles/components/home.css', import.meta.url)),
+      'utf8',
+    );
+    expect(homeStyles).toMatch(
+      /\.home-page \[hidden\],\s*\.home-cta\[hidden\],\s*\.home-cover__actions \.home-cta\[hidden\]\s*\{[^}]*?display:\s*none;/,
     );
   });
 });

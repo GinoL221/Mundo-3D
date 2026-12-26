@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { homeProducts, installHomeProductFixtures } from '../fixtures/homeProducts.js';
+import { installHomeProductFixtures } from '../fixtures/homeProducts.js';
 
 const jsonHeaders = {
   'cache-control': 'no-store',
@@ -20,10 +20,11 @@ test.describe('Home product loading', () => {
     await openHome(page);
 
     await expect(page.locator('#home-products-content')).toBeVisible();
-    await expect(page.locator('.home-product-card')).toHaveCount(homeProducts.length);
+    await expect(page.locator('#home-featured-grid .home-feat')).toHaveCount(2);
+    await expect(page.locator('#home-product-grid .home-product-card')).toHaveCount(4);
     await expect(page.locator('.hero-specimen__name')).toHaveText('Fixture Reserve');
-    await expect(page.locator('.hero-specimen__cta')).toHaveAttribute('href', '/product?id=106');
-    await expect(page.locator('.hero-specimen__spec--category dd')).toHaveText('Figura');
+    await expect(page.locator('#home-hero-primary-cta')).toHaveAttribute('href', '/product?id=106');
+    await expect(page.locator('.hero-specimen__category')).toContainText('Figura');
     await expect.poll(() => catalogRequestCount).toBe(1);
   });
 
