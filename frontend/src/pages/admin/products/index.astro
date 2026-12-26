@@ -26,7 +26,21 @@ import '../../../styles/components/admin-products.css';
             </p>
           </div>
           <div class="ui-page-head__actions">
-            <a href="/admin/products/create" class="ui-btn ui-btn--primary">+ Nueva pieza</a>
+            <a href="/admin/products/create" class="ui-btn ui-btn--primary">
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              Nueva pieza
+            </a>
           </div>
         </header>
 
@@ -141,7 +155,6 @@ import '../../../styles/components/admin-products.css';
             Cuando publiques la primera pieza va a aparecer en este listado y en la vitrina pública
             del Catálogo.
           </p>
-          <a href="/admin/products/create" class="ui-btn ui-btn--primary">+ Nueva pieza</a>
         </div>
 
         <div
@@ -195,7 +208,7 @@ import '../../../styles/components/admin-products.css';
 
         <div
           id="admin-table-wrap"
-          class="ui-table-wrap"
+          class="ui-table-wrap admin-products-table-wrap"
           role="region"
           aria-label="Catálogo del taller"
           tabindex="0"
@@ -207,7 +220,7 @@ import '../../../styles/components/admin-products.css';
                 <th scope="col">Pieza</th>
                 <th scope="col">Estado</th>
                 <th scope="col">Stock</th>
-                <th scope="col">Precio</th>
+                <th scope="col" class="admin-products-table__price-head">Precio</th>
                 <th scope="col" class="admin-products-table__actions-head">Acciones</th>
               </tr>
             </thead>
@@ -220,7 +233,7 @@ import '../../../styles/components/admin-products.css';
 
   <template id="admin-product-row-template">
     <tr class="admin-product-row">
-      <td data-cell="piece">
+      <th scope="row" data-cell="piece">
         <div class="admin-products__piece">
           <img
             class="admin-products__thumb"
@@ -235,18 +248,18 @@ import '../../../styles/components/admin-products.css';
             <span class="admin-product-meta"></span>
           </div>
         </div>
-      </td>
-      <td data-label="Estado">
+      </th>
+      <td data-cell="status">
         <span class="ui-badge admin-product-status"></span>
       </td>
-      <td data-label="Stock">
+      <td data-cell="stock" data-label="Stock">
         <div class="ui-stepper" role="group" aria-label="Ajustar stock">
           <button type="button" class="ui-stepper__btn admin-product-stock-minus">&#x2212;</button>
           <span class="ui-stepper__value admin-product-stock"></span>
           <button type="button" class="ui-stepper__btn admin-product-stock-plus">+</button>
         </div>
       </td>
-      <td data-label="Precio" class="ui-table__num admin-products__price admin-product-price"></td>
+      <td data-cell="price" class="ui-table__num admin-products__price admin-product-price"></td>
       <td data-cell="actions">
         <div class="ui-table__actions">
           <a class="ui-btn ui-btn--secondary ui-btn--sm admin-product-edit">Editar</a>

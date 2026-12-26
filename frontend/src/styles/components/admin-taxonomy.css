@@ -2,39 +2,90 @@
    components/admin-taxonomy.css — ADMIN Categories & Franchises
    ============================================================ */
 
+.taxonomy-page {
+  width: min(var(--sys-frame-max), calc(100% - (var(--sys-frame-gutter) * 2)));
+  max-width: var(--sys-frame-max);
+  min-width: 0;
+  margin-inline: auto;
+  padding: 0 0 var(--space-2xl);
+}
+
+/* Full-bleed mist through border-image: paints past the frame without scroll overflow. */
+.taxonomy-page .ui-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-sm) var(--space-lg);
+  margin: 0;
+  padding-block: clamp(1.25rem, 0.9rem + 1.4vw, 2.25rem);
+  border-bottom: 0;
+  background: var(--surface-subtle);
+  border-image-source: linear-gradient(to top, var(--border) 1px, var(--surface-subtle) 1px);
+  border-image-slice: fill 0;
+  border-image-outset: 0 100vw;
+}
+
+.taxonomy-page .ui-page-head__main {
+  flex: 1 1 18rem;
+}
+
+.taxonomy-page .ui-page-head__title {
+  font-size: clamp(1.75rem, 1.4rem + 1.4vw, 2.5rem);
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+
+.taxonomy-page .ui-badge {
+  font-family: var(--font-body);
+  font-size: 0.8125rem;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.taxonomy-page .ui-btn {
+  min-block-size: var(--sys-target-min);
+}
+
+.taxonomy-page #admin-gate-denied {
+  margin-top: var(--space-lg);
+}
+
 .admin-taxonomy__content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-lg);
 }
 
 .admin-taxonomy__grid {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--space-lg);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2xl) var(--space-xl);
   align-items: start;
 }
 
+/* Panels are plain columns; the list is the only surface. */
 .admin-taxonomy__panel {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-surface);
-  padding: var(--space-lg);
+  container-type: inline-size;
+  min-width: 0;
   display: grid;
   gap: var(--space-md);
 }
 
 .admin-taxonomy__panel-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-sm);
 }
 
 .admin-taxonomy__panel-title {
   margin: 0;
   font-family: var(--font-heading);
-  font-size: 1.125rem;
-  font-weight: 600;
+  font-size: 1.25rem;
+  font-weight: 900;
   color: var(--fg);
 }
 
@@ -45,20 +96,34 @@
   align-items: center;
 }
 
+.taxonomy-page .ui-input {
+  min-inline-size: 0;
+  min-block-size: var(--sys-target-min);
+}
+
 .admin-taxonomy__list {
   margin: 0;
   padding: 0;
   list-style: none;
-  display: grid;
-  gap: var(--space-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+}
+
+.admin-taxonomy__list:empty {
+  display: none;
 }
 
 .admin-taxonomy__row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-xs);
-  padding-top: var(--space-sm);
-  border-top: 1px solid var(--border);
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+  border-bottom: 1px solid var(--border);
+}
+
+.admin-taxonomy__row:last-child {
+  border-bottom: 0;
 }
 
 .admin-taxonomy__row-input {
@@ -69,14 +134,13 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: var(--space-xs);
+  gap: var(--space-sm);
 }
 
-@media (min-width: 640px) {
+@container (min-width: 28rem) {
   .admin-taxonomy__row {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: var(--space-sm);
   }
 }
 

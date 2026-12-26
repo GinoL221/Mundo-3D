@@ -1,25 +1,124 @@
 /* ============================================================
-   components/admin-orders.css — Workshop Read-Only Orders View
+   components/admin-orders.css — Workshop orders ("Tienda de taller")
+   Compact mist heading, then one ledger with a row per order.
    ============================================================ */
 
 .admin-orders__content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-lg);
 }
+
+/* ── Heading band ────────────────────────────────────────── */
+
+/* The band sits flush under the site header once the session is authorized. */
+main:has(.admin-orders__content:not([hidden])) {
+  padding-top: 0;
+}
+
+/* Full-bleed mist through border-image: paints past the frame without scroll overflow. */
+.admin-orders__content .ui-page-head {
+  align-items: center;
+  gap: var(--space-md) var(--space-xl);
+  padding-block: clamp(1.25rem, 1rem + 1vw, 2rem);
+  border-bottom: 0;
+  background: var(--surface-subtle);
+  border-image-source: linear-gradient(to top, var(--border) 1px, var(--surface-subtle) 1px);
+  border-image-slice: fill 0;
+  border-image-outset: 0 100vw;
+}
+
+.admin-orders__content .ui-page-head__main {
+  flex: 1 1 24rem;
+}
+
+.admin-orders__content .ui-page-head__title {
+  font-size: clamp(1.75rem, 1.4rem + 1.4vw, 2.5rem);
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+}
+
+/* The shared feedback callout has no icon, so its text takes the full width. */
+.admin-orders__content #admin-orders-feedback {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* ── Ledger ──────────────────────────────────────────────── */
 
 .admin-orders__table-wrap {
   container-type: inline-size;
 }
 
+.admin-orders__table-wrap:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.admin-orders__table-wrap .admin-orders-table {
+  table-layout: fixed;
+}
+
+/* Fixed columns keep the ledger still when an order's pieces open. Piezas takes the rest. */
+.admin-orders-table thead th:nth-child(1) {
+  width: 9%;
+}
+
+.admin-orders-table thead th:nth-child(2) {
+  width: 12%;
+}
+
+.admin-orders-table thead th:nth-child(3),
+.admin-orders-table thead th:nth-child(4) {
+  width: 13%;
+}
+
+.admin-orders-table thead th:nth-child(6) {
+  width: 12%;
+  text-align: right;
+}
+
+.admin-orders-table thead th:nth-child(7) {
+  width: 20%;
+}
+
+.admin-orders__table-wrap .admin-orders-table thead th {
+  padding-inline: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 0.8125rem;
+}
+
+.admin-orders__table-wrap .admin-orders-table tbody th,
+.admin-orders__table-wrap .admin-orders-table tbody td {
+  padding: var(--space-md) 12px;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.admin-orders-table tbody th,
+.admin-orders-table tbody td {
+  line-height: 1.25rem;
+}
+
+/* Wide ledger: single-line cells center on the 44px toggle and buttons beside them. */
+@container (width >= 60rem) {
+  .admin-orders__table-wrap .admin-orders-table tbody .admin-orders__id,
+  .admin-orders__table-wrap .admin-orders-table tbody .admin-orders__date,
+  .admin-orders__table-wrap .admin-orders-table tbody .admin-orders__customer,
+  .admin-orders__table-wrap .admin-orders-table tbody td[data-label='Estado'],
+  .admin-orders__table-wrap .admin-orders-table tbody .admin-orders__total {
+    padding-top: calc(var(--space-md) + 12px);
+  }
+}
+
 .admin-orders-table tbody th.admin-orders__id {
-  font-weight: 600;
+  font-weight: 900;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
   text-align: left;
 }
 
 .admin-orders__date {
-  white-space: nowrap;
   font-size: 0.875rem;
   color: var(--sys-text-muted);
   font-variant-numeric: tabular-nums;
@@ -28,61 +127,74 @@
 .admin-orders__customer {
   font-weight: 500;
   color: var(--fg);
+}
+
+.admin-orders-table .ui-badge {
+  font-family: var(--font-body);
+  letter-spacing: 0;
+  white-space: normal;
+}
+
+.admin-orders__table-wrap .admin-orders-table tbody .admin-orders__total {
+  font-weight: 700;
+  text-align: right;
   white-space: nowrap;
+  overflow-wrap: normal;
 }
 
-.admin-orders__total {
-  font-weight: 600;
-  white-space: nowrap;
-}
+/* ── Pieces ──────────────────────────────────────────────── */
 
-.admin-orders__details {
-  min-width: 180px;
-}
-
+/* list-item keeps the native disclosure marker. */
 .admin-orders__summary {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
+  display: list-item;
+  padding-block: 12px;
+  line-height: 1.25rem;
   cursor: pointer;
   color: var(--link-text);
-  font-weight: 500;
+  font-weight: 700;
   font-size: 0.875rem;
   user-select: none;
 }
 
-.admin-orders__summary:focus-visible {
+.admin-orders__summary:focus-visible,
+.admin-orders__item-link:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: 2px;
 }
 
 .admin-orders__item-list {
-  margin: var(--space-xs) 0 0;
-  padding: var(--space-sm);
+  margin: 0;
+  padding: 0;
   list-style: none;
-  display: grid;
-  gap: 6px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
 }
 
 .admin-orders__item {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-sm);
+  min-height: var(--sys-target-min, 44px);
+  padding-block: var(--space-xs);
+  border-top: 1px solid var(--border);
   font-size: 0.875rem;
 }
 
 .admin-orders__item-qty {
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--sys-text-muted);
-  flex: 0 0 auto;
+}
+
+.admin-orders__item > :nth-child(2) {
+  flex: 1 1 7rem;
+  min-width: 0;
 }
 
 .admin-orders__item-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--sys-target-min, 44px);
   color: var(--link-text);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -95,72 +207,127 @@
   white-space: nowrap;
 }
 
-.admin-orders__actions {
-  white-space: nowrap;
-}
+/* ── Actions ─────────────────────────────────────────────── */
 
 .admin-orders__action-group {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
-  gap: var(--space-xs);
-  justify-content: flex-end;
+  gap: var(--space-sm);
 }
 
 .admin-orders__action-muted {
+  display: inline-block;
+  padding-block: 12px;
   color: var(--sys-text-muted);
   font-size: 0.875rem;
 }
 
-@container (max-width: 680px) {
+/* ── Narrow: each order becomes one grouped row ──────────── */
+
+@container (width < 60rem) {
   .admin-orders-table thead {
     display: none;
   }
 
   .admin-orders-table,
   .admin-orders-table tbody,
-  .admin-orders-table tr,
   .admin-orders-table th,
   .admin-orders-table td {
     display: block;
-    width: 100%;
   }
 
   .admin-orders-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-areas:
+      'id status total'
+      'customer date date'
+      'items items items'
+      'actions actions actions';
+    column-gap: var(--space-md);
+    align-items: baseline;
     padding: var(--space-md);
     border-bottom: 1px solid var(--border);
-    display: grid;
-    gap: var(--space-sm);
   }
 
   .admin-orders-table tbody tr:last-child {
     border-bottom: 0;
   }
 
-  .admin-orders-table tbody th,
-  .admin-orders-table tbody td {
-    padding: 0;
-    border-bottom: 0;
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--space-sm);
+  .admin-orders__table-wrap .admin-orders-table tbody tr > * {
+    min-width: 0;
+    padding: var(--space-xs) 0;
+    border: 0;
+  }
+
+  .admin-orders-table tbody [data-label]::before {
+    content: attr(data-label) ' ';
+    margin-inline-end: 4px;
+    font-size: 0.8125rem;
+    font-weight: 400;
+    color: var(--sys-text-muted);
+  }
+
+  .admin-orders-table tbody .admin-orders__id {
+    grid-area: id;
+    font-size: 1.125rem;
+  }
+
+  .admin-orders-table tbody td[data-label='Estado'] {
+    grid-area: status;
+  }
+
+  .admin-orders-table tbody .admin-orders__total {
+    grid-area: total;
+    font-size: 1.0625rem;
+  }
+
+  .admin-orders-table tbody .admin-orders__customer {
+    grid-area: customer;
+  }
+
+  .admin-orders-table tbody .admin-orders__date {
+    grid-area: date;
     text-align: right;
   }
 
-  .admin-orders-table tbody th[data-label]::before,
-  .admin-orders-table tbody td[data-label]::before {
-    content: attr(data-label);
-    font-size: 0.75rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--sys-text-muted);
-    flex: 0 0 auto;
+  .admin-orders-table tbody td[data-label='Piezas'] {
+    grid-area: items;
+  }
+
+  .admin-orders-table tbody .admin-orders__actions {
+    grid-area: actions;
+  }
+
+  /* The toggle and the buttons name themselves; the label stays for screen readers. */
+  .admin-orders-table tbody td[data-label='Piezas']::before,
+  .admin-orders-table tbody .admin-orders__actions::before {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container (width < 34rem) {
+  .admin-orders-table tbody tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'id total'
+      'status status'
+      'customer customer'
+      'date date'
+      'items items'
+      'actions actions';
+  }
+
+  .admin-orders-table tbody .admin-orders__date {
     text-align: left;
   }
 
-  .admin-orders__details {
-    width: 100%;
-    text-align: left;
+  .admin-orders__action-group .ui-btn {
+    flex: 1 1 10rem;
   }
 }

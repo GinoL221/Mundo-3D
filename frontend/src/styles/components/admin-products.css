@@ -21,8 +21,40 @@
   display: none;
 }
 
+/* Everything below the shell rules is scoped to the product list and form:
+   orders, taxonomy and users import this file for .admin-shell only. */
+
+/* ── Workshop heading band ─────────────────────────────────── */
+/* The band meets the header, so drop main's top padding once content shows. */
+main:has(> .admin-shell > :is(.admin-products__content, .admin-form-shell):not([hidden])) {
+  padding-block-start: 0;
+}
+
+:is(.admin-products__content, .admin-form-shell) > .ui-page-head {
+  align-items: flex-end;
+  padding-block: clamp(1.25rem, 0.9rem + 1.4vw, 2.25rem);
+  border-bottom: 0;
+  background: var(--surface-subtle);
+  /* Full bleed without scroll overflow, as on the Account pages. */
+  border-image-source: linear-gradient(to top, var(--border) 1px, var(--surface-subtle) 1px);
+  border-image-slice: fill 0;
+  border-image-outset: 0 100vw;
+}
+
+:is(.admin-products__content, .admin-form-shell) .ui-page-head__title {
+  font-size: clamp(1.75rem, 1.4rem + 1.4vw, 2.5rem);
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+}
+
+:is(.admin-products__content, .admin-form-shell) #admin-role-badge {
+  font-family: var(--font-body);
+}
+
 .admin-products__content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-lg);
 }
 
@@ -60,10 +92,17 @@
 }
 
 .admin-stock-filters__btn[aria-pressed='true'] {
-  border-color: var(--accent-strong);
-  background: var(--accent-strong);
-  color: #ffffff;
+  border-color: var(--fg);
+  background: var(--fg);
+  color: var(--bg);
   font-weight: 600;
+}
+
+@media (forced-colors: active) {
+  .admin-stock-filters__btn[aria-pressed='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -4px;
+  }
 }
 
 .admin-stock-filters__btn:focus-visible {
@@ -156,16 +195,42 @@
   font-weight: 600;
 }
 
-/* ── Tablet & Compact Desktop Table Spacing ────────────────── */
-@media (min-width: 640px) and (max-width: 960px) {
-  .admin-products-table thead th,
-  .admin-products-table tbody td {
-    padding: 12px;
-  }
+/* ── Continuous rows ───────────────────────────────────────── */
+.admin-products-table-wrap {
+  container-type: inline-size;
+  border-width: 1px 0;
+  border-radius: 0;
+  background: transparent;
 }
 
-/* ── Mobile Stacked Rows (< 640px) ─────────────────────────── */
-@media (max-width: 639px) {
+.admin-products-table-wrap:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.admin-products-table thead th {
+  background: transparent;
+  padding-block: 10px;
+}
+
+.admin-products-table thead th,
+.admin-products-table tbody th,
+.admin-products-table tbody td {
+  padding-inline: 12px;
+}
+
+.admin-products-table tbody th {
+  font-weight: 400;
+  text-align: left;
+}
+
+.admin-products-table .admin-products-table__price-head,
+.admin-products-table .admin-products__price {
+  text-align: right;
+}
+
+/* ── Narrow container: each piece becomes a grouped row ────── */
+@container (width < 44rem) {
   .admin-products-table thead {
     position: absolute;
     width: 1px;
@@ -179,56 +244,69 @@
   }
 
   .admin-products-table,
-  .admin-products-table tbody,
-  .admin-products-table tr,
-  .admin-products-table td {
+  .admin-products-table tbody {
     display: block;
     width: 100%;
   }
 
   .admin-products-table tbody tr {
-    padding: var(--space-md);
-    border-bottom: 1px solid var(--border);
     display: grid;
-    gap: var(--space-sm);
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'piece piece'
+      'status price'
+      'stock stock'
+      'actions actions';
+    align-items: center;
+    gap: var(--space-sm) var(--space-md);
+    padding-block: var(--space-md);
+    border-bottom: 1px solid var(--border);
   }
 
   .admin-products-table tbody tr:last-child {
     border-bottom: 0;
   }
 
+  .admin-products-table tbody th,
   .admin-products-table tbody td {
+    display: block;
+    min-width: 0;
     padding: 0;
     border-bottom: 0;
+  }
+
+  .admin-products-table tbody [data-cell='piece'] {
+    grid-area: piece;
+  }
+
+  .admin-products-table tbody [data-cell='status'] {
+    grid-area: status;
+  }
+
+  .admin-products-table tbody [data-cell='price'] {
+    grid-area: price;
+  }
+
+  .admin-products-table tbody [data-cell='stock'] {
+    grid-area: stock;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-sm);
   }
 
-  .admin-products-table tbody td[data-cell='piece'] {
-    display: block;
-    padding-bottom: var(--space-xs);
-  }
-
-  .admin-products-table tbody td[data-cell='actions'] {
-    padding-top: var(--space-xs);
-    justify-content: flex-start;
-  }
-
-  .admin-products-table tbody td[data-label]::before {
+  .admin-products-table tbody [data-cell='stock']::before {
     content: attr(data-label);
-    font-size: 0.75rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    font-size: 0.875rem;
     color: var(--sys-text-muted);
-    flex: 0 0 auto;
+  }
+
+  .admin-products-table tbody [data-cell='actions'] {
+    grid-area: actions;
   }
 
   .admin-products-table .ui-table__actions {
-    width: 100%;
-    justify-content: flex-start;
+    justify-content: stretch;
     flex-wrap: wrap;
   }
 
@@ -240,7 +318,62 @@
 /* ── Create / Edit Form Layout ─────────────────────────────── */
 .admin-form-shell {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-lg);
+}
+
+.admin-form-shell .ui-form {
+  container-type: inline-size;
+  max-width: 64rem;
+  gap: 0;
+}
+
+.admin-form-shell .ui-form > .ui-callout {
+  margin-bottom: var(--space-md);
+}
+
+/* Task groups are ruled sections, not boxes. */
+.admin-form-shell .ui-fieldset {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  padding: var(--space-xl) 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+
+/* Floating the legend takes it off the border so it lays out as a grid item. */
+.admin-form-shell .ui-fieldset__legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  font-size: 1.125rem;
+  font-weight: 900;
+}
+
+.admin-form-shell .ui-input {
+  font-size: 1rem;
+}
+
+.admin-form-shell .ui-form-actions {
+  padding-top: var(--space-lg);
+}
+
+@container (width >= 52rem) {
+  .admin-form-shell .ui-fieldset {
+    grid-template-columns: 12rem minmax(0, 1fr);
+    column-gap: var(--space-xl);
+  }
+
+  .admin-form-shell .ui-fieldset__legend {
+    grid-column: 1;
+    align-self: start;
+  }
+
+  .admin-form-shell .ui-fieldset > :not(legend) {
+    grid-column: 2;
+  }
 }
 
 .admin-form__required-note {

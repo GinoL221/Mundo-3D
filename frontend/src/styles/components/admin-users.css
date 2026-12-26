@@ -2,8 +2,60 @@
    components/admin-users.css — ADMIN Read-Only Users List
    ============================================================ */
 
+.users-page {
+  width: min(var(--sys-frame-max), calc(100% - (var(--sys-frame-gutter) * 2)));
+  max-width: var(--sys-frame-max);
+  min-width: 0;
+  margin-inline: auto;
+  padding: 0 0 var(--space-2xl);
+}
+
+/* Full-bleed mist through border-image: paints past the frame without scroll overflow. */
+.users-page .ui-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-sm) var(--space-lg);
+  margin: 0;
+  padding-block: clamp(1.25rem, 0.9rem + 1.4vw, 2.25rem);
+  border-bottom: 0;
+  background: var(--surface-subtle);
+  border-image-source: linear-gradient(to top, var(--border) 1px, var(--surface-subtle) 1px);
+  border-image-slice: fill 0;
+  border-image-outset: 0 100vw;
+}
+
+.users-page .ui-page-head__main {
+  flex: 1 1 18rem;
+}
+
+.users-page .ui-page-head__title {
+  font-size: clamp(1.75rem, 1.4rem + 1.4vw, 2.5rem);
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+
+.users-page .ui-badge {
+  font-family: var(--font-body);
+  font-size: 0.8125rem;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.users-page .ui-btn {
+  min-block-size: var(--sys-target-min);
+}
+
+.users-page #admin-gate-denied {
+  margin-top: var(--space-lg);
+}
+
 .admin-users__content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-lg);
 }
 
@@ -11,16 +63,38 @@
   container-type: inline-size;
 }
 
+.users-page .admin-users__table-wrap:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.users-page .admin-users-table :is(thead th, tbody th, tbody td) {
+  padding: 10px var(--space-md);
+}
+
+.users-page .admin-users-table thead th {
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 0.8125rem;
+}
+
+.users-page .admin-users-table tbody tr:hover {
+  background: transparent;
+}
+
 .admin-users-table tbody th.admin-users__id {
-  font-weight: 600;
+  width: 6rem;
+  font-weight: 400;
+  color: var(--sys-text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   text-align: left;
 }
 
 .admin-users__name {
-  font-weight: 500;
+  font-weight: 700;
   color: var(--fg);
+  overflow-wrap: anywhere;
 }
 
 .admin-users__email {
@@ -28,51 +102,67 @@
   overflow-wrap: anywhere;
 }
 
+/* Narrow: name and role lead, then email and id. Headers stay available to assistive tech. */
 @container (max-width: 620px) {
   .admin-users-table thead {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .admin-users-table,
-  .admin-users-table tbody,
-  .admin-users-table tr,
-  .admin-users-table th,
-  .admin-users-table td {
+  .admin-users-table tbody {
     display: block;
     width: 100%;
   }
 
   .admin-users-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'name role'
+      'email email'
+      'id id';
+    gap: 2px var(--space-md);
     padding: var(--space-md);
     border-bottom: 1px solid var(--border);
-    display: grid;
-    gap: var(--space-xs);
   }
 
   .admin-users-table tbody tr:last-child {
     border-bottom: 0;
   }
 
-  .admin-users-table tbody th,
-  .admin-users-table tbody td {
+  .users-page .admin-users-table tbody :is(th, td) {
+    display: block;
+    min-width: 0;
     padding: 0;
-    border-bottom: 0;
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--space-sm);
-    text-align: right;
+    border: 0;
   }
 
-  .admin-users-table tbody th[data-label]::before,
-  .admin-users-table tbody td[data-label]::before {
-    content: attr(data-label);
-    font-size: 0.75rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--sys-text-muted);
-    flex: 0 0 auto;
-    text-align: left;
+  .admin-users-table tbody th.admin-users__id {
+    grid-area: id;
+    width: auto;
+    font-size: 0.8125rem;
+  }
+
+  .admin-users-table .admin-users__name {
+    grid-area: name;
+  }
+
+  .admin-users-table .admin-users__email {
+    grid-area: email;
+  }
+
+  .admin-users-table td[data-label='Rol'] {
+    grid-area: role;
+  }
+
+  .admin-users-table th[data-label='ID']::before {
+    content: 'ID ';
+    content: 'ID ' / '';
   }
 }
