@@ -30,11 +30,12 @@ test('preserves HomeHeader navigation and keyboard dropdown access', async ({
   ]);
 
   await page.goto('/aboutUs');
+  await expect(page).toHaveURL(/\/proyecto$/);
 
   await page.locator('.home-header__link[href="/products"]').click();
   await expect(page).toHaveURL(/\/products$/);
 
-  await page.goto('/aboutUs');
+  await page.goto('/proyecto');
   const header = page.locator('.home-header');
   const headerHeightBefore = (await header.boundingBox())!.height;
   await page.locator('#navbar-user-menu-trigger').click();
@@ -54,7 +55,7 @@ test('supports skip link to main, visual left-to-right desktop Tab order, logo f
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/aboutUs');
+  await page.goto('/proyecto');
 
   // 1. Skip link appears on first Tab and moves focus to <main>
   await page.keyboard.press('Tab');
@@ -69,7 +70,7 @@ test('supports skip link to main, visual left-to-right desktop Tab order, logo f
   await expect(page.locator('main')).toBeFocused();
 
   // 2. Desktop header Tab sequence follows visual left-to-right order
-  await page.goto('/aboutUs');
+  await page.goto('/proyecto');
   await page.keyboard.press('Tab'); // skip-link
   const actualTabOrder: Array<{ label: string; left: number }> = [];
   for (let i = 0; i < 8; i += 1) {
@@ -97,10 +98,10 @@ test('supports skip link to main, visual left-to-right desktop Tab order, logo f
     'Mundo 3D — Inicio',
     'Catálogo',
     'Encargos',
-    'Cómo funciona',
+    'Ayuda',
+    'header-catalog-search',
+    'Ingresar',
     'Carrito de compras',
-    'Iniciar sesión',
-    'Registrarse',
     'Tema: sistema (actualmente claro). Cambiar a tema claro',
   ]);
   for (let i = 1; i < actualTabOrder.length; i += 1) {
@@ -117,7 +118,7 @@ test('supports skip link to main, visual left-to-right desktop Tab order, logo f
   await expect(page.locator('.mini-cart__secondary-link')).toBeFocused();
   await expect(miniCart).toBeVisible();
   await page.keyboard.press('Tab');
-  await expect(page.locator('.home-header__link[href="/login"]')).toBeFocused();
+  await expect(page.locator('#theme-toggle')).toBeFocused();
   await expect(miniCart).toBeHidden();
 });
 

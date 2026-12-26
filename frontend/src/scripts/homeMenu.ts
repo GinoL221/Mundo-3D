@@ -27,7 +27,7 @@ export function initializeHomeMenu(document: Document): Cleanup {
       }
     } else if (utility && accountSection.parentElement !== utility) {
       if (cartWrap && cartWrap.parentElement === utility) {
-        utility.insertBefore(accountSection, cartWrap.nextSibling);
+        utility.insertBefore(accountSection, cartWrap);
       } else {
         utility.prepend(accountSection);
       }

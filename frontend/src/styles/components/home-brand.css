@@ -15,15 +15,16 @@ html[data-theme='dark'] .home-shell {
 .home-header__logo-full img,
 .home-header__logo-dark img {
   display: block;
-  width: 140px;
-  height: 55px;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1550 / 357;
   object-fit: contain;
-  image-rendering: auto;
 }
 
 .home-header__logo-dark {
   display: none;
-  height: 55px;
+  width: 100%;
+  height: auto;
 }
 
 html[data-theme='dark'] .home-header__logo-full {

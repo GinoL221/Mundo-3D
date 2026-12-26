@@ -39,7 +39,7 @@
   text-underline-offset: 0.2em;
 }
 
-:where(.system-action):focus-visible {
+.system-action:focus-visible {
   outline: 3px solid var(--sys-focus);
   outline-offset: 2px;
 }

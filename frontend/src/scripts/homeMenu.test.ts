@@ -286,7 +286,7 @@ describe('initializeHomeMenu', () => {
       },
     });
     const acctWithParent = Object.assign(accountSection, { parentElement: utility });
-    utilityChildren.push(cartWithSibling, acctWithParent, themeButton);
+    utilityChildren.push(acctWithParent, cartWithSibling, themeButton);
 
     Object.assign(fixture.document, {
       querySelector: (selector: string) => {
@@ -303,7 +303,7 @@ describe('initializeHomeMenu', () => {
 
     fixture.mediaQuery.setMatches(false);
     expect(acctWithParent.parentElement).toBe(utility);
-    expect(utilityChildren).toEqual([cartWithSibling, acctWithParent, themeButton]);
+    expect(utilityChildren).toEqual([acctWithParent, cartWithSibling, themeButton]);
 
     fixture.mediaQuery.setMatches(true);
     expect(acctWithParent.parentElement).toBe(fixture.menu);

@@ -11,19 +11,24 @@
   justify-content: center;
   gap: 8px;
   min-block-size: var(--sys-target-min, 44px);
-  padding: 10px 18px;
+  padding: 10px 20px;
   border: 1px solid transparent;
-  border-radius: var(--radius-control);
-  font: 600 0.9375rem / 1.2 var(--font-body);
+  border-radius: var(--radius-btn);
+  font: 700 0.9375rem / 1.2 var(--font-body);
   text-decoration: none;
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease,
-    box-shadow 150ms ease,
-    transform 150ms ease;
+    background-color 180ms ease,
+    border-color 180ms ease,
+    border-radius 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+.ui-btn:hover:not(:disabled):not([aria-disabled='true']) {
+  border-radius: var(--radius-control);
 }
 
 .ui-btn svg {
