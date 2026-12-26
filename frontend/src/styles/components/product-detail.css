@@ -1,14 +1,33 @@
+/* Product Detail — Mundo 3D ("Tienda de taller") */
+
 .product-detail__main {
   width: 100%;
   min-width: 0;
-  padding: var(--space-xl) var(--space-md);
+  padding: 0;
   overflow-x: clip;
   background: var(--bg);
   color: var(--fg);
 }
 
+/* ── Cool Mist Top Bar (Breadcrumb & Share) ─────────────────── */
+.product-detail__topbar {
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+  padding-block: 12px;
+}
+
+.product-detail__topbar-inner {
+  width: min(var(--sys-frame-max), calc(100% - (var(--sys-frame-gutter) * 2)));
+  margin-inline: auto;
+}
+
+.product-detail__stage {
+  padding-block: clamp(1.75rem, 1.4rem + 1.8vw, 3.25rem) clamp(2.5rem, 2rem + 2vw, 4rem);
+  background: var(--bg);
+}
+
 .product-detail__card {
-  width: min(100%, 1104px);
+  width: min(var(--sys-frame-max), calc(100% - (var(--sys-frame-gutter) * 2)));
   min-width: 0;
   margin-inline: auto;
 }
@@ -22,7 +41,7 @@
   display: flex;
   width: 100%;
   min-width: 0;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-sm);
 }
@@ -41,10 +60,10 @@
 }
 
 .product-detail__back-link {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   justify-content: flex-start;
-  font-size: 15px;
-  font-weight: 500;
+  font-size: 0.9375rem;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 
@@ -53,20 +72,19 @@
   max-width: calc(50% - var(--space-xs));
   padding: 9px var(--space-md);
   border: 1px solid var(--border);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-btn-sm);
   background: var(--surface);
   color: var(--fg);
   box-shadow: var(--shadow-button);
-  font: 500 15px/1.4 var(--font-body);
+  font: 700 0.9375rem / 1.4 var(--font-body);
   white-space: normal;
   overflow-wrap: anywhere;
   cursor: pointer;
   transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease,
-    box-shadow 150ms ease,
-    transform 150ms ease;
+    background-color 180ms ease,
+    border-color 180ms ease,
+    border-radius 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    color 180ms ease;
 }
 
 .product-detail__share-button[hidden] {
@@ -93,6 +111,7 @@
 }
 
 .product-detail__back-link:hover {
+  color: var(--link-text);
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
@@ -232,12 +251,13 @@
   display: none;
 }
 
+/* ── Two-Column Workshop Product Stage ──────────────────────── */
 #product-content {
   display: grid;
   width: 100%;
   min-width: 0;
   gap: var(--space-xl);
-  margin-top: var(--space-lg);
+  align-items: start;
 }
 
 #product-content[hidden],
@@ -245,12 +265,18 @@
   display: none;
 }
 
+.product-detail__media-col {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
 .product-detail__media {
   align-self: start;
   border: 1px solid var(--border);
   border-radius: var(--radius-surface);
   overflow: hidden;
-  background: var(--surface);
+  background: var(--surface-subtle);
 }
 
 .product-detail__image {
@@ -266,11 +292,46 @@
   object-fit: contain;
 }
 
+.product-detail__media-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-plate);
+  background: var(--surface-subtle);
+  font-size: 0.875rem;
+}
+
+.product-detail__media-bar .m3d-mat {
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.product-detail__media-process {
+  color: var(--sys-text-muted);
+  font-weight: 600;
+}
+
 .product-detail__info {
   display: grid;
   min-width: 0;
   align-content: start;
-  gap: 20px;
+  gap: 18px;
+}
+
+.product-detail__kicker {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-strong);
+}
+
+.product-detail__kicker:empty {
+  display: none;
 }
 
 .product-detail__title,
@@ -291,55 +352,89 @@
 .product-detail__state-title {
   margin: 0;
   color: var(--fg);
-  font-size: clamp(1.75rem, 1.4rem + 1vw, 2rem);
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
+  font-family: var(--font-heading);
+  font-size: clamp(2rem, 1.5rem + 1.8vw, 3rem);
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
   text-wrap: balance;
 }
 
+.product-detail__price-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+
 .product-detail__info .price {
-  width: 100%;
+  width: auto;
   min-width: 0;
   margin: 0;
   color: var(--fg);
-  font-size: 1.5rem;
-  font-weight: 600;
-  line-height: 1.25;
+  font-family: var(--font-heading);
+  font-size: clamp(2rem, 1.6rem + 1vw, 2.5rem);
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+}
+
+.product-detail__lead-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--sys-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.product-detail__lead-chip[hidden] {
+  display: none;
 }
 
 .product-detail__description {
   margin: 0;
-  line-height: 1.55;
+  color: var(--sys-text-muted);
+  font-size: 1.0625rem;
+  line-height: 1.6;
 }
 
+/* ── 2x2 Workshop Technical Spec Plate (Home-plate grammar) ─── */
 .product-specs {
   min-width: 0;
-  padding-inline: 16px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-surface);
+  border-radius: var(--radius-plate);
   overflow: hidden;
-  background: var(--surface);
+  background: var(--border);
 }
 
 .product-specs__table {
+  display: block;
   width: 100%;
   margin: 0;
   border-collapse: collapse;
-  table-layout: fixed;
+}
+
+.product-specs__table tbody {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--border);
 }
 
 .product-specs__table tr {
-  display: grid;
-  gap: var(--space-xs);
-  padding: 14px 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-}
-
-.product-specs__table tr:last-child {
-  border-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 18px;
+  background: var(--surface-subtle);
 }
 
 .product-specs__label,
@@ -347,21 +442,25 @@
   min-width: 0;
   padding: 0;
   font-family: var(--font-body);
-  line-height: 1.4;
+  line-height: 1.35;
   text-align: left;
   overflow-wrap: anywhere;
 }
 
 .product-specs__label {
   color: var(--sys-text-muted);
-  font-size: var(--text-small);
-  font-weight: 500;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .product-specs__value {
   color: var(--fg);
-  font-size: 15px;
-  font-weight: 600;
+  font-family: var(--font-heading);
+  font-size: 1rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 
 .product-specs__inquiry {
@@ -385,24 +484,25 @@
   display: grid;
   min-width: 0;
   gap: 12px;
+  margin-top: 4px;
 }
 
 .product-detail__action {
   width: 100%;
-  padding: 10px var(--space-md);
+  min-block-size: 54px;
+  padding: 12px 22px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-btn);
   background: var(--surface);
-  font: 600 16px/1.4 var(--font-body);
+  font: 700 1rem / 1.3 var(--font-body);
   text-align: center;
   overflow-wrap: anywhere;
   cursor: pointer;
   transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease,
-    box-shadow 150ms ease,
-    transform 150ms ease;
+    background-color 180ms ease,
+    border-color 180ms ease,
+    border-radius 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    color 180ms ease;
 }
 
 .product-detail__action[hidden] {
@@ -419,15 +519,14 @@
 .product-detail__action--primary:hover:not(:disabled) {
   border-color: var(--accent-strong-hover);
   background: var(--accent-strong-hover);
+  border-radius: var(--radius-control);
   color: #ffffff;
-  transform: translateY(-1px);
 }
 
 .product-detail__action--primary:active:not(:disabled) {
   border-color: var(--accent-strong-active);
   background: var(--accent-strong-active);
   color: #ffffff;
-  transform: translateY(0);
 }
 
 .product-detail__action--secondary {
@@ -441,13 +540,8 @@
 .product-detail__action--secondary:hover {
   border-color: var(--border-hover);
   background: var(--surface-subtle);
+  border-radius: var(--radius-control);
   color: var(--fg);
-  transform: translateY(-1px);
-}
-
-.product-detail__share-button:active,
-.product-detail__action--secondary:active {
-  transform: translateY(0);
 }
 
 .product-detail__action:disabled {
@@ -457,7 +551,6 @@
   box-shadow: none;
   opacity: 0.8;
   cursor: not-allowed;
-  transform: none;
 }
 
 .product-detail__action--confirmed:disabled {
@@ -467,7 +560,6 @@
   box-shadow: none;
   opacity: 1;
   cursor: default;
-  transform: none;
 }
 
 .product-detail__demo-note {
@@ -502,7 +594,7 @@
 
 .product-detail__workshop-label {
   font-size: var(--text-small);
-  font-weight: 600;
+  font-weight: 700;
   color: var(--fg);
 }
 
@@ -520,12 +612,71 @@
   margin-top: var(--space-xs);
 }
 
+/* ── Dark Graphite Workshop Reassurance Band ────────────────── */
+.product-detail__workshop-band {
+  color-scheme: dark;
+  background: var(--workshop-graphite);
+  color: var(--workshop-on-dark);
+  border-top: 1px solid var(--workshop-graphite-line);
+  padding-block: clamp(2rem, 1.5rem + 1.5vw, 3rem);
+}
+
+.product-detail__workshop-inner {
+  width: min(var(--sys-frame-max), calc(100% - (var(--sys-frame-gutter) * 2)));
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px 32px;
+}
+
+.product-detail__workshop-fact {
+  display: grid;
+  gap: 6px;
+  padding-left: 16px;
+  border-left: 2px solid var(--workshop-rail);
+}
+
+.product-detail__workshop-fact h2 {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.0625rem;
+  font-weight: 800;
+  color: var(--workshop-on-dark);
+}
+
+.product-detail__workshop-fact p {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: var(--workshop-on-dark-muted);
+}
+
+.product-detail__workshop-fact a {
+  color: var(--workshop-on-dark-link);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 .product-detail__action:focus-visible,
 .product-detail__back-link:focus-visible,
 .product-detail__share-button:focus-visible,
-.product-specs__inquiry a:focus-visible {
+.product-specs__inquiry a:focus-visible,
+.product-detail__workshop-fact a:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .product-detail__workshop-inner {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 479px) {
+  .product-specs__table tbody {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -533,11 +684,14 @@
   .product-detail__action {
     transition: none;
   }
+}
 
-  .product-detail__share-button:hover,
-  .product-detail__share-button:active,
-  .product-detail__action:hover:not(:disabled),
-  .product-detail__action:active:not(:disabled) {
-    transform: none;
+@media (forced-colors: active) {
+  .product-specs,
+  .product-detail__media,
+  .product-detail__media-bar,
+  .product-detail__action,
+  .product-detail__share-button {
+    border: 1px solid CanvasText;
   }
 }

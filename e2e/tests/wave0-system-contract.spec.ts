@@ -193,13 +193,13 @@ for (const theme of themes) {
     });
 
     expect(metrics.tokens).toEqual({
-      page: theme === 'light' ? '#f8fafc' : '#11100f',
-      text: theme === 'light' ? '#0f172a' : '#f5f1ea',
-      frame: '1104px',
+      page: theme === 'light' ? '#ffffff' : '#14161b',
+      text: theme === 'light' ? '#15171c' : '#f3f5f8',
+      frame: '1312px',
       prose: '75ch',
       target: '44px',
     });
-    expect(metrics.frame).toBeLessThanOrEqual(1104);
+    expect(metrics.frame).toBeLessThanOrEqual(1312);
     expect(metrics.proseMax).toBeGreaterThan(0);
     expect(metrics.proseMax).toBeLessThanOrEqual(800);
     expect(metrics.focus).toMatchObject({ outline: 'solid', outlineWidth: '3px' });

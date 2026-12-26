@@ -1,50 +1,45 @@
 @media (min-width: 1024px) {
   .home-header {
-    padding: 20px 0;
+    padding: 12px 0;
   }
 
   .home-header__inner {
-    min-height: 55px;
-    display: grid;
-    grid-template-columns: minmax(140px, 1fr) auto minmax(max-content, 1fr);
+    min-height: 56px;
+    display: flex;
     align-items: center;
-    gap: 12px;
+    justify-content: flex-start;
+    gap: 20px;
   }
 
   .home-header__logo {
-    grid-column: 1;
-    grid-row: 1;
-    justify-self: start;
-    width: 140px;
-    height: 55px;
-    aspect-ratio: auto;
+    flex: 0 0 156px;
+    width: 156px;
+    min-height: 44px;
+    height: auto;
   }
 
   .home-header__logo-full,
   .home-header__logo-dark {
-    height: 55px;
-    aspect-ratio: auto;
+    width: 156px;
+    height: auto;
   }
 
   .home-header__logo-full img,
   .home-header__logo-dark img {
-    width: 140px;
-    height: 55px;
-    aspect-ratio: auto;
+    width: 156px;
+    height: 36px;
   }
 
   .home-header__primary,
   .home-header__primary[hidden],
   .home-header__primary.is-open {
     display: block;
-    grid-column: 2;
-    grid-row: 1;
-    justify-self: center;
     width: auto;
     margin-top: 0;
     border: 0;
     border-radius: 0;
     background: transparent;
+    box-shadow: none;
     overflow: visible;
   }
 
@@ -60,17 +55,20 @@
   }
 
   .home-header__nav > ul {
-    justify-content: center;
-    gap: 24px;
+    justify-content: flex-start;
+    gap: 18px;
   }
 
   .home-header__utility {
-    grid-column: 3;
-    grid-row: 1;
-    justify-self: end;
+    margin-inline-start: auto;
     display: flex;
     align-items: center;
-    gap: 0;
+    gap: 10px;
+  }
+
+  .home-header__search {
+    display: flex;
+    width: 210px;
   }
 
   .home-header__utility .home-header__account-section {
@@ -80,9 +78,6 @@
   .home-header__account-section,
   .home-header__account {
     flex: 0 0 auto;
-    margin-inline-start: 14px;
-    padding-inline-start: 14px;
-    border-inline-start: 1px solid var(--home-brand-line);
     border-top: 0;
   }
 
@@ -95,7 +90,7 @@
   }
 
   .home-header__account-section .home-header__auth-links {
-    gap: 12px;
+    gap: 8px;
   }
 
   .home-header__nav li {
@@ -103,64 +98,58 @@
     border: 0;
   }
 
-  .home-header__nav > ul > li > .home-header__link,
-  .home-header__account-section .home-header__link {
-    min-width: 44px;
-    justify-content: center;
+  .home-header__nav > ul > li > .home-header__link {
+    min-width: auto;
     width: auto;
-    padding: 0;
+    padding: 0 2px;
+    font-weight: 500;
+  }
+
+  .home-header__nav > ul > li > .home-header__link:hover {
+    background: transparent;
+    color: var(--link-text);
   }
 
   .home-header__nav > ul > li > .home-header__link:focus-visible {
     outline-offset: 2px;
   }
 
-  .home-header__account-section .home-header__link {
-    border: 0;
-    background: transparent;
-    color: var(--home-brand-ink);
-  }
-
-  .home-header__account-section .home-header__link:hover,
-  .home-header__account-section .home-header__link:focus-visible {
-    color: var(--link-text);
-  }
-
-  .home-header__account-section .home-header__register {
-    min-height: 44px;
-    padding: 0 14px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-    background: var(--surface);
-    color: var(--fg);
-    font-weight: 600;
-    box-shadow: var(--shadow-button);
-    transition:
-      background-color 150ms ease,
-      border-color 150ms ease,
-      color 150ms ease;
-  }
-
-  .home-header__account-section .home-header__register:hover {
-    border-color: var(--border-hover);
-    background: var(--surface-subtle);
-    color: var(--fg);
-  }
-
-  .home-header__account-section .home-header__register:focus-visible {
-    color: var(--fg);
-  }
-
   .home-header__nav > ul > li > .home-header__link--active {
     background: transparent;
     color: var(--home-brand-ink);
-    border-inline-start: 0;
-    box-shadow: none;
-    font-weight: 600;
+    font-weight: 700;
     text-decoration: underline;
     text-decoration-thickness: 2px;
     text-underline-offset: 6px;
     text-decoration-color: var(--home-blue);
+  }
+
+  .home-header__account-section .home-header__link {
+    width: auto;
+    min-height: 46px;
+  }
+
+  .home-header__account-section .home-header__login {
+    padding: 0 14px;
+    border-radius: var(--radius-btn-sm);
+    box-shadow: inset 0 0 0 2px var(--fg);
+    background: transparent;
+    color: var(--fg);
+    transition:
+      background-color 180ms ease,
+      color 180ms ease,
+      border-radius 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .home-header__account-section .home-header__login:hover,
+  .home-header__account-section .home-header__login:focus-visible {
+    background: var(--fg);
+    color: var(--bg);
+    border-radius: var(--radius-control);
+  }
+
+  .home-header__account-section .home-header__register {
+    display: none;
   }
 
   .home-header .navbar__greeting {
@@ -172,55 +161,31 @@
     flex: 0 0 auto;
   }
 
+  .home-header__cart {
+    height: 46px;
+    min-width: 46px;
+    padding: 0 13px;
+  }
+
   .home-header__theme {
     flex: 0 0 auto;
-    margin-inline-start: 10px;
   }
 
   .home-header__menu-toggle {
     display: none;
   }
+}
 
-  .home-hero {
-    padding: 40px 0 48px;
+@media (min-width: 1240px) {
+  .home-header__inner {
+    gap: 32px;
   }
 
-  .home-hero__inner {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 56px;
+  .home-header__nav > ul {
+    gap: 28px;
   }
 
-  .home-hero__copy {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-
-  .home-hero__actions {
-    align-items: center;
-    flex-direction: row;
-    gap: 12px 20px;
-  }
-
-  .hero-specimen {
-    flex: 0 0 min(480px, 100%);
-  }
-
-  .hero-specimen__image,
-  .hero-specimen__skeleton-media {
-    aspect-ratio: 5 / 4;
-  }
-
-  .home-products__grid,
-  .home-products__skeleton-grid {
-    grid-template-columns: repeat(auto-fit, minmax(var(--home-card-min), 1fr));
-  }
-
-  .home-commission__inner {
-    align-items: center;
-    flex-direction: row;
-    justify-content: space-between;
-    gap: 48px;
+  .home-header__search {
+    width: 280px;
   }
 }

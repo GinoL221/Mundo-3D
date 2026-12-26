@@ -113,5 +113,9 @@ export default defineConfig({
       name: 'chromium',
       use: { ...devices['Desktop Chrome'], ...ciVisualUse },
     },
+    {
+      name: 'firefox',
+      use: { ...devices['Desktop Firefox'], ...ciVisualUse },
+    },
   ],
 });

@@ -1,19 +1,50 @@
 ---
-// Presentational template for client-side product card cloning
+// Presentational template for client-side product card cloning on /products
 ---
 <template id="product-card-template">
   <article class="product-card">
-    <a class="product-card-link" href="">
+    <a class="product-card__media-link" href="">
       <div class="product-card__image-panel">
-        <img src="/images/illustrations/Otras.svg" alt="" class="product-card__category-img" loading="lazy" />
-      </div>
-      <div class="product-card__body">
-        <h3 class="product-card-name"></h3>
-        <div class="product-card__footer">
-          <p class="price product-card-price"></p>
-          <p class="product-card-category"></p>
-        </div>
+        <img
+          src="/images/illustrations/Otras.svg"
+          alt=""
+          class="product-card__category-img"
+          width="328"
+          height="328"
+          loading="lazy"
+          decoding="async"
+        />
       </div>
     </a>
+    <div class="product-card__body">
+      <div class="product-card__facts">
+        <span class="m3d-mat product-card-material">
+          <svg class="m3d-mat__icon" width="15" height="15" aria-hidden="true">
+            <use href="#i-mat-pla" />
+          </svg>
+          <span class="m3d-mat__label"></span>
+        </span>
+        <span class="product-card-category"></span>
+      </div>
+
+      <h3 class="product-card-name">
+        <a class="product-card-link" href=""></a>
+      </h3>
+
+      <div class="product-card__footer">
+        <div class="product-card__price-group">
+          <p class="price product-card-price"></p>
+          <span class="product-card__meta"></span>
+        </div>
+        <button type="button" class="product-card__add" aria-label="Agregar al carrito" title="Agregar al carrito">
+          <svg class="product-card__add-plus" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          <svg class="product-card__add-check" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
+        </button>
+      </div>
+    </div>
   </article>
 </template>

@@ -183,7 +183,7 @@ describe('initializeProfilePage', () => {
       '/orders',
       '/my-commissions',
       '/',
-      '/help#encargos',
+      '/encargos',
     ]);
   });
 });

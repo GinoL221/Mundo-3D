@@ -1,10 +1,11 @@
 import { API_URL, apiFetch, readBackendSleepingInfo } from '../../../config';
-import type { ProductSearchPage } from '../adapters/product.adapter';
+import type { APIProduct, ProductSearchPage } from '../adapters/product.adapter';
+import { resolveMaterialVisual } from '../materials';
 
-// Storefront catalog grid uses 3 columns on desktop and 2 columns on
-// tablet/mobile; 18 is divisible by both (6 full rows of 3, 9 full rows of 2)
-// so full pages never end with orphan cards.
+// Storefront catalog grid uses 4 columns on wide desktop and 2 columns on
+// tablet/mobile; 16-24 works cleanly, keeping 18 for API pagination parity.
 export const CATALOG_PAGE_SIZE = 18;
+export const CLIENT_FILTER_FETCH_SIZE = 50;
 
 // Public, unauthenticated search endpoint (product-catalog-search spec) —
 // no `withCredentials`, unlike order.service.ts's buyer-scoped calls.
@@ -12,8 +13,50 @@ export interface ProductSearchCriteria {
   search?: string;
   idCategory?: number;
   idFranchise?: number;
+  material?: string;
+  maxPrice?: number;
   page?: number;
   pageSize?: number;
+}
+
+export function applyClientCatalogFilters(
+  products: readonly APIProduct[],
+  criteria: Pick<ProductSearchCriteria, 'material' | 'maxPrice'>,
+  page = 1,
+  pageSize = CATALOG_PAGE_SIZE,
+): ProductSearchPage {
+  const targetMaterial = criteria.material?.trim()
+    ? resolveMaterialVisual(criteria.material).key
+    : null;
+  const maxPrice =
+    typeof criteria.maxPrice === 'number' &&
+    Number.isFinite(criteria.maxPrice) &&
+    criteria.maxPrice > 0
+      ? criteria.maxPrice
+      : null;
+
+  const filtered = products.filter((product) => {
+    if (targetMaterial && resolveMaterialVisual(product.material).key !== targetMaterial) {
+      return false;
+    }
+    if (maxPrice !== null && product.price > maxPrice) {
+      return false;
+    }
+    return true;
+  });
+
+  const total = filtered.length;
+  const totalPages = total === 0 ? 0 : Math.ceil(total / pageSize);
+  const safePage = totalPages === 0 ? 1 : Math.min(Math.max(1, page), totalPages);
+  const offset = (safePage - 1) * pageSize;
+
+  return {
+    products: filtered.slice(offset, offset + pageSize),
+    page: safePage,
+    pageSize,
+    total,
+    totalPages,
+  };
 }
 
 export type FetchProductSearchResult =

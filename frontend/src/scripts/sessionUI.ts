@@ -14,6 +14,8 @@ import {
 import type { SessionChangedMessage } from '../domains/auth/services/session.service';
 import { CartService } from '../domains/cart/services/CartService';
 import { resolveImageUrl } from '../lib/imageUrl';
+import { isDemoSessionPendingHydration } from '../lib/http/demoSessionState';
+import { demoPortraitForRole } from './demoAvatar';
 
 type Cleanup = () => void;
 
@@ -150,7 +152,11 @@ export function initializeSessionUI(document: Document, window: Window): Cleanup
       if (greeting) {
         greeting.textContent = 'Cuenta demo';
       }
-      if (avatar) avatar.src = DEFAULT_AVATAR_URL;
+      if (avatar) {
+        // Before hydration the role is only a Buyer placeholder, so show no portrait yet.
+        const portrait = isDemoSessionPendingHydration() ? undefined : demoPortraitForRole(idRole);
+        avatar.src = portrait ?? DEFAULT_AVATAR_URL;
+      }
       return;
     }
 

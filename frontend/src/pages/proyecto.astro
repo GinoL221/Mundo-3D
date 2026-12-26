@@ -1,0 +1,235 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Sobre el proyecto — Mundo 3D">
+  <main class="ws-page">
+    <section class="ws-hero" aria-labelledby="proyecto-title">
+      <div class="ws-wrap">
+        <h1 class="ws-hero__title" id="proyecto-title">Sobre el proyecto</h1>
+        <p class="ws-hero__lead">
+          Mundo 3D es un proyecto de portfolio diseñado como una tienda interactiva de piezas
+          impresas en 3D y solicitudes de encargo, armado para que su arquitectura, su seguridad y
+          su interfaz resistan inspección directa en el código y en las pruebas.
+        </p>
+
+        <div class="ws-hero__actions">
+          <a class="ui-btn ui-btn--primary" href="/products">Explorar la tienda</a>
+          <a class="ui-btn ui-btn--secondary" href="/encargos">Probar encargos</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="ws-band ws-anchor" id="que-podes-probar" aria-labelledby="que-podes-probar-heading">
+      <div class="ws-wrap">
+        <div class="ws-section-head">
+          <h2 class="ws-section-title" id="que-podes-probar-heading">Qué podés probar hoy</h2>
+          <p class="ws-section-note">
+            Todo el recorrido funciona de extremo a extremo con backend real, sin cobros ni envíos
+            comerciales.
+          </p>
+        </div>
+
+        <ol class="ws-steps">
+          <li class="ws-step">
+            <span class="ws-step__num">01</span>
+            <h3 class="ws-step__title">Catálogo sin registro</h3>
+            <p class="ws-step__copy">
+              Recorré las piezas cargadas por categoría, franquicia, material o precio, abrí la
+              ficha técnica de cada una y armá tu carrito local desde el navegador sin crear cuenta.
+            </p>
+          </li>
+          <li class="ws-step">
+            <span class="ws-step__num">02</span>
+            <h3 class="ws-step__title">Pedidos simulados con cuenta</h3>
+            <p class="ws-step__copy">
+              Al iniciar sesión o activar la sesión demo de comprador, el carrito se sincroniza con
+              el servidor para crear pedidos simulados y seguir su historial en{' '}
+              <a href="/orders">Mis pedidos</a>.
+            </p>
+          </li>
+          <li class="ws-step">
+            <span class="ws-step__num">03</span>
+            <h3 class="ws-step__title">Encargos y bandeja de taller</h3>
+            <p class="ws-step__copy">
+              Desde <a href="/encargos">Encargos</a> podés enviar una idea sin cuenta o como
+              comprador, y desde la demo de Taller revisar solicitudes, editar piezas y ajustar
+              stock.
+            </p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section
+      class="ws-band ws-band--mist ws-anchor"
+      id="roles-y-permisos"
+      aria-labelledby="roles-y-permisos-heading"
+    >
+      <div class="ws-wrap">
+        <div class="ws-section-head">
+          <h2 class="ws-section-title" id="roles-y-permisos-heading">
+            Roles y permisos aplicados en el servidor
+          </h2>
+          <p class="ws-section-note">
+            La visibilidad en la interfaz nunca reemplaza la autorización: cada operación protegida
+            valida sesión y permisos en el backend.
+          </p>
+        </div>
+
+        <div class="ws-roles">
+          <article class="ws-role-card">
+            <div class="ws-role-card__head">
+              <h3 class="ws-role-card__title">Comprador</h3>
+              <span class="ui-badge ui-badge--user">USER</span>
+            </div>
+            <p class="ws-role-card__copy">
+              Sincroniza su carrito, crea pedidos simulados y consulta su historial propio en Mis
+              pedidos y Mis encargos. No accede a herramientas operativas ni a datos de terceros.
+            </p>
+          </article>
+
+          <article class="ws-role-card">
+            <div class="ws-role-card__head">
+              <h3 class="ws-role-card__title">Taller</h3>
+              <span class="ui-badge ui-badge--staff">STAFF</span>
+            </div>
+            <p class="ws-role-card__copy">
+              Da de alta y edita piezas del catálogo, ajusta stock, consulta pedidos en modo solo
+              lectura y revisa solicitudes de encargo. Sin permiso para eliminar productos, comprar
+              ni ver cuentas de usuarios por diseño.
+            </p>
+          </article>
+
+          <article class="ws-role-card">
+            <div class="ws-role-card__head">
+              <h3 class="ws-role-card__title">Administración</h3>
+              <span class="ui-badge ui-badge--admin">ADMIN</span>
+            </div>
+            <p class="ws-role-card__copy">
+              Administración completa de catálogo, categorías, franquicias, pedidos y usuarios. No
+              expuesta mediante sesiones demo públicas.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="ws-band ws-anchor" id="arquitectura" aria-labelledby="arquitectura-heading">
+      <div class="ws-wrap">
+        <div class="ws-section-head">
+          <h2 class="ws-section-title" id="arquitectura-heading">
+            Detrás del mostrador: arquitectura y evidencia técnica
+          </h2>
+        </div>
+
+        <dl class="ws-specs">
+          <div class="ws-specs__row">
+            <dt>Arquitectura</dt>
+            <dd>
+              Frontend en Astro con carrito reactivo en Nanostores y CSS modular sobre tokens
+              semánticos. Backend en Express y TypeScript organizado en capas hexagonales (dominio
+              aislado de infraestructura) con Sequelize sobre MySQL/MariaDB.
+            </dd>
+          </div>
+
+          <div class="ws-specs__row">
+            <dt>Autenticación y seguridad</dt>
+            <dd>
+              Sesiones con JWT en cookie <code>httpOnly</code>, rotación de refresh tokens con
+              detección de reuso por familia, protección CSRF double-submit firmada, limitación de
+              intentos de login por IP y por cuenta, y política CSP estricta con Helmet sin scripts
+              inline en respuestas del backend.
+            </dd>
+          </div>
+
+          <div class="ws-specs__row">
+            <dt>Diseño e interfaz</dt>
+            <dd>
+              Sistema visual <em>Tienda de taller</em> construido para que la fotografía real y las
+              especificaciones de cada pieza (material, tamaño, terminación y tiempo de producción)
+              lleven el protagonismo, con modo claro, oscuro y del sistema.
+            </dd>
+          </div>
+
+          <div class="ws-specs__row">
+            <dt>Pruebas y trazabilidad</dt>
+            <dd>
+              Verificación en tres niveles —pruebas unitarias, integración contra base de datos real
+              y E2E con Playwright—, validación estática de límites de arquitectura (
+              <code>architecture:check</code>) y decisiones trazables por funcionalidad en{' '}
+              <code>odd/tasks/</code>.
+            </dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section
+      class="ws-band ws-band--mist ws-anchor"
+      id="alcance-y-enlaces"
+      aria-labelledby="alcance-y-enlaces-heading"
+    >
+      <div class="ws-wrap">
+        <div class="ws-section-head">
+          <h2 class="ws-section-title" id="alcance-y-enlaces-heading">Alcance y documentación</h2>
+        </div>
+
+        <p class="ws-scope-note">
+          <strong>Alcance honesto de la demo:</strong> Mundo 3D no procesa cobros reales, facturas
+          ni envíos comerciales, ni simula un estudio inexistente. Los precios cargados son datos de
+          prueba y las solicitudes de encargo se purgan automáticamente a los 30 días. Consultá{' '}
+          <a href="/legal#terminos">Términos</a> y <a href="/legal#privacidad">Privacidad</a> para
+          más detalle.
+        </p>
+
+        <ul class="ws-doc-grid" aria-label="Documentación y código fuente">
+          <li>
+            <a
+              class="ws-doc-card"
+              href="https://github.com/GinoL221/Mundo-3D"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="ws-doc-card__title">Código fuente en GitHub</span>
+              <span class="ws-doc-card__meta">Repositorio completo ↗</span>
+            </a>
+          </li>
+          <li>
+            <a
+              class="ws-doc-card"
+              href="https://github.com/GinoL221/Mundo-3D/blob/main/README.md"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="ws-doc-card__title">Guía técnica</span>
+              <span class="ws-doc-card__meta">README.md ↗</span>
+            </a>
+          </li>
+          <li>
+            <a
+              class="ws-doc-card"
+              href="https://github.com/GinoL221/Mundo-3D/tree/main/odd/tasks"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="ws-doc-card__title">Decisiones por funcionalidad</span>
+              <span class="ws-doc-card__meta">odd/tasks/ ↗</span>
+            </a>
+          </li>
+          <li>
+            <a
+              class="ws-doc-card"
+              href="https://github.com/GinoL221/Mundo-3D/blob/main/PRODUCT.md"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="ws-doc-card__title">Alcance del producto</span>
+              <span class="ws-doc-card__meta">PRODUCT.md ↗</span>
+            </a>
+          </li>
+        </ul>
+      </div>
+    </section>
+  </main>
+</Layout>

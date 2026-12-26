@@ -5,133 +5,191 @@ import SocialIcon from '../components/SocialIcon.astro';
 
 <Layout title="Detalle del producto - Mundo 3D">
   <main class="product-detail__main" aria-label="Detalle del producto">
-    <div class="product-detail__card">
-      <div class="product-detail__utility-anchor">
-        <div class="product-detail__utility-row">
-          <a href="/products" class="product-detail__back-link">
-            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6M9 12h11" /></svg>
-            Volver al catálogo
-          </a>
-          <button
-            id="share-product-btn"
-            type="button"
-            class="product-detail__share-button"
-            aria-expanded="false"
-            aria-controls="share-panel"
-            aria-haspopup="dialog"
-            hidden
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="18" cy="5" r="2.5" /><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="19" r="2.5" /><path d="m8.2 10.8 7.6-4.5M8.2 13.2l7.6 4.5" /></svg>
-            Compartir
-          </button>
-        </div>
-
-        <section id="share-panel" class="ui-panel product-share-panel" role="dialog" aria-labelledby="share-panel-title" hidden>
-          <div class="ui-panel__header product-share-panel__header">
-            <div class="product-share-panel__heading">
-              <h2 id="share-panel-title" class="ui-panel__title product-share-panel__title">Compartir pieza</h2>
-              <p id="share-panel-summary" class="ui-panel__subtitle product-share-panel__summary"></p>
-            </div>
-            <button type="button" id="share-panel-close" class="ui-btn ui-btn--ghost ui-btn--icon product-share-panel__close" aria-label="Cerrar panel de compartir">
-              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12" /></svg>
+    <div class="product-detail__topbar">
+      <div class="product-detail__topbar-inner">
+        <div class="product-detail__utility-anchor">
+          <div class="product-detail__utility-row">
+            <a href="/products" class="product-detail__back-link">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6M9 12h11" /></svg>
+              Volver al catálogo
+            </a>
+            <button
+              id="share-product-btn"
+              type="button"
+              class="product-detail__share-button"
+              aria-expanded="false"
+              aria-controls="share-panel"
+              aria-haspopup="dialog"
+              hidden
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="18" cy="5" r="2.5" /><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="19" r="2.5" /><path d="m8.2 10.8 7.6-4.5M8.2 13.2l7.6 4.5" /></svg>
+              Compartir
             </button>
           </div>
-          <div class="ui-panel__body product-share-panel__body">
-            <div class="ui-field product-share-panel__field">
-              <label class="sr-only" for="share-url-input">Enlace de la pieza</label>
-              <div class="ui-input-group product-share-panel__copy-group">
-                <input id="share-url-input" class="ui-input product-share-panel__url-input" type="url" readonly />
-                <button type="button" id="share-copy-btn" class="ui-btn ui-btn--soft ui-btn--sm product-share-panel__copy-btn">Copiar</button>
+
+          <section id="share-panel" class="ui-panel product-share-panel" role="dialog" aria-labelledby="share-panel-title" hidden>
+            <div class="ui-panel__header product-share-panel__header">
+              <div class="product-share-panel__heading">
+                <h2 id="share-panel-title" class="ui-panel__title product-share-panel__title">Compartir pieza</h2>
+                <p id="share-panel-summary" class="ui-panel__subtitle product-share-panel__summary"></p>
               </div>
-              <p id="share-status" class="ui-help product-share-panel__status" role="status" aria-live="polite"></p>
-            </div>
-            <div class="product-share-panel__channels">
-              <a id="share-whatsapp-link" class="ui-btn ui-btn--whatsapp product-share-panel__channel" target="_blank" rel="noopener noreferrer">
-                <SocialIcon name="whatsapp" size={16} />
-                <span>WhatsApp</span>
-              </a>
-              <a id="share-email-link" class="ui-btn ui-btn--mail product-share-panel__channel">
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></svg>
-                <span>Correo</span>
-              </a>
-              <button type="button" id="share-native-btn" class="ui-btn ui-btn--secondary product-share-panel__channel product-share-panel__channel--full" hidden>
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98" /></svg>
-                <span>Más opciones…</span>
+              <button type="button" id="share-panel-close" class="ui-btn ui-btn--ghost ui-btn--icon product-share-panel__close" aria-label="Cerrar panel de compartir">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12" /></svg>
               </button>
             </div>
-          </div>
-        </section>
-      </div>
-
-      <section id="product-loading" class="product-detail__state" role="status" aria-live="polite" aria-busy="true">
-        <h1 class="product-detail__state-title">Cargando detalle del producto…</h1>
-        <div class="product-detail__skeleton" aria-hidden="true">
-          <span class="product-detail__skeleton-image"></span>
-          <span class="product-detail__skeleton-info"></span>
-          <span class="product-detail__skeleton-specs"></span>
-          <span class="product-detail__skeleton-action"></span>
-        </div>
-      </section>
-
-      <div id="product-content" aria-busy="true" hidden>
-        <div class="product-detail__media">
-          <img id="product-img" src="/images/illustrations/Otras.svg" alt="" class="product-detail__image" />
-        </div>
-        <section class="product-detail__info" aria-label="Información del producto">
-          <h1 class="product-detail__title" id="product-title"><span id="product-name">Detalle del producto</span></h1>
-          <p class="price price--lg" id="product-price"></p>
-          <p class="product-detail__description" id="product-description"></p>
-          <section class="product-specs" aria-label="Especificaciones 3D">
-            <table class="product-specs__table">
-              <caption class="sr-only">Características de fabricación del producto</caption>
-              <tbody>
-                <tr><th class="product-specs__label" scope="row">Material</th><td class="product-specs__value" id="product-material">-</td></tr>
-                <tr><th class="product-specs__label" scope="row">Dimensiones</th><td class="product-specs__value" id="product-dimensions">-</td></tr>
-                <tr><th class="product-specs__label" scope="row">Acabado</th><td class="product-specs__value" id="product-finish">-</td></tr>
-                <tr><th class="product-specs__label" scope="row">Tiempo de producción</th><td class="product-specs__value" id="product-production">-</td></tr>
-              </tbody>
-            </table>
+            <div class="ui-panel__body product-share-panel__body">
+              <div class="ui-field product-share-panel__field">
+                <label class="sr-only" for="share-url-input">Enlace de la pieza</label>
+                <div class="ui-input-group product-share-panel__copy-group">
+                  <input id="share-url-input" class="ui-input product-share-panel__url-input" type="url" readonly />
+                  <button type="button" id="share-copy-btn" class="ui-btn ui-btn--soft ui-btn--sm product-share-panel__copy-btn">Copiar</button>
+                </div>
+                <p id="share-status" class="ui-help product-share-panel__status" role="status" aria-live="polite"></p>
+              </div>
+              <div class="product-share-panel__channels">
+                <a id="share-whatsapp-link" class="ui-btn ui-btn--whatsapp product-share-panel__channel" target="_blank" rel="noopener noreferrer">
+                  <SocialIcon name="whatsapp" size={16} />
+                  <span>WhatsApp</span>
+                </a>
+                <a id="share-email-link" class="ui-btn ui-btn--mail product-share-panel__channel">
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></svg>
+                  <span>Correo</span>
+                </a>
+                <button type="button" id="share-native-btn" class="ui-btn ui-btn--secondary product-share-panel__channel product-share-panel__channel--full" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98" /></svg>
+                  <span>Más opciones…</span>
+                </button>
+              </div>
+            </div>
           </section>
-          <p id="product-specs-inquiry" class="product-specs__inquiry" hidden>
-            ¿Querés consultar medidas, material o pedir una variante? <a href="/help">Escribinos en Encargos</a>.
-          </p>
-          <div class="product-detail__actions" id="product-purchase-actions">
-            <button id="add-to-cart-btn" type="button" class="product-detail__action product-detail__action--primary">Agregar al carrito</button>
-            <a href="/cart" class="product-detail__action product-detail__action--secondary">Ir al carrito</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="product-detail__stage">
+      <div class="product-detail__card">
+        <section id="product-loading" class="product-detail__state" role="status" aria-live="polite" aria-busy="true">
+          <h1 class="product-detail__state-title">Cargando detalle del producto…</h1>
+          <div class="product-detail__skeleton" aria-hidden="true">
+            <span class="product-detail__skeleton-image"></span>
+            <span class="product-detail__skeleton-info"></span>
+            <span class="product-detail__skeleton-specs"></span>
+            <span class="product-detail__skeleton-action"></span>
           </div>
-          <p class="product-detail__demo-note" id="product-demo-note">Pedido simulado: no procesa cobros ni envíos reales.</p>
-          <p id="cart-status" class="product-detail__status-copy" aria-live="polite"></p>
-          <div class="product-detail__workshop-panel" id="product-workshop-panel" hidden>
-            <div class="product-detail__workshop-head">
-              <span class="product-detail__workshop-label">Vista de taller</span>
-              <span id="product-workshop-stock" class="ui-badge" hidden></span>
+        </section>
+
+        <div id="product-content" aria-busy="true" hidden>
+          <div class="product-detail__media-col">
+            <div class="product-detail__media">
+              <img
+                id="product-img"
+                src="/images/illustrations/Otras.svg"
+                alt=""
+                class="product-detail__image"
+                fetchpriority="high"
+                decoding="async"
+              />
             </div>
-            <p class="product-detail__workshop-copy">
-              Las cuentas del taller no realizan compras. Podés editar esta pieza o ajustar su stock
-              desde el panel.
+            <div class="product-detail__media-bar" id="product-media-bar">
+              <span class="m3d-mat" id="product-media-mat">
+                <svg class="m3d-mat__icon" width="16" height="16" aria-hidden="true">
+                  <use id="product-media-mat-icon" href="#i-mat-pla" />
+                </svg>
+                <span id="product-media-mat-label">PLA</span>
+              </span>
+              <span class="product-detail__media-process" id="product-media-process">Filamento FDM</span>
+            </div>
+          </div>
+
+          <section class="product-detail__info" aria-label="Información del producto">
+            <p class="product-detail__kicker" id="product-kicker"></p>
+            <h1 class="product-detail__title" id="product-title"><span id="product-name">Detalle del producto</span></h1>
+            <div class="product-detail__price-row">
+              <p class="price price--lg" id="product-price"></p>
+              <span class="product-detail__lead-chip" id="product-lead-chip" hidden></span>
+            </div>
+            <p class="product-detail__description" id="product-description"></p>
+            <section class="product-specs" aria-label="Especificaciones 3D">
+              <table class="product-specs__table">
+                <caption class="sr-only">Características de fabricación del producto</caption>
+                <tbody>
+                  <tr>
+                    <th class="product-specs__label" scope="row">Material</th>
+                    <td class="product-specs__value">
+                      <span class="m3d-mat" id="product-material-badge">
+                        <svg class="m3d-mat__icon" width="18" height="18" aria-hidden="true">
+                          <use id="product-material-icon" href="#i-mat-pla" />
+                        </svg>
+                        <span id="product-material">-</span>
+                      </span>
+                    </td>
+                  </tr>
+                  <tr><th class="product-specs__label" scope="row">Dimensiones</th><td class="product-specs__value" id="product-dimensions">-</td></tr>
+                  <tr><th class="product-specs__label" scope="row">Acabado</th><td class="product-specs__value" id="product-finish">-</td></tr>
+                  <tr><th class="product-specs__label" scope="row">Tiempo de producción</th><td class="product-specs__value" id="product-production">-</td></tr>
+                </tbody>
+              </table>
+            </section>
+            <p id="product-specs-inquiry" class="product-specs__inquiry" hidden>
+              ¿Querés consultar medidas, material o pedir una variante? <a href="/encargos">Escribinos en Encargos</a>.
             </p>
-            <div class="product-detail__workshop-actions">
-              <a id="product-workshop-edit" href="/admin/products" class="ui-btn ui-btn--primary">
-                Editar pieza en el taller
-              </a>
-              <a href="/admin/products" class="ui-btn ui-btn--secondary">Catálogo y stock</a>
+            <div class="product-detail__actions" id="product-purchase-actions">
+              <button id="add-to-cart-btn" type="button" class="product-detail__action product-detail__action--primary">Agregar al carrito</button>
+              <a href="/cart" class="product-detail__action product-detail__action--secondary">Ir al carrito</a>
             </div>
+            <p class="product-detail__demo-note" id="product-demo-note">Pedido simulado: no procesa cobros ni envíos reales.</p>
+            <p id="cart-status" class="product-detail__status-copy" aria-live="polite"></p>
+            <div class="product-detail__workshop-panel" id="product-workshop-panel" hidden>
+              <div class="product-detail__workshop-head">
+                <span class="product-detail__workshop-label">Vista de taller</span>
+                <span id="product-workshop-stock" class="ui-badge" hidden></span>
+              </div>
+              <p class="product-detail__workshop-copy">
+                Las cuentas del taller no realizan compras. Podés editar esta pieza o ajustar su stock
+                desde el panel.
+              </p>
+              <div class="product-detail__workshop-actions">
+                <a id="product-workshop-edit" href="/admin/products" class="ui-btn ui-btn--primary">
+                  Editar pieza en el taller
+                </a>
+                <a href="/admin/products" class="ui-btn ui-btn--secondary">Catálogo y stock</a>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <section id="product-error" class="product-detail__state" role="alert" hidden>
+          <h1 id="product-error-title" class="product-detail__state-title">Producto no encontrado</h1>
+          <p id="product-error-copy">No encontramos el producto que buscás.</p>
+          <div class="product-detail__state-actions">
+            <button type="button" id="product-retry-btn" class="product-detail__action product-detail__action--primary" hidden>Reintentar</button>
+            <a href="/products" class="product-detail__action product-detail__action--secondary product-detail__recovery-link">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6M9 12h11" /></svg>
+              Volver al catálogo
+            </a>
           </div>
         </section>
       </div>
-
-      <section id="product-error" class="product-detail__state" role="alert" hidden>
-        <h1 id="product-error-title" class="product-detail__state-title">Producto no encontrado</h1>
-        <p id="product-error-copy">No encontramos el producto que buscás.</p>
-        <div class="product-detail__state-actions">
-          <button type="button" id="product-retry-btn" class="product-detail__action product-detail__action--primary" hidden>Reintentar</button>
-          <a href="/products" class="product-detail__action product-detail__action--secondary product-detail__recovery-link">
-            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6M9 12h11" /></svg>
-            Volver al catálogo
-          </a>
-        </div>
-      </section>
     </div>
+
+    <section class="product-detail__workshop-band" aria-label="Cómo se fabrica esta pieza">
+      <div class="product-detail__workshop-inner">
+        <div class="product-detail__workshop-fact">
+          <h2>Impresión bajo pedido</h2>
+          <p>Cada pieza se lamina según su geometría y material (FDM en filamento o resina SLA).</p>
+        </div>
+        <div class="product-detail__workshop-fact">
+          <h2>Terminación manual</h2>
+          <p>Retiro de soportes, lijado de uniones y acabado según lo indicado en la ficha técnica.</p>
+        </div>
+        <div class="product-detail__workshop-fact">
+          <h2>¿Otra medida o variante?</h2>
+          <p>
+            Podés usar esta pieza como referencia desde <a href="/encargos">Encargos a medida →</a>
+          </p>
+        </div>
+      </div>
+    </section>
   </main>
 </Layout>
 
@@ -142,6 +200,7 @@ import SocialIcon from '../components/SocialIcon.astro';
     isPlaceholderImage,
     type Product,
   } from '../domains/products';
+  import { resolveMaterialVisual } from '../domains/products/materials';
   import { getStockStatus } from '../domains/products/admin/productAdminHelpers';
   import { DEMO_SESSION_EVENT, getSessionUser, isOperationalRole } from '../config';
   import { resolveImageUrl } from '../lib/imageUrl';
@@ -239,9 +298,27 @@ import SocialIcon from '../components/SocialIcon.astro';
     const priceLabel = formatPrice(product.price);
 
     setText('product-name', product.name);
+    setText('product-kicker', product.category || 'Pieza impresa en 3D');
     setText('product-price', priceLabel);
+    const leadChip = get('product-lead-chip');
+    if (leadChip) {
+      const hasTime = Boolean(product.productionTime && product.productionTime !== 'A consultar');
+      leadChip.textContent = hasTime ? `Producción: ${product.productionTime}` : '';
+      leadChip.hidden = !hasTime;
+    }
     setText('product-description', product.description.trim() || 'Este producto todavía no tiene una descripción disponible.');
     setText('product-material', product.material);
+    const matVisual = resolveMaterialVisual(product.material);
+    const matBadge = get('product-material-badge');
+    const matIcon = get('product-material-icon');
+    if (matBadge) matBadge.style.setProperty('--mat-color', matVisual.colorVar);
+    if (matIcon) matIcon.setAttribute('href', matVisual.symbolId);
+    const mediaMat = get('product-media-mat');
+    const mediaMatIcon = get('product-media-mat-icon');
+    if (mediaMat) mediaMat.style.setProperty('--mat-color', matVisual.colorVar);
+    if (mediaMatIcon) mediaMatIcon.setAttribute('href', matVisual.symbolId);
+    setText('product-media-mat-label', matVisual.label);
+    setText('product-media-process', matVisual.processLabel);
     setText('product-finish', product.finish);
     setText('product-production', product.productionTime);
     setText('product-dimensions', formatProductDimensionsSummary(product));

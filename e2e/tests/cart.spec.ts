@@ -108,7 +108,8 @@ test.describe('Cart E2E Tests - Guest Flow', () => {
     const items = page.locator('.cart__item');
     await expect(items).toHaveCount(2);
     await expect(page.getByRole('heading', { level: 1, name: 'Tu carrito' })).toBeVisible();
-    await expect(page.locator('main.cart.system-frame.system-section')).toBeVisible();
+    await expect(page.locator('main.ws-page.cart-page')).toBeVisible();
+    await expect(page.locator('main.ws-page.cart-page .cart')).toBeVisible();
     await expect(page.locator('#cart-items-container')).toHaveAttribute('aria-busy', 'false');
     await expect(page.getByText(/Env[ií]o:/)).toHaveCount(0);
 

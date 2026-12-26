@@ -275,6 +275,12 @@ function el(
 function createHomeFixture() {
   const document = new FakeDocument();
 
+  const coverImg = el('img', { id: 'home-cover-img', className: 'home-cover__img' });
+  const coverMedia = document.registerRoot(
+    el('div', { id: 'home-cover-media', className: 'home-cover__media' }, [coverImg]),
+  );
+  coverMedia.hidden = true;
+
   const featuredLoading = el(
     'div',
     {
@@ -326,7 +332,7 @@ function createHomeFixture() {
         }),
         el('a', {
           className: 'home-text-link',
-          href: '/help',
+          href: '/encargos',
           textContent: 'Enviar solicitud de encargo',
         }),
       ]),
@@ -358,35 +364,31 @@ function createHomeFixture() {
 
   document.registerRoot(
     new FakeTemplateElement('home-featured-product-template', [
-      el('figure', { className: 'hero-specimen__figure' }, [
-        el('a', { className: 'hero-specimen__media', href: '' }, [
-          el('img', { className: 'hero-specimen__image' }),
+      el('div', { className: 'home-featured-info' }, [
+        el('p', { className: 'home-cover__piece' }, [
+          el('strong', { className: 'hero-specimen__name' }),
+          el('span', { className: 'hero-specimen__category' }),
         ]),
-        el('figcaption', { className: 'hero-specimen__sheet' }, [
-          el('p', {
-            className: 'hero-specimen__reason',
-            textContent: 'La última pieza que salió del taller.',
-          }),
-          el('div', { className: 'hero-specimen__head' }, [
-            el('h2', { className: 'hero-specimen__name' }),
-            el('p', { className: 'hero-specimen__price' }),
+        el('dl', { className: 'home-plate hero-specimen__specs' }, [
+          el('div', { className: 'home-plate__cell hero-specimen__spec--price' }, [
+            el('dt', { textContent: 'Precio' }),
+            el('dd', { className: 'hero-specimen__price' }),
           ]),
-          el('dl', { className: 'hero-specimen__specs' }, [
-            el('div', { className: 'hero-specimen__spec hero-specimen__spec--category' }, [
-              el('dt', { textContent: 'Categoría' }),
-              el('dd'),
-            ]),
-            el('div', { className: 'hero-specimen__spec hero-specimen__spec--material' }, [
-              el('dt', { textContent: 'Material' }),
-              el('dd'),
-            ]),
-            el('div', { className: 'hero-specimen__spec hero-specimen__spec--dimensions' }, [
-              el('dt', { textContent: 'Dimensiones' }),
-              el('dd'),
-            ]),
+          el('div', { className: 'home-plate__cell hero-specimen__spec--material' }, [
+            el('dt', { textContent: 'Material' }),
+            el('dd'),
           ]),
-          el('div', { className: 'hero-specimen__footer' }, [
-            el('a', { className: 'hero-specimen__cta', href: '', textContent: 'Ver la pieza →' }),
+          el('div', { className: 'home-plate__cell hero-specimen__spec--dimensions' }, [
+            el('dt', { textContent: 'Tamaño' }),
+            el('dd'),
+          ]),
+          el('div', { className: 'home-plate__cell hero-specimen__spec--finish' }, [
+            el('dt', { textContent: 'Terminación' }),
+            el('dd'),
+          ]),
+          el('div', { className: 'home-plate__cell hero-specimen__spec--time' }, [
+            el('dt', { textContent: 'Producción' }),
+            el('dd'),
           ]),
         ]),
       ]),
@@ -443,17 +445,18 @@ function createHomeFixture() {
   document.registerRoot(
     new FakeTemplateElement('home-product-card-template', [
       el('article', { className: 'home-product-card' }, [
-        el('a', { className: 'home-product-card__link', href: '' }, [
-          el('div', { className: 'home-product-card__media' }, [
-            el('img', { className: 'home-product-card__image' }),
-          ]),
-          el('div', { className: 'home-product-card__body' }, [
-            el('h3', { className: 'home-product-card__name' }),
-            el('div', { className: 'home-product-card__footer' }, [
-              el('p', { className: 'home-product-card__price' }),
-              el('p', { className: 'home-product-card__category' }),
-            ]),
-          ]),
+        el('a', { className: 'home-product-card__media-link', href: '' }, [
+          el('img', { className: 'home-product-card__image' }),
+        ]),
+        el('h3', { className: 'home-product-card__name' }, [
+          el('a', { className: 'home-product-card__title-link', href: '' }),
+        ]),
+        el('div', { className: 'home-product-card__facts' }, [
+          el('span', { className: 'm3d-mat' }, [el('span', { className: 'm3d-mat__label' })]),
+          el('span', { className: 'home-product-card__size' }),
+        ]),
+        el('div', { className: 'home-product-card__footer' }, [
+          el('p', { className: 'home-product-card__price' }),
         ]),
       ]),
     ]),
@@ -461,6 +464,7 @@ function createHomeFixture() {
 
   return {
     document,
+    coverImg,
     featuredContent,
     loadingMsg,
     productsState,
@@ -575,17 +579,13 @@ describe('homeCatalogLoader', () => {
 
     const cards = fixture.productGrid.querySelectorAll('.home-product-card');
     expect(cards).toHaveLength(6);
-    expect(cards[0].querySelector('.home-product-card__category')?.textContent).toBe('Figuras');
-    expect(cards[0].querySelector('.home-product-card__name')?.textContent).toBe('Pieza 1');
-    expect(cards[0].querySelector('.home-product-card__link')?.href).toBe('/product?id=1');
-    expect(cards[5].querySelector('.home-product-card__name')?.textContent).toBe('Pieza 6');
+    expect(cards[0].querySelector('.home-product-card__size')?.textContent).toBe('Figuras');
+    expect(cards[0].querySelector('.home-product-card__title-link')?.textContent).toBe('Pieza 7');
+    expect(cards[0].querySelector('.home-product-card__media-link')?.href).toBe('/product?id=7');
+    expect(cards[5].querySelector('.home-product-card__title-link')?.textContent).toBe('Pieza 2');
 
-    const featuredLink = fixture.featuredContent.querySelector('.hero-specimen__media');
     const featuredName = fixture.featuredContent.querySelector('.hero-specimen__name');
-    const featuredCta = fixture.featuredContent.querySelector('.hero-specimen__cta');
-    expect(featuredLink?.href).toBe('/product?id=47');
     expect(featuredName?.textContent).toBe('Cubo de Compañía de Portal');
-    expect(featuredCta?.href).toBe('/product?id=47');
   });
 
   it('hides null material and dimensions spec cells while formatting available specs cleanly', async () => {
@@ -605,10 +605,9 @@ describe('homeCatalogLoader', () => {
 
     await initializeHomeCatalog(fixture.document as unknown as Document);
 
-    expect(
-      fixture.featuredContent.querySelector('.hero-specimen__spec--category')?.querySelector('dd')
-        ?.textContent,
-    ).toBe('Otras');
+    expect(fixture.featuredContent.querySelector('.hero-specimen__category')?.textContent).toBe(
+      ' · Otras',
+    );
     expect(fixture.featuredContent.querySelector('.hero-specimen__spec--material')).toBeNull();
     expect(fixture.featuredContent.querySelector('.hero-specimen__spec--dimensions')).toBeNull();
 
@@ -634,7 +633,7 @@ describe('homeCatalogLoader', () => {
     expect(
       fixture.featuredContent.querySelector('.hero-specimen__spec--dimensions')?.querySelector('dd')
         ?.textContent,
-    ).toBe('15 × 12 × 10 cm');
+    ).toBe('15 cm');
   });
 
   it('keeps retry button on hero specimen when only latest endpoint fails while catalog is empty', async () => {
@@ -726,7 +725,7 @@ describe('homeCatalogLoader', () => {
     expect(fixture.productGrid.querySelectorAll('.home-product-card')).toHaveLength(1);
   });
 
-  it('renders the empty state template with h3 and /help link when catalog is empty', async () => {
+  it('renders the empty state template with h3 and /encargos link when catalog is empty', async () => {
     const fixture = createHomeFixture();
     const fetchMock = vi
       .fn()
@@ -743,7 +742,7 @@ describe('homeCatalogLoader', () => {
     const emptyHeading = fixture.productsState.querySelector('h3');
     const helpLink = fixture.productsState.querySelector('.home-text-link');
     expect(emptyHeading?.textContent).toBe('Todavía no hay piezas en el catálogo.');
-    expect(helpLink?.href).toBe('/help');
+    expect(helpLink?.href).toBe('/encargos');
     expect(fixture.featuredContent.querySelector('.home-text-link')?.href).toBe('/products');
   });
 
@@ -765,7 +764,7 @@ describe('homeCatalogLoader', () => {
     await initializeHomeCatalog(fixture.document as unknown as Document);
 
     // S2 picks id 2 (highest id with real photo) for the hero specimen
-    const featuredImage = fixture.featuredContent.querySelector('.hero-specimen__image')!;
+    const featuredImage = fixture.coverImg;
     expect(featuredImage.alt).toBe('Busto Darth Vader');
 
     for (const listener of featuredImage.listeners.get('error') ?? []) {
@@ -777,13 +776,13 @@ describe('homeCatalogLoader', () => {
     const firstCardImage = cards[0].querySelector('.home-product-card__image')!;
     const secondCardImage = cards[1].querySelector('.home-product-card__image')!;
 
-    expect(firstCardImage.alt).toBe('Cubo de Compañía de Portal (sin foto disponible)');
-    expect(secondCardImage.alt).toBe('Busto Darth Vader');
+    expect(firstCardImage.alt).toBe('Busto Darth Vader');
+    expect(secondCardImage.alt).toBe('Cubo de Compañía de Portal (sin foto disponible)');
 
-    for (const listener of secondCardImage.listeners.get('error') ?? []) {
-      listener({ target: secondCardImage } as unknown as Event);
+    for (const listener of firstCardImage.listeners.get('error') ?? []) {
+      listener({ target: firstCardImage } as unknown as Event);
     }
-    expect(secondCardImage.alt).toBe('Busto Darth Vader (sin foto disponible)');
+    expect(firstCardImage.alt).toBe('Busto Darth Vader (sin foto disponible)');
   });
 
   it('shows sleeping callout with safe wake link and auto-retries once on tab return', async () => {

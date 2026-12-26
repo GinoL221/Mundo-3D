@@ -3,14 +3,16 @@ import { expect, test, type Browser } from '@playwright/test';
 
 const fontAssets = [
   {
-    path: '/fonts/ibm-plex-sans/ibm-plex-sans-latin.woff2',
-    sha256: 'e2291e842cf5af167122a22881a740c7f2dda7716f1e8cd76680264f4a859470',
+    path: '/fonts/chivo/chivo-latin.woff2',
+    sha256: '499c79a165e69a65cd2e1823c1a1ae822d7d5a09d2b10b5a8b831fdb15f2ff45',
   },
   {
-    path: '/fonts/ibm-plex-sans/ibm-plex-sans-latin-ext.woff2',
-    sha256: 'd160e20920ae4d6556518d352d3af27a74e9b0de3d8fe17b1c1044fc75aa2f81',
+    path: '/fonts/chivo/chivo-latin-ext.woff2',
+    sha256: '737fd7c57fc4dd52cf5738f1c0a6726a54c5860dfbc0560bce72299b8dda32e5',
   },
 ] as const;
+
+const fontWeights = [400, 500, 600, 700, 900] as const;
 
 const spanishSample = 'Mundo 3D: comisión, diseño, niño, €';
 const frontendOrigin = `http://localhost:${process.env.M3D_E2E_FRONTEND_PORT}`;
@@ -25,20 +27,25 @@ async function blockGoogleFonts(browser: Browser) {
   return { context, attemptedFonts };
 }
 
-test.describe('self-hosted IBM Plex Sans', () => {
+test.describe('self-hosted Chivo', () => {
   test('loads local latin subsets and all incumbent weights without Google Fonts', async ({ browser }) => {
     const { context, attemptedFonts } = await blockGoogleFonts(browser);
     const page = await context.newPage();
     try {
       await page.goto(`${frontendOrigin}/`, { waitUntil: 'domcontentloaded' });
-      const loaded = await page.evaluate(async (sample) => {
-        await document.fonts.ready;
-        const results = await Promise.all([400, 500, 600].map(async (weight) => {
-          const faces = await document.fonts.load(`${weight} 16px "IBM Plex Sans"`, sample);
-          return { weight, faces: faces.map((face) => ({ family: face.family, status: face.status })) };
-        }));
-        return results;
-      }, spanishSample);
+      const loaded = await page.evaluate(
+        async ({ sample, weights }) => {
+          await document.fonts.ready;
+          const results = await Promise.all(
+            weights.map(async (weight) => {
+              const faces = await document.fonts.load(`${weight} 16px "Chivo"`, sample);
+              return { weight, faces: faces.map((face) => ({ family: face.family, status: face.status })) };
+            }),
+          );
+          return results;
+        },
+        { sample: spanishSample, weights: [...fontWeights] },
+      );
 
       expect(attemptedFonts).toEqual([]);
       for (const entry of loaded) {
@@ -61,21 +68,26 @@ test.describe('self-hosted IBM Plex Sans', () => {
 
   test('rejects local font loading when local font requests fail instead of accepting fallback', async ({ browser }) => {
     const { context, attemptedFonts } = await blockGoogleFonts(browser);
-    await context.route('**/fonts/ibm-plex-sans/*.woff2', (route) => route.abort());
+    await context.route('**/fonts/chivo/*.woff2', (route) => route.abort());
     const page = await context.newPage();
     try {
       await page.goto(`${frontendOrigin}/`, { waitUntil: 'domcontentloaded' });
-      const result = await page.evaluate(async (sample) => {
-        const outcomes = await Promise.all([400, 500, 600].map(async (weight) => {
-          try {
-            const faces = await document.fonts.load(`${weight} 16px "IBM Plex Sans"`, sample);
-            return { rejected: false, count: faces.length };
-          } catch {
-            return { rejected: true, count: 0 };
-          }
-        }));
-        return outcomes;
-      }, spanishSample);
+      const result = await page.evaluate(
+        async ({ sample, weights }) => {
+          const outcomes = await Promise.all(
+            weights.map(async (weight) => {
+              try {
+                const faces = await document.fonts.load(`${weight} 16px "Chivo"`, sample);
+                return { rejected: false, count: faces.length };
+              } catch {
+                return { rejected: true, count: 0 };
+              }
+            }),
+          );
+          return outcomes;
+        },
+        { sample: spanishSample, weights: [...fontWeights] },
+      );
 
       expect(attemptedFonts).toEqual([]);
       expect(result.every((outcome) => outcome.rejected)).toBe(true);

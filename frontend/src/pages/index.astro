@@ -3,43 +3,86 @@ import Layout from '../layouts/Layout.astro';
 import HomeProductCard from '../domains/products/components/HomeProductCard.astro';
 ---
 
-<Layout title="Mundo 3D - Inicio">
+<Layout title="Mundo 3D — Piezas impresas en 3D">
   <main class="home-page">
-    <section class="home-hero" aria-labelledby="home-hero-title">
-      <div class="home-hero__inner">
-        <div class="home-hero__copy">
-          <h1 class="home-hero__title" id="home-hero-title">Piezas impresas para tener cerca</h1>
-          <p class="home-hero__description">Explorá figuras, bustos y accesorios impresos en 3D sin registrarte. Es una demo funcional: podés simular un pedido sin cobro real o enviar una solicitud de encargo.</p>
-          <div class="home-hero__actions">
-            <a class="ui-btn ui-btn--primary" href="#catalogo">Ver el catálogo →</a>
-            <button type="button" class="ui-btn ui-btn--secondary" data-demo-entry hidden>Probar demo interactiva</button>
-            <a class="home-text-link" href="/help">Enviar solicitud de encargo</a>
-          </div>
+    <!-- Section 1: Dark Workshop Hero -->
+    <section class="home-cover" aria-labelledby="home-hero-title">
+      <div class="home-cover__inner">
+        <div class="home-cover__media" id="home-cover-media" hidden>
+          <img
+            class="home-cover__img"
+            id="home-cover-img"
+            src="/img/products/soporte_maceta_groot.jpg"
+            alt=""
+            width="780"
+            height="620"
+            loading="eager"
+            fetchpriority="high"
+            decoding="async"
+          />
         </div>
 
-        <div class="hero-specimen" id="home-featured-content" aria-label="Pieza destacada">
-          <div class="hero-specimen__skeleton" id="home-featured-loading" role="status" aria-busy="true">
-            <span class="hero-specimen__skeleton-media ui-skeleton" aria-hidden="true"></span>
-            <div class="hero-specimen__skeleton-sheet" aria-hidden="true">
-              <span class="ui-skeleton ui-skeleton--medium"></span>
-              <span class="ui-skeleton"></span>
-              <span class="ui-skeleton ui-skeleton--short"></span>
+        <div class="home-cover__copy">
+          <div class="home-cover__copy-inner">
+            <h1 class="home-cover__title" id="home-hero-title">Impresas en 3D, listas para tu estante</h1>
+
+            <div id="home-featured-content" aria-label="Pieza destacada">
+              <div class="hero-specimen__skeleton" id="home-featured-loading" role="status" aria-busy="true">
+                <span class="hero-specimen__skeleton-line" aria-hidden="true"></span>
+                <span class="hero-specimen__skeleton-bar" aria-hidden="true"></span>
+                <span class="sr-only">Cargando pieza destacada…</span>
+              </div>
             </div>
-            <span class="sr-only">Cargando pieza destacada…</span>
+
+            <div class="home-cover__actions" id="home-hero-actions">
+              <a class="home-cta" id="home-hero-primary-cta" href="#catalogo">
+                <span id="home-hero-primary-label">Ver el catálogo</span>
+                <svg width="20" height="20" aria-hidden="true"><use href="#i-arrow" /></svg>
+              </a>
+              <a class="home-cta home-cta--ghost" id="home-hero-catalog-cta" href="/products">
+                Ver todas las piezas
+              </a>
+              <button type="button" class="home-cta home-cta--demo" data-demo-entry hidden>
+                Probar demo
+              </button>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="home-products" id="catalogo" aria-labelledby="home-products-title">
-      <div class="home-products__inner">
-        <div class="home-products__meta">
-          <h2 class="home-products__title" id="home-products-title">Piezas del catálogo</h2>
-          <a class="home-products__link" href="/products">Ver todo el catálogo →</a>
+    <!-- Section 2: Categories -->
+    <section class="home-cats" id="categorias" aria-labelledby="home-cats-title" hidden>
+      <div class="home-wrap">
+        <div class="home-section-head">
+          <h2 id="home-cats-title">Explorar por categoría</h2>
+          <a class="home-more-link" href="/products">
+            <span>Ver todo el catálogo</span>
+            <svg width="20" height="20" aria-hidden="true"><use href="#i-arrow" /></svg>
+          </a>
         </div>
-        <div class="home-products__body" id="home-products-container">
+        <div class="home-catrow" id="home-categories-grid"></div>
+      </div>
+    </section>
+
+    <!-- Section 3: Latest Incorporations (2 wide featured + 4 compact) -->
+    <section class="home-latest" id="catalogo" aria-labelledby="home-products-title">
+      <div class="home-wrap">
+        <div class="home-section-head">
+          <h2 id="home-products-title">Últimas incorporaciones</h2>
+          <a class="home-more-link" href="/products">
+            <span>Ver todas las piezas</span>
+            <svg width="20" height="20" aria-hidden="true"><use href="#i-arrow" /></svg>
+          </a>
+        </div>
+
+        <div id="home-products-container">
           <div class="home-products__loading" id="home-loading-msg" role="status" aria-busy="true">
             <span class="sr-only">Cargando piezas…</span>
+            <div class="home-products__skeleton-feats" aria-hidden="true">
+              <div class="home-feat-skeleton ui-skeleton"></div>
+              <div class="home-feat-skeleton ui-skeleton"></div>
+            </div>
             <div class="home-products__skeleton-grid" aria-hidden="true">
               <div class="home-product-skeleton">
                 <span class="home-product-skeleton__media ui-skeleton"></span>
@@ -69,37 +112,212 @@ import HomeProductCard from '../domains/products/components/HomeProductCard.astr
                   <span class="ui-skeleton ui-skeleton--short"></span>
                 </div>
               </div>
-              <div class="home-product-skeleton">
-                <span class="home-product-skeleton__media ui-skeleton"></span>
-                <div class="home-product-skeleton__body">
-                  <span class="ui-skeleton ui-skeleton--medium"></span>
-                  <span class="ui-skeleton ui-skeleton--short"></span>
-                </div>
-              </div>
-              <div class="home-product-skeleton">
-                <span class="home-product-skeleton__media ui-skeleton"></span>
-                <div class="home-product-skeleton__body">
-                  <span class="ui-skeleton ui-skeleton--medium"></span>
-                  <span class="ui-skeleton ui-skeleton--short"></span>
-                </div>
-              </div>
             </div>
           </div>
+
           <div class="home-products__state" id="home-products-state" hidden></div>
-          <div id="home-products-content" hidden>
+
+          <div class="home-latest__content" id="home-products-content" hidden>
+            <div class="home-feats" id="home-featured-grid"></div>
             <div class="home-products__grid" id="home-product-grid"></div>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="home-commission" id="encargos" aria-labelledby="home-commission-title">
-      <div class="home-commission__inner">
-        <div class="home-commission__copy">
-          <h2 class="home-commission__title" id="home-commission-title">¿Tenés una idea para una pieza?</h2>
-          <p class="home-commission__description">Enviá una solicitud sin crear cuenta para que el taller la revise. No genera presupuesto, pedido ni cobro real.</p>
+    <!-- Section 4: Materials Dark Graphite Band -->
+    <section class="home-materials" id="materiales" aria-labelledby="home-materials-title">
+      <div class="home-wrap">
+        <div class="home-section-head">
+          <h2 id="home-materials-title">Elegí por material</h2>
+          <p>El material define cómo se siente la pieza y dónde conviene usarla.</p>
         </div>
-        <a class="ui-btn ui-btn--primary home-commission__cta" href="/help">Enviar solicitud de encargo →</a>
+        <div class="home-mgrid" id="home-materials-grid"></div>
+      </div>
+    </section>
+
+    <!-- Section 5: Franchises -->
+    <section class="home-franq" id="franquicias" aria-labelledby="home-franq-title" hidden>
+      <div class="home-wrap">
+        <div class="home-section-head">
+          <h2 id="home-franq-title">Por franquicia</h2>
+          <a class="home-more-link" href="/products">
+            <span>Explorar catálogo</span>
+            <svg width="20" height="20" aria-hidden="true"><use href="#i-arrow" /></svg>
+          </a>
+        </div>
+        <div class="home-frl" id="home-franchises-grid"></div>
+      </div>
+    </section>
+
+    <!-- Section 6: Under $ 20.000 -->
+    <section class="home-cheap" id="accesibles" aria-labelledby="home-cheap-title" hidden>
+      <div class="home-wrap">
+        <div class="home-section-head">
+          <h2 id="home-cheap-title">Por menos de $ 20.000</h2>
+          <a class="home-more-link" href="/products?maxPrice=20000">
+            <span>Ver más en el catálogo</span>
+            <svg width="20" height="20" aria-hidden="true"><use href="#i-arrow" /></svg>
+          </a>
+        </div>
+        <div class="home-cheap__grid" id="home-cheap-grid"></div>
+      </div>
+    </section>
+
+    <!-- Section 7: How Each Piece Is Made -->
+    <section class="home-make" id="como-se-hace" aria-labelledby="home-make-title">
+      <div class="home-wrap">
+        <div class="home-section-head">
+          <h2 id="home-make-title">Cómo se hace cada pieza</h2>
+          <p>El tiempo de producción depende del tamaño, del material y de la terminación que lleva.</p>
+        </div>
+        <ol class="home-steps">
+          <li class="home-step">
+            <div class="home-step__stage" aria-hidden="true">
+              <svg class="home-step__art" viewBox="0 0 360 260" fill="none">
+                <g stroke="#B4BCC8" stroke-width="1.2">
+                  <path d="M24 222 180 162 336 222 180 254z" />
+                  <path d="M64 206 220 246M104 191 260 231M144 176 300 216M140 246 296 206M100 231 256 191M60 216 216 176" />
+                </g>
+                <g stroke="#2F6BFF" stroke-width="1.8" stroke-linecap="round">
+                  <ellipse cx="196" cy="186" rx="58" ry="16" />
+                  <ellipse cx="196" cy="170" rx="64" ry="18" />
+                  <ellipse cx="196" cy="154" rx="68" ry="19" />
+                  <ellipse cx="196" cy="138" rx="68" ry="19" />
+                  <ellipse cx="196" cy="122" rx="64" ry="18" />
+                  <ellipse cx="196" cy="106" rx="56" ry="16" />
+                  <ellipse cx="196" cy="90" rx="44" ry="13" />
+                  <ellipse cx="196" cy="76" rx="30" ry="9" />
+                </g>
+                <!-- Single-layer height callout between two adjacent slices -->
+                <g stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                  <path d="M108 138v16M102 138h12M102 154h12" />
+                  <path d="M114 138h10M114 154h10" stroke-dasharray="2 3" stroke-opacity="0.55" />
+                </g>
+                <text x="94" y="143" text-anchor="end" fill="currentColor" font-size="14" font-weight="900">0,2 mm</text>
+                <text x="94" y="159" text-anchor="end" fill="currentColor" fill-opacity="0.7" font-size="12" font-weight="500">por capa</text>
+              </svg>
+            </div>
+            <span class="home-step__rail" aria-hidden="true"></span>
+            <h3>Se lamina el modelo</h3>
+            <p>Definimos altura de capa, relleno y soportes según el peso y el nivel de detalle de cada pieza.</p>
+          </li>
+
+          <li class="home-step">
+            <div class="home-step__stage" aria-hidden="true">
+              <svg class="home-step__art" viewBox="0 0 360 260" fill="none">
+                <rect x="44" y="220" width="272" height="12" rx="4" fill="#22252B" />
+                <rect x="64" y="34" width="232" height="10" rx="4" fill="#B4BCC8" />
+                <g stroke="#2A62EE" stroke-width="4.5" stroke-linecap="round">
+                  <path d="M122 214h116M118 205h124M116 196h128M116 187h128M120 178h120M124 169h112M128 160h104M132 151h96M136 142h88" />
+                </g>
+                <path d="M140 133h48" stroke="#2F6BFF" stroke-width="4.5" stroke-linecap="round" />
+                <g transform="translate(188 128)">
+                  <path d="M-4 0h8l8-14h-24z" fill="#D99A2B" />
+                  <rect x="-20" y="-42" width="40" height="28" rx="4" fill="#22252B" />
+                  <path d="M0-42v-42" stroke="#2F6BFF" stroke-width="3.5" />
+                </g>
+              </svg>
+            </div>
+            <span class="home-step__rail" aria-hidden="true"></span>
+            <h3>Se imprime capa a capa</h3>
+            <p>Filamento FDM para piezas grandes o resistentes, y resina SLA cuando el detalle manda.</p>
+          </li>
+
+          <li class="home-step">
+            <div class="home-step__stage" aria-hidden="true">
+              <svg class="home-step__art" viewBox="0 0 360 260" fill="none">
+                <defs>
+                  <linearGradient id="finish-silk" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#1D52D9" />
+                    <stop offset="48%" stop-color="#86ADFF" />
+                    <stop offset="100%" stop-color="#2255D6" />
+                  </linearGradient>
+                  <clipPath id="clip-painted">
+                    <circle cx="242" cy="176" r="32" />
+                  </clipPath>
+                </defs>
+                <!-- 1. Mate -->
+                <g>
+                  <circle cx="118" cy="70" r="32" fill="#8C96A6" />
+                  <circle cx="118" cy="70" r="31.5" stroke="#6E7889" stroke-opacity="0.35" />
+                  <text x="118" y="122" text-anchor="middle" fill="currentColor" font-size="13" font-weight="700">Mate</text>
+                </g>
+                <!-- 2. Seda -->
+                <g>
+                  <circle cx="242" cy="70" r="32" fill="url(#finish-silk)" />
+                  <path d="M222 54c12-10 28-10 40 0" stroke="#ffffff" stroke-opacity="0.55" stroke-width="3" stroke-linecap="round" />
+                  <text x="242" y="122" text-anchor="middle" fill="currentColor" font-size="13" font-weight="700">Seda</text>
+                </g>
+                <!-- 3. Barniz -->
+                <g>
+                  <circle cx="118" cy="176" r="32" fill="#1D2129" />
+                  <circle cx="118" cy="176" r="31.5" stroke="#ffffff" stroke-opacity="0.18" />
+                  <path d="M101 161c7-8 19-11 29-7" stroke="#ffffff" stroke-width="4" stroke-linecap="round" />
+                  <circle cx="136" cy="160" r="2.6" fill="#ffffff" />
+                  <text x="118" y="228" text-anchor="middle" fill="currentColor" font-size="13" font-weight="700">Barniz</text>
+                </g>
+                <!-- 4. Pintado -->
+                <g>
+                  <g clip-path="url(#clip-painted)">
+                    <rect x="210" y="144" width="64" height="64" fill="#D1382E" />
+                    <path d="M206 178c18-10 42-6 72-18v32h-72z" fill="#E8B13F" />
+                    <path d="M206 192c22-8 46-4 72-14v34h-72z" fill="#2A62EE" />
+                  </g>
+                  <circle cx="242" cy="176" r="31.5" stroke="currentColor" stroke-opacity="0.14" />
+                  <text x="242" y="228" text-anchor="middle" fill="currentColor" font-size="13" font-weight="700">Pintado</text>
+                </g>
+              </svg>
+            </div>
+            <span class="home-step__rail" aria-hidden="true"></span>
+            <h3>Se termina a mano</h3>
+            <p>Retiramos soportes, lijamos uniones y aplicamos la terminación correspondiente a cada pieza.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Section 8: Signature Rounded Commission Card -->
+    <section class="home-ask" id="encargos" aria-labelledby="home-commission-title">
+      <div class="home-wrap">
+        <div class="home-ask__card">
+          <div class="home-ask__copy">
+            <h2 class="home-ask__title" id="home-commission-title">¿Buscás una pieza que no está en el catálogo?</h2>
+            <p class="home-ask__description">
+              Contanos tu idea sin crear cuenta para que el taller la revise. Es una demo interactiva: no genera presupuesto, pedido ni cobro real.
+            </p>
+            <a class="home-cta home-cta--white" href="/encargos">
+              <span>Pedir un encargo</span>
+              <svg width="20" height="20" aria-hidden="true"><use href="#i-arrow" /></svg>
+            </a>
+          </div>
+
+          <svg class="home-ask__art" viewBox="0 0 320 260" width="280" height="228" aria-hidden="true">
+            <g fill="none" stroke="#ffffff" stroke-opacity="0.42" stroke-width="1.3" stroke-dasharray="4 7">
+              <ellipse cx="160" cy="40" rx="68" ry="16" />
+              <ellipse cx="160" cy="54" rx="78" ry="18" />
+              <ellipse cx="160" cy="68" rx="86" ry="20" />
+              <ellipse cx="160" cy="82" rx="94" ry="22" />
+              <ellipse cx="160" cy="96" rx="100" ry="24" />
+              <ellipse cx="160" cy="110" rx="103" ry="25" />
+            </g>
+            <g fill="none" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round">
+              <ellipse cx="160" cy="126" rx="102" ry="24" />
+              <path d="M59 138A101 24 0 0 0 261 138" />
+              <path d="M62 150A98 23 0 0 0 258 150" />
+              <path d="M68 162A92 22 0 0 0 252 162" />
+              <path d="M76 174A84 20 0 0 0 244 174" />
+              <path d="M86 186A74 18 0 0 0 234 186" />
+              <path d="M98 198A62 15 0 0 0 222 198" />
+              <path d="M110 210A50 12 0 0 0 210 210" />
+            </g>
+            <g transform="translate(196 146)">
+              <path d="M-5 0h10l10-15h-30z" fill="#FFC15A" />
+              <rect x="-22" y="-34" width="44" height="19" rx="4" fill="#0f1b3d" />
+              <path d="M0-34C0-68 38-78 88-82" fill="none" stroke="#ffffff" stroke-width="3" />
+            </g>
+          </svg>
+        </div>
       </div>
     </section>
   </main>
@@ -108,14 +326,12 @@ import HomeProductCard from '../domains/products/components/HomeProductCard.astr
 
   <template id="home-empty-state-template">
     <div class="ui-state ui-state--empty home-state" role="status">
-      <svg class="ui-state__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
-        <path d="m3.3 7 8.7 5 8.7-5" />
-        <path d="M12 22V12" />
+      <svg class="ui-state__icon" width="32" height="32" aria-hidden="true">
+        <use href="#i-mat-pla" />
       </svg>
       <h3 class="ui-state__title">Todavía no hay piezas en el catálogo.</h3>
       <p class="ui-state__text">Si buscás algo puntual, podés enviar una solicitud de encargo para que la revisemos.</p>
-      <a class="home-text-link" href="/help">Enviar solicitud de encargo</a>
+      <a class="home-text-link" href="/encargos">Enviar solicitud de encargo</a>
     </div>
   </template>
 
@@ -137,53 +353,38 @@ import HomeProductCard from '../domains/products/components/HomeProductCard.astr
   </template>
 
   <template id="home-featured-product-template">
-    <figure class="hero-specimen__figure">
-      <a class="hero-specimen__media" href="">
-        <img
-          class="hero-specimen__image"
-          src="/img/products/soporte_maceta_groot.jpg"
-          alt=""
-          width="480"
-          height="384"
-          loading="eager"
-          fetchpriority="high"
-          decoding="async"
-        />
-      </a>
-      <figcaption class="hero-specimen__sheet">
-        <p class="hero-specimen__reason">La última pieza que salió del taller.</p>
-        <div class="hero-specimen__head">
-          <h2 class="hero-specimen__name"></h2>
-          <p class="hero-specimen__price"></p>
+    <div class="home-featured-info">
+      <p class="home-cover__piece">
+        <strong class="hero-specimen__name"></strong>
+        <span class="hero-specimen__category"></span>
+      </p>
+      <dl class="home-plate hero-specimen__specs">
+        <div class="home-plate__cell hero-specimen__spec--price">
+          <dt>Precio</dt>
+          <dd class="hero-specimen__price"></dd>
         </div>
-        <dl class="hero-specimen__specs">
-          <div class="hero-specimen__spec hero-specimen__spec--category">
-            <dt>Categoría</dt>
-            <dd></dd>
-          </div>
-          <div class="hero-specimen__spec hero-specimen__spec--material">
-            <dt>Material</dt>
-            <dd></dd>
-          </div>
-          <div class="hero-specimen__spec hero-specimen__spec--dimensions">
-            <dt>Dimensiones</dt>
-            <dd></dd>
-          </div>
-        </dl>
-        <div class="hero-specimen__footer">
-          <a class="hero-specimen__cta" href="">Ver la pieza →</a>
+        <div class="home-plate__cell hero-specimen__spec--material">
+          <dt>Material</dt>
+          <dd></dd>
         </div>
-      </figcaption>
-    </figure>
+        <div class="home-plate__cell hero-specimen__spec--dimensions">
+          <dt>Tamaño</dt>
+          <dd></dd>
+        </div>
+        <div class="home-plate__cell hero-specimen__spec--finish">
+          <dt>Terminación</dt>
+          <dd></dd>
+        </div>
+        <div class="home-plate__cell hero-specimen__spec--time">
+          <dt>Producción</dt>
+          <dd></dd>
+        </div>
+      </dl>
+    </div>
   </template>
 
   <template id="home-featured-empty-state-template">
     <div class="ui-state ui-state--empty hero-specimen__state" role="status">
-      <svg class="ui-state__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
-        <path d="m3.3 7 8.7 5 8.7-5" />
-        <path d="M12 22V12" />
-      </svg>
       <h3 class="ui-state__title">Todavía no hay una pieza destacada.</h3>
       <p class="ui-state__text">Cuando sumemos piezas con fotografía van a aparecer acá.</p>
       <a class="home-text-link" href="/products">Ver el catálogo</a>

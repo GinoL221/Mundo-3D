@@ -4,6 +4,8 @@ export interface APIProduct {
   price: number;
   descriptionProduct: string | null;
   image: string | null;
+  idCategory?: number | null;
+  idFranchise?: number | null;
   category?: string;
   material?: string | null;
   height?: number | null;
@@ -20,6 +22,8 @@ export interface Product {
   price: number;
   description: string;
   image: string;
+  idCategory?: number;
+  idFranchise?: number;
   category: string;
   material: string;
   height: string;
@@ -84,6 +88,12 @@ export function adaptAPIProduct(apiProduct: APIProduct): Product {
     price: apiProduct.price,
     description: apiProduct.descriptionProduct || '',
     image: apiProduct.image || '',
+    ...(typeof apiProduct.idCategory === 'number' && Number.isFinite(apiProduct.idCategory)
+      ? { idCategory: apiProduct.idCategory }
+      : {}),
+    ...(typeof apiProduct.idFranchise === 'number' && Number.isFinite(apiProduct.idFranchise)
+      ? { idFranchise: apiProduct.idFranchise }
+      : {}),
     category: apiProduct.category || 'Otras',
     material: apiProduct.material || 'A consultar',
     height: dimensions.height,

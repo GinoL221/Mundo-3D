@@ -1,32 +1,33 @@
-/* Brand tokens from docs/diseno/manual-identidad.md. */
+/* Workshop-store visual tokens — Mundo 3D ("Tienda de taller"). */
 
-:root {
+:root,
+[data-theme='light'] {
   color-scheme: light;
 
-  --bg: #f8fafc;
-  --fg: #0f172a;
+  --bg: #ffffff;
+  --fg: #15171c;
   --accent: #2f6bff;
-  --link-text: #174ea6;
+  --link-text: #1d52d9;
   --accent-soft: #dce7ff;
   --warning: #2f6bff;
   --surface: #ffffff;
-  --border: #e2e8f0;
-  --border-hover: #cbd5e1;
+  --border: #d8dde6;
+  --border-hover: #b8c1d1;
   --input-bg: #ffffff;
-  --input-fg: #0f172a;
-  --input-border: #7c8ba1;
+  --input-fg: #15171c;
+  --input-border: #8d96a6;
   --danger-text: #b91c1c;
-  --title-highlight: #0f172a;
+  --title-highlight: #15171c;
 
-  /* Expressive Taller Maker tokens (Light — Taller Técnico) */
+  /* Workshop-store surface & action roles */
   --surface-elevated: #ffffff;
-  --surface-subtle: #f1f5f9;
-  --accent-strong: #2d66f0;
-  --accent-strong-hover: #2354cf;
-  --accent-strong-active: #1d46b0;
+  --surface-subtle: #eceff4;
+  --accent-strong: #2a62ee;
+  --accent-strong-hover: #1d52d9;
+  --accent-strong-active: #1641b3;
   --accent-tint: #eef4ff;
   --accent-tint-border: #bfd5ff;
-  --accent-tint-text: #174ea6;
+  --accent-tint-text: #1d52d9;
   --success-bg: #ecfdf5;
   --success-border: #a7f3d0;
   --success-text: #047857;
@@ -41,41 +42,63 @@
   --channel-whatsapp-bg: #f0fdf4;
   --channel-whatsapp-border: #bbf7d0;
   --channel-whatsapp-hover: #dcfce7;
-  --channel-mail: #174ea6;
+  --channel-mail: #1d52d9;
   --channel-mail-bg: #eef4ff;
   --channel-mail-border: #bfd5ff;
   --channel-mail-hover: #dce9ff;
-  --shadow-button: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --shadow-button: 0 1px 2px rgba(21, 23, 28, 0.08);
   --shadow-button-primary: none;
-  --shadow-panel: 0 14px 34px rgba(15, 23, 42, 0.14);
+  --shadow-panel: 0 18px 34px rgba(21, 23, 28, 0.14);
+
+  /* Dark workshop bands (Hero & Materials) */
+  --workshop-cover: #1b1a1d;
+  --workshop-graphite: #22252b;
+  --workshop-graphite-line: #353a44;
+  --workshop-on-dark: #ffffff;
+  --workshop-on-dark-muted: #c7cbd3;
+  --workshop-on-dark-link: #9dbbff;
+  --workshop-rail: #e0702c;
+
+  /* Material pictogram accents (light surface) */
+  --mat-pla: #d1382e;
+  --mat-resina: #b87b0e;
+  --mat-petg: #c85a18;
+  --mat-flex: #0d8a7a;
+
+  /* Material pictogram accents (dark workshop band) */
+  --mat-pla-dark: #f05d53;
+  --mat-resina-dark: #e8b13f;
+  --mat-petg-dark: #f0833e;
+  --mat-flex-dark: #26c2ad;
 }
 
-[data-theme="dark"] {
+[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #11100f;
-  --fg: #f5f1ea;
+
+  --bg: #14161b;
+  --fg: #f3f5f8;
   --accent: #2f6bff;
-  --link-text: #8eb4ff;
+  --link-text: #9dbbff;
   --accent-soft: #dce7ff;
   --warning: #2f6bff;
-  --surface: #1b1917;
-  --border: #2e2a26;
-  --border-hover: #46403a;
-  --input-bg: #1b1917;
-  --input-fg: #f5f1ea;
-  --input-border: #787168;
+  --surface: #1d2027;
+  --border: #303542;
+  --border-hover: #464e61;
+  --input-bg: #1d2027;
+  --input-fg: #f3f5f8;
+  --input-border: #555e73;
   --danger-text: #fca5a5;
-  --title-highlight: #f5f1ea;
+  --title-highlight: #f3f5f8;
 
-  /* Expressive Taller Maker tokens (Dark — Obsidiana cálida) */
-  --surface-elevated: #24211e;
-  --surface-subtle: #161412;
-  --accent-strong: #2d66f0;
-  --accent-strong-hover: #2354cf;
-  --accent-strong-active: #1d46b0;
-  --accent-tint: #17223a;
+  /* Workshop-store surface & action roles (Dark graphite) */
+  --surface-elevated: #242832;
+  --surface-subtle: #191c22;
+  --accent-strong: #2a62ee;
+  --accent-strong-hover: #1d52d9;
+  --accent-strong-active: #1641b3;
+  --accent-tint: #17233d;
   --accent-tint-border: #28406e;
-  --accent-tint-text: #9ec0ff;
+  --accent-tint-text: #9dbbff;
   --success-bg: #0f281f;
   --success-border: #1f5742;
   --success-text: #6ee7b7;
@@ -90,60 +113,26 @@
   --channel-whatsapp-bg: #10261a;
   --channel-whatsapp-border: #1f5136;
   --channel-whatsapp-hover: #163624;
-  --channel-mail: #9ec0ff;
-  --channel-mail-bg: #17223a;
+  --channel-mail: #9dbbff;
+  --channel-mail-bg: #17233d;
   --channel-mail-border: #28406e;
   --channel-mail-hover: #1f2e4f;
   --shadow-button: 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow-button-primary: none;
   --shadow-panel: 0 18px 42px rgba(0, 0, 0, 0.68);
-}
 
-[data-theme="light"] {
-  color-scheme: light;
-  --bg: #f8fafc;
-  --fg: #0f172a;
-  --accent: #2f6bff;
-  --link-text: #174ea6;
-  --accent-soft: #dce7ff;
-  --warning: #2f6bff;
-  --surface: #ffffff;
-  --border: #e2e8f0;
-  --border-hover: #cbd5e1;
-  --input-bg: #ffffff;
-  --input-fg: #0f172a;
-  --input-border: #7c8ba1;
-  --danger-text: #b91c1c;
-  --title-highlight: #0f172a;
+  /* Dark workshop bands stay anchored to graphite */
+  --workshop-cover: #151418;
+  --workshop-graphite: #1d2027;
+  --workshop-graphite-line: #303542;
+  --workshop-on-dark: #ffffff;
+  --workshop-on-dark-muted: #c7cbd3;
+  --workshop-on-dark-link: #9dbbff;
+  --workshop-rail: #e0702c;
 
-  /* Expressive Taller Maker tokens (Light — Taller Técnico) */
-  --surface-elevated: #ffffff;
-  --surface-subtle: #f1f5f9;
-  --accent-strong: #2d66f0;
-  --accent-strong-hover: #2354cf;
-  --accent-strong-active: #1d46b0;
-  --accent-tint: #eef4ff;
-  --accent-tint-border: #bfd5ff;
-  --accent-tint-text: #174ea6;
-  --success-bg: #ecfdf5;
-  --success-border: #a7f3d0;
-  --success-text: #047857;
-  --warning-bg: #fffbeb;
-  --warning-border: #fde68a;
-  --warning-text: #b45309;
-  --danger-bg: #fef2f2;
-  --danger-border: #fecaca;
-  --danger-solid: #be123c;
-  --danger-solid-hover: #9f1239;
-  --channel-whatsapp: #15803d;
-  --channel-whatsapp-bg: #f0fdf4;
-  --channel-whatsapp-border: #bbf7d0;
-  --channel-whatsapp-hover: #dcfce7;
-  --channel-mail: #174ea6;
-  --channel-mail-bg: #eef4ff;
-  --channel-mail-border: #bfd5ff;
-  --channel-mail-hover: #dce9ff;
-  --shadow-button: 0 1px 2px rgba(15, 23, 42, 0.08);
-  --shadow-button-primary: none;
-  --shadow-panel: 0 14px 34px rgba(15, 23, 42, 0.14);
+  /* Luminous material accents on dark surfaces */
+  --mat-pla: #f05d53;
+  --mat-resina: #e8b13f;
+  --mat-petg: #f0833e;
+  --mat-flex: #26c2ad;
 }

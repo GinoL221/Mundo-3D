@@ -3,12 +3,24 @@ import Layout from '../layouts/Layout.astro';
 import { CartList } from '../domains/cart';
 ---
 
-<Layout title="Tu carrito - Mundo 3D">
-  <main class="cart system-frame system-section" aria-labelledby="cart-title">
-    <header class="cart__header system-prose">
-      <h1 id="cart-title">Tu carrito</h1>
-      <p>Revisá las piezas que elegiste antes de continuar con tu compra.</p>
+<Layout title="Tu carrito — Mundo 3D">
+  <main class="ws-page cart-page" aria-labelledby="cart-title">
+    <header class="ws-page-head">
+      <div class="ws-wrap cart-page__head-row">
+        <div>
+          <h1 class="ws-page-head__title" id="cart-title">Tu carrito</h1>
+          <p class="ws-page-head__lead">
+            Revisá las piezas elegidas, ajustá cantidades y confirmá tu pedido simulado.
+          </p>
+        </div>
+        <a class="cart-page__back-link" href="/products">← Seguir comprando</a>
+      </div>
     </header>
-    <CartList />
+
+    <section class="ws-band cart-page__band">
+      <div class="cart">
+        <CartList />
+      </div>
+    </section>
   </main>
 </Layout>

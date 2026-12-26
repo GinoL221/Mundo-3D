@@ -22,12 +22,12 @@ const matrix: MatrixCase[] = [
   { name: '640', width: 640, height: 800, columns: 2, compactNavigation: true },
   { name: '768x1024', width: 768, height: 1024, columns: 2, compactNavigation: true },
   { name: '820', width: 820, height: 800, columns: 2, compactNavigation: true },
-  { name: '960', width: 960, height: 800, columns: 2, compactNavigation: true },
-  { name: '1023', width: 1023, height: 800, columns: 2, compactNavigation: true },
-  { name: '1024x768', width: 1024, height: 768, columns: 3, compactNavigation: false },
-  { name: '1279', width: 1279, height: 800, columns: 3, compactNavigation: false },
-  { name: '1280', width: 1280, height: 800, columns: 3, compactNavigation: false },
-  { name: '1440', width: 1440, height: 900, columns: 3, compactNavigation: false },
+  { name: '960', width: 960, height: 800, columns: 4, compactNavigation: true },
+  { name: '1023', width: 1023, height: 800, columns: 4, compactNavigation: true },
+  { name: '1024x768', width: 1024, height: 768, columns: 4, compactNavigation: false },
+  { name: '1279', width: 1279, height: 800, columns: 4, compactNavigation: false },
+  { name: '1280', width: 1280, height: 800, columns: 4, compactNavigation: false },
+  { name: '1440', width: 1440, height: 900, columns: 4, compactNavigation: false },
 ];
 
 test.use({
@@ -45,14 +45,44 @@ async function openHome(page: Page, viewport: MatrixCase, theme: Theme): Promise
   await page.addInitScript((selectedTheme) => localStorage.setItem('theme', selectedTheme), theme);
   await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await expect(page.locator('.home-product-card')).toHaveCount(6);
-  await expect(page.locator('.home-product-card').first()).toBeVisible();
+  await expect(page.locator('#home-featured-grid .home-feat')).toHaveCount(2);
+  await expect(page.locator('#home-product-grid .home-product-card')).toHaveCount(4);
+  await expect(page.locator('#home-product-grid .home-product-card').first()).toBeVisible();
   await page.evaluate(async () => {
-    const images = [...document.images];
-    for (const image of images) image.loading = 'eager';
+    const visibleImages = [...document.images].filter((image) => {
+      const rect = image.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+    for (const image of visibleImages) image.loading = 'eager';
 
-    await Promise.all([document.fonts.ready, ...images.map((image) => image.decode())]);
-    for (const image of images) {
+    await Promise.all([
+      document.fonts.ready,
+      ...visibleImages.map((image) =>
+        image.complete
+          ? image.decode().catch(() => undefined)
+          : new Promise<void>((resolve, reject) => {
+              image.addEventListener('load', () => image.decode().then(resolve, resolve), {
+                once: true,
+              });
+              image.addEventListener(
+                'error',
+                () =>
+                  reject(
+                    new Error(`Home image failed to load: ${image.currentSrc || image.src}`),
+                  ),
+                { once: true },
+              );
+            }),
+      ),
+    ]);
+
+    const coverImg = document.querySelector<HTMLImageElement>('#home-cover-img');
+    if (!coverImg || !coverImg.complete || coverImg.naturalWidth === 0) {
+      throw new Error(
+        `Home cover image failed to load: ${coverImg?.currentSrc || coverImg?.src || 'missing'}`,
+      );
+    }
+    for (const image of visibleImages) {
       if (!image.complete || image.naturalWidth === 0) {
         throw new Error(`Home image failed to load: ${image.currentSrc || image.src}`);
       }
@@ -60,45 +90,54 @@ async function openHome(page: Page, viewport: MatrixCase, theme: Theme): Promise
   });
 }
 
-test.describe('Home responsive contract (fixed Chromium rendering)', () => {
+test.describe('Home responsive contract', () => {
   for (const viewport of matrix.flatMap((item) => themes.map((theme) => ({ ...item, theme })))) {
     const testName =
       viewport.theme === 'light'
         ? `Home responsive contract at ${viewport.name}`
         : `Home responsive contract in dark theme at ${viewport.name}`;
     test(testName, async ({ page }, testInfo) => {
-      expect(testInfo.project.name).toBe('chromium');
       await openHome(page, viewport, viewport.theme);
 
       const metrics = await page.evaluate(() => {
-        const grid = document.querySelector<HTMLElement>('.home-products__grid');
-        const card = document.querySelector<HTMLElement>('.home-product-card');
-        const productTarget = document.querySelector<HTMLElement>('.home-product-card__link');
+        const grid = document.querySelector<HTMLElement>('#home-product-grid');
+        const card = document.querySelector<HTMLElement>('#home-product-grid .home-product-card');
+        const productTarget = document.querySelector<HTMLElement>(
+          '#home-product-grid .home-product-card__media-link',
+        );
+        const addTarget = document.querySelector<HTMLElement>(
+          '#home-product-grid .home-product-card__add',
+        );
         const header = document.querySelector<HTMLElement>('.home-header__inner');
-        const main = document.querySelector<HTMLElement>('.home-hero__inner');
+        const main = document.querySelector<HTMLElement>('.home-cover__inner');
+        const coverMedia = document.querySelector<HTMLElement>('.home-cover__media');
+        const coverImg = document.querySelector<HTMLImageElement>('#home-cover-img');
         const footer = document.querySelector<HTMLElement>('.home-footer__inner');
         const footerTop = document.querySelector<HTMLElement>('.home-footer__top');
         const footerBrand = document.querySelector<HTMLElement>('.home-footer__brand');
         const footerColumns = [...document.querySelectorAll<HTMLElement>('.home-footer__column')];
         const footerBottom = document.querySelector<HTMLElement>('.home-footer__bottom');
         const footerCopyright = document.querySelector<HTMLElement>('.home-footer__copyright');
-        const heroCopy = document.querySelector<HTMLElement>('.home-hero__copy');
-        const featured = document.querySelector<HTMLElement>('.hero-specimen');
-        const body = document.querySelector<HTMLElement>('.home-hero__description');
-        const heading = document.querySelector<HTMLElement>('.home-hero__title');
+        const heroCopy = document.querySelector<HTMLElement>('.home-cover__copy');
+        const body = document.querySelector<HTMLElement>('.home-cover__piece');
+        const sectionProse = document.querySelector<HTMLElement>('#como-se-hace .home-section-head p');
+        const heading = document.querySelector<HTMLElement>('.home-cover__title');
         const logo = [
           ...document.querySelectorAll<HTMLImageElement>('.home-header__logo img'),
         ].find((image) => image.getBoundingClientRect().width > 0);
         const menuToggle = document.querySelector<HTMLElement>('#home-menu-toggle');
         const menuIcon = document.querySelector<HTMLElement>('.home-header__menu-icon');
         const cart = document.querySelector<HTMLElement>('.home-header__cart');
-        const cartIcon = document.querySelector<SVGElement>('.home-header__icon');
+        const cartIcon = document.querySelector<SVGElement>('.home-header__cart .home-header__icon');
         if (
           !grid ||
           !card ||
           !productTarget ||
+          !addTarget ||
           !header ||
           !main ||
+          !coverMedia ||
+          !coverImg ||
           !footer ||
           !footerTop ||
           !footerBrand ||
@@ -106,8 +145,8 @@ test.describe('Home responsive contract (fixed Chromium rendering)', () => {
           !footerBottom ||
           !footerCopyright ||
           !heroCopy ||
-          !featured ||
           !body ||
+          !sectionProse ||
           !heading ||
           !logo ||
           !menuToggle ||
@@ -123,12 +162,15 @@ test.describe('Home responsive contract (fixed Chromium rendering)', () => {
           columns: getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).length,
           cardWidth: card.getBoundingClientRect().width,
           target: productTarget.getBoundingClientRect(),
-          frames: [header, main, footer].map((element) => element.getBoundingClientRect()),
+          addTarget: addTarget.getBoundingClientRect(),
+          frames: [header, heroCopy, footer].map((element) => element.getBoundingClientRect()),
           heroDirection: getComputedStyle(main).flexDirection,
           heroCopy: heroCopy.getBoundingClientRect(),
-          featured: featured.getBoundingClientRect(),
+          coverMedia: coverMedia.getBoundingClientRect(),
+          coverImgNaturalWidth: coverImg.naturalWidth,
           bodySize: Number.parseFloat(getComputedStyle(body).fontSize),
-          proseMaxWidth: Number.parseFloat(getComputedStyle(body).maxWidth),
+          sectionProseSize: Number.parseFloat(getComputedStyle(sectionProse).fontSize),
+          proseMaxWidth: Number.parseFloat(getComputedStyle(sectionProse).maxWidth),
           headingSize: Number.parseFloat(getComputedStyle(heading).fontSize),
           logo: logo.getBoundingClientRect(),
           logoFit: getComputedStyle(logo).objectFit,
@@ -154,29 +196,37 @@ test.describe('Home responsive contract (fixed Chromium rendering)', () => {
       });
 
       expect(metrics.columns).toBe(viewport.columns);
-      if (viewport.width >= 640) {
+      if (viewport.width <= 639) {
+        expect(metrics.cardWidth).toBeGreaterThanOrEqual(130);
+      } else if (viewport.width <= 860) {
         expect(metrics.cardWidth).toBeGreaterThanOrEqual(280);
       } else {
-        expect(metrics.cardWidth).toBeGreaterThanOrEqual(130);
+        expect(metrics.cardWidth).toBeGreaterThanOrEqual(190);
       }
       expect(metrics.target.width).toBeGreaterThanOrEqual(44);
       expect(metrics.target.height).toBeGreaterThanOrEqual(44);
+      expect(metrics.addTarget.width).toBeGreaterThanOrEqual(44);
+      expect(metrics.addTarget.height).toBeGreaterThanOrEqual(44);
       expect(metrics.bodySize).toBeGreaterThanOrEqual(16);
-      expect(metrics.proseMaxWidth).toBeLessThanOrEqual(metrics.bodySize * 75);
-      expect(metrics.headingSize).toBeGreaterThanOrEqual(32);
-      expect(metrics.headingSize).toBeLessThanOrEqual(40);
+      expect(metrics.proseMaxWidth).toBeLessThanOrEqual(metrics.sectionProseSize * 75);
+      expect(metrics.headingSize).toBeGreaterThanOrEqual(36);
+      expect(metrics.headingSize).toBeLessThanOrEqual(72);
       expect(metrics.logo.width).toBeGreaterThan(0);
       expect(metrics.logo.height).toBeGreaterThan(0);
       expect(metrics.logoFit).toBe('contain');
+      expect(metrics.coverImgNaturalWidth).toBeGreaterThan(0);
+      expect(metrics.heroCopy.width).toBeGreaterThan(0);
+      expect(metrics.heroCopy.height).toBeGreaterThan(0);
+      expect(metrics.coverMedia.width).toBeGreaterThan(0);
+      expect(metrics.coverMedia.height).toBeGreaterThan(0);
+      expect(metrics.coverMedia.left).toBeGreaterThanOrEqual(0);
+      expect(metrics.coverMedia.right).toBeLessThanOrEqual(viewport.width + 0.5);
       expect(metrics.overflow).toBe(false);
 
-      if (viewport.width < 768) {
+      if (viewport.width <= 860) {
         expect(metrics.heroDirection).toBe('column');
       } else {
         expect(metrics.heroDirection).toBe('row');
-        expect(metrics.heroCopy.right).toBeLessThanOrEqual(metrics.featured.left + 1);
-        expect(metrics.heroCopy.bottom).toBeGreaterThan(metrics.featured.top);
-        expect(metrics.heroCopy.top).toBeLessThan(metrics.featured.bottom);
       }
 
       expect(metrics.footerTopDisplay).toBe('grid');
@@ -190,7 +240,7 @@ test.describe('Home responsive contract (fixed Chromium rendering)', () => {
         expect(metrics.footerTopColumns).toBe(4);
       }
 
-      expect(metrics.footerLinkTargets).toHaveLength(9);
+      expect(metrics.footerLinkTargets).toHaveLength(10);
       for (const target of metrics.footerLinkTargets) {
         expect(target.width).toBeGreaterThanOrEqual(44);
         expect(target.height).toBeGreaterThanOrEqual(44);
@@ -235,7 +285,7 @@ test.describe('Home responsive contract (fixed Chromium rendering)', () => {
       }
 
       for (const frame of metrics.frames) {
-        expect(frame.width).toBeLessThanOrEqual(1104);
+        expect(frame.width).toBeLessThanOrEqual(1312);
         expect(frame.left).toBeGreaterThanOrEqual(0);
         expect(frame.right).toBeLessThanOrEqual(viewport.width);
       }
@@ -271,7 +321,7 @@ test.describe('Home responsive contract (fixed Chromium rendering)', () => {
       }
 
       // Structural checks cover every boundary; photographic baselines sample each layout mode with a runner-antialiasing-only pixel cap.
-      if (representativeVisualViewports.has(viewport.name)) {
+      if (testInfo.project.name === 'chromium' && representativeVisualViewports.has(viewport.name)) {
         const screenshot =
           viewport.theme === 'light'
             ? `home-responsive-${viewport.name}.png`

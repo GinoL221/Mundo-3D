@@ -5,7 +5,12 @@
 /* ── Root ──────────────────────────────────────────────────── */
 :root {
   accent-color: var(--accent);
-  scrollbar-color: var(--border) var(--bg);
+  caret-color: var(--accent);
+  scrollbar-color: var(--accent) var(--surface-subtle);
+}
+
+[data-theme='dark'] {
+  scrollbar-color: var(--border-hover) var(--bg);
 }
 
 html {
@@ -14,8 +19,8 @@ html {
 }
 
 ::selection {
-  background: var(--accent-soft);
-  color: #0f172a;
+  background: var(--accent-strong);
+  color: #ffffff;
 }
 
 [data-theme='dark'] ::selection {
@@ -30,11 +35,13 @@ body {
   font-family: var(--font-body);
   font-size: var(--text-body);
   line-height: var(--line-height-base);
+  font-variant-numeric: tabular-nums;
   color: var(--fg);
   background-color: var(--bg);
   display: flex;
   flex-direction: column;
   min-height: 100vh;
+  overflow-x: clip;
 }
 
 /* ── Headings ──────────────────────────────────────────────── */
@@ -49,6 +56,7 @@ h6 {
   line-height: var(--line-height-heading);
   margin: 0 0 var(--space-md) 0;
   color: var(--fg);
+  text-wrap: balance;
 }
 
 h1 {
@@ -70,13 +78,27 @@ p {
 a {
   color: var(--link-text);
   text-decoration: none;
-  text-underline-offset: 0.2em;
+  text-underline-offset: 0.22em;
   transition: color 0.15s;
 }
 
 a:hover,
 a:focus {
   color: var(--link-text);
+}
+
+/* ── Inline Material Indicator (shared across store & cards) ─ */
+.m3d-mat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.m3d-mat__icon {
+  flex: 0 0 auto;
+  color: var(--mat-color, currentColor);
 }
 
 /* ── Skip Link ─────────────────────────────────────────────── */
@@ -125,7 +147,7 @@ a:focus {
 .container {
   max-width: 1440px;
   margin: 0 auto;
-  padding: 0 var(--space-md);
+  padding: 0 var(--sys-frame-gutter, var(--space-md));
   width: 100%;
 }
 

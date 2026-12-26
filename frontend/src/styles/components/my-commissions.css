@@ -1,14 +1,8 @@
-/* Page-specific layout for /my-commissions.
-   Shared .ui-* primitives live in styles/base/ui-kit.css. */
+/* Page-specific layout for /my-commissions: a personal request log.
+   Shared .ui-* primitives live in styles/base/ui-kit.css; every rule here stays
+   under .my-commissions so the workshop inbox keeps its own look. */
 
 .my-commissions {
-  display: grid;
-  gap: var(--space-lg);
-  align-content: start;
-  width: min(var(--sys-frame-max), calc(100% - (var(--sys-frame-gutter) * 2)));
-  max-width: var(--sys-frame-max);
-  margin-inline: auto;
-  padding-inline: 0;
   min-width: 0;
 }
 
@@ -16,30 +10,145 @@
   display: none;
 }
 
+.my-commissions__head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 28px;
+}
+
+/* These states carry their own primary action, or cannot send a personal request. */
+.my-commissions:has(
+    :is(#my-commissions-guest, #my-commissions-empty, #my-commissions-operational):not([hidden])
+  )
+  .my-commissions__new {
+  display: none;
+}
+
+.my-commissions__band {
+  background: var(--surface-subtle);
+  min-block-size: 52vh;
+}
+
 .my-commissions__region {
   display: grid;
   gap: var(--space-md);
+  align-content: start;
   min-width: 0;
+  container: commissions / inline-size;
+}
+
+.my-commissions__region .ui-state--empty {
+  justify-items: start;
+  text-align: start;
 }
 
 .my-commissions__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-sm);
-  justify-content: center;
+  align-items: center;
+  gap: var(--space-sm) var(--space-lg);
   margin-block-start: var(--space-sm);
 }
 
+.my-commissions__quiet {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--sys-target-min, 44px);
+  color: var(--fg);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  text-underline-offset: 0.2em;
+}
+
+.my-commissions__quiet:hover {
+  color: var(--link-text);
+}
+
+/* ── Request log ─────────────────────────────────────────── */
+.my-commissions__region .ui-inbox:not([hidden]) {
+  display: grid;
+  gap: 12px;
+  border: 0;
+  background: transparent;
+}
+
+.my-commissions__region .ui-inbox__item {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    'head'
+    'idea'
+    'meta';
+  gap: var(--space-sm);
+  padding: clamp(1rem, 0.75rem + 1vw, 1.75rem);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+}
+
+.my-commissions__region .ui-inbox__head {
+  grid-area: head;
+  align-content: start;
+  min-width: 0;
+}
+
 .my-commissions__region .ui-inbox__requester {
+  font-size: 1.125rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
 .my-commissions__region .ui-inbox__idea {
+  grid-area: idea;
+  font-size: 1.0625rem;
   overflow-wrap: anywhere;
   white-space: pre-line;
 }
 
+.my-commissions__region .ui-inbox__meta {
+  grid-area: meta;
+  align-self: end;
+  min-width: 0;
+  gap: 0 var(--space-lg);
+  border-top: 1px solid var(--border);
+  padding-block-start: var(--space-xs);
+}
+
+.my-commissions__region .ui-inbox__muted {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .my-commissions__region .ui-inbox__phone {
-  color: var(--sys-text-secondary);
+  color: var(--sys-text-muted);
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
+}
+
+.my-commissions__region .ui-inbox__link {
+  font-weight: 700;
+}
+
+@container commissions (inline-size >= 44rem) {
+  .my-commissions__region .ui-inbox__item {
+    grid-template-columns: 15rem minmax(0, 1fr);
+    grid-template-areas:
+      'head idea'
+      'head meta';
+    grid-template-rows: auto 1fr;
+    column-gap: var(--space-xl);
+  }
+
+  .my-commissions__region .ui-inbox__head {
+    flex-direction: column;
+    justify-content: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-commissions .ui-skeleton {
+    animation: none;
+  }
 }

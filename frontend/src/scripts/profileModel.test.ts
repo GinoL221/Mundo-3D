@@ -30,7 +30,7 @@ describe('buildProfilePresentation', () => {
       '/orders',
       '/my-commissions',
       '/',
-      '/help#encargos',
+      '/encargos',
     ]);
   });
 
@@ -85,5 +85,16 @@ describe('buildProfilePresentation', () => {
       '/admin/taxonomy',
       '/admin/users',
     ]);
+  });
+
+  it.each([
+    [Role.USER, '/img/users/demo-buyer.webp'],
+    [Role.STAFF, '/img/users/demo-staff.webp'],
+    [Role.ADMIN, '/img/users/demo-admin.webp'],
+  ])('shows the demo portrait for role %s only in demo sessions', (idRole, portrait) => {
+    const user = makeUser({ idRole, image: '' });
+
+    expect(buildProfilePresentation(user, true).avatarSrc).toBe(portrait);
+    expect(buildProfilePresentation(user, false).avatarSrc).toBe(DEFAULT_AVATAR_URL);
   });
 });

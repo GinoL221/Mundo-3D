@@ -1,38 +1,76 @@
 ---
-// Public search/filter/pagination view for the storefront `/products` page
-// (product-catalog-search spec). Self-contained per `frontend.domain.locality`:
-// imports only from this domain and `../../../config` — see
-// product.search.service.ts. State is entirely URL-driven: a native
-// `method="get"` form navigates to `/products?...`, and this component reads
-// `window.location.search` on load — no `pushState`, since
-// `astro.config.mjs` builds fully static and `Astro.url.searchParams` is a
-// build-time-only value (design.md decision #5).
+// Public search/filter/pagination view for the storefront `/products` page.
+// Self-contained per `frontend.domain.locality`: imports only from this domain
+// and `../../../config` (plus `../../../lib/imageUrl` for CDN URLs).
 import ProductCard from './ProductCard.astro';
 ---
 
 <div class="product-search">
-  <div class="product-search__toolbar">
+  <search class="product-search__toolbar" aria-label="Buscar y filtrar piezas">
     <form method="get" action="/products" class="product-search__form" id="product-search-form">
-      <label class="sr-only" for="product-search-input">Buscar productos</label>
-      <input type="search" name="search" id="product-search-input" placeholder="Buscar productos..." />
+      <div class="product-search__field product-search__field--query">
+        <svg class="product-search__field-icon" width="18" height="18" aria-hidden="true">
+          <use href="#i-search" />
+        </svg>
+        <label class="sr-only" for="product-search-input">Buscar productos</label>
+        <input
+          type="search"
+          name="search"
+          id="product-search-input"
+          placeholder="Buscá por nombre o personaje…"
+          enterkeyhint="search"
+        />
+      </div>
+
       <label class="sr-only" for="product-search-category">Categoría</label>
       <select name="idCategory" id="product-search-category">
         <option value="">Todas las categorías</option>
       </select>
+
       <label class="sr-only" for="product-search-franchise">Franquicia</label>
       <select name="idFranchise" id="product-search-franchise">
         <option value="">Todas las franquicias</option>
       </select>
-      <button type="submit">Buscar</button>
-    </form>
-  </div>
 
-  <section class="product-search__catalog" aria-labelledby="product-grid-heading">
-    <h2 id="product-grid-heading">Piezas disponibles</h2>
+      <label class="sr-only" for="product-search-max-price">Precio máximo</label>
+      <select name="maxPrice" id="product-search-max-price">
+        <option value="">Cualquier precio</option>
+        <option value="20000">Hasta $ 20.000</option>
+        <option value="40000">Hasta $ 40.000</option>
+      </select>
+
+      <input type="hidden" name="material" id="product-search-material" value="" />
+
+      <button type="submit" class="product-search__submit">Filtrar</button>
+    </form>
+
+    <div class="product-search__active" id="product-search-active" hidden>
+      <ul class="product-search__chips" id="product-search-chips" aria-label="Filtros activos"></ul>
+      <a class="product-search__clear" href="/products">Limpiar filtros</a>
+    </div>
+  </search>
+
+  <div class="product-search__catalog-band">
+    <section class="product-search__catalog" aria-labelledby="product-grid-heading">
+    <h2 class="sr-only" id="product-grid-heading">Piezas disponibles</h2>
     <div class="product-grid" id="product-grid-container" aria-live="polite">
       <div id="loading-msg" class="product-search__loading" role="status" aria-busy="true">
-        <span class="sr-only">Cargando piezas del Catálogo…</span>
+        <span class="sr-only">Cargando piezas del catálogo…</span>
         <div class="product-search__skeleton-grid" aria-hidden="true">
+          <div class="product-card-skeleton">
+            <span class="product-card-skeleton__media ui-skeleton"></span>
+            <div class="product-card-skeleton__body">
+              <span class="ui-skeleton ui-skeleton--medium"></span>
+              <span class="ui-skeleton ui-skeleton--short"></span>
+            </div>
+          </div>
+          <div class="product-card-skeleton">
+            <span class="product-card-skeleton__media ui-skeleton"></span>
+            <div class="product-card-skeleton__body">
+              <span class="ui-skeleton ui-skeleton--medium"></span>
+              <span class="ui-skeleton ui-skeleton--short"></span>
+            </div>
+          </div>
           <div class="product-card-skeleton">
             <span class="product-card-skeleton__media ui-skeleton"></span>
             <div class="product-card-skeleton__body">
@@ -85,28 +123,15 @@ import ProductCard from './ProductCard.astro';
     <span id="product-search-page-label"></span>
     <a id="product-search-next" href="#" hidden>Siguiente &raquo;</a>
   </nav>
+  </div>
 </div>
 
 <ProductCard />
 
 <template id="loading-state-template">
   <div id="loading-msg" class="product-search__loading" role="status" aria-busy="true">
-    <span class="sr-only">Cargando piezas del Catálogo…</span>
+    <span class="sr-only">Cargando piezas del catálogo…</span>
     <div class="product-search__skeleton-grid" aria-hidden="true">
-      <div class="product-card-skeleton">
-        <span class="product-card-skeleton__media ui-skeleton"></span>
-        <div class="product-card-skeleton__body">
-          <span class="ui-skeleton ui-skeleton--medium"></span>
-          <span class="ui-skeleton ui-skeleton--short"></span>
-        </div>
-      </div>
-      <div class="product-card-skeleton">
-        <span class="product-card-skeleton__media ui-skeleton"></span>
-        <div class="product-card-skeleton__body">
-          <span class="ui-skeleton ui-skeleton--medium"></span>
-          <span class="ui-skeleton ui-skeleton--short"></span>
-        </div>
-      </div>
       <div class="product-card-skeleton">
         <span class="product-card-skeleton__media ui-skeleton"></span>
         <div class="product-card-skeleton__body">
@@ -141,42 +166,21 @@ import ProductCard from './ProductCard.astro';
 
 <template id="empty-state-template">
   <div class="ui-state ui-state--empty product-search__state" role="status">
-    <svg
-      class="ui-state__icon product-search__state-icon"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.75"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
-      <path d="m3.3 7 8.7 5 8.7-5" />
-      <path d="M12 22V12" />
+    <svg class="ui-state__icon product-search__state-icon" width="28" height="28" aria-hidden="true">
+      <use href="#i-mat-pla" />
     </svg>
     <h3 class="ui-state__title">Próximamente</h3>
     <p class="ui-state__text">
-      Todavía no hay piezas cargadas en el Catálogo. Si buscás algo puntual, podés enviarnos una solicitud de encargo.
+      Todavía no hay piezas cargadas en el catálogo. Si buscás algo puntual, podés enviarnos una solicitud de encargo.
     </p>
-    <a class="ui-btn ui-btn--secondary" href="/help">Pedir un encargo a medida</a>
+    <a class="ui-btn ui-btn--secondary" href="/encargos">Pedir un encargo a medida</a>
   </div>
 </template>
 
 <template id="no-results-state-template">
   <div class="ui-state ui-state--empty product-search__state" role="status">
-    <svg
-      class="ui-state__icon product-search__state-icon"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.75"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="11" cy="11" r="8" />
-      <path d="m21 21-4.3-4.3" />
+    <svg class="ui-state__icon product-search__state-icon" width="28" height="28" aria-hidden="true">
+      <use href="#i-search" />
     </svg>
     <h3 class="ui-state__title">Sin resultados</h3>
     <p class="ui-state__text">
@@ -204,7 +208,7 @@ import ProductCard from './ProductCard.astro';
     </svg>
     <div class="ui-callout__content">
       <h3 class="ui-callout__title">No se pudo cargar</h3>
-      <p class="ui-callout__text">No pudimos consultar el Catálogo. Verificá tu conexión e intentá de nuevo.</p>
+      <p class="ui-callout__text">No pudimos consultar el catálogo. Verificá tu conexión e intentá de nuevo.</p>
       <div class="ui-callout__actions">
         <button type="button" class="ui-btn ui-btn--secondary" id="product-search-retry">Reintentar</button>
       </div>
@@ -214,10 +218,13 @@ import ProductCard from './ProductCard.astro';
 
 <script>
   import { getCategoryImg, isPlaceholderImage } from '../adapters/product.adapter';
-  import { resolveImageUrl } from '../../../lib/imageUrl';
   import type { APIProduct } from '../adapters/product.adapter';
+  import { resolveMaterialVisual } from '../materials';
+  import { resolveImageUrl } from '../../../lib/imageUrl';
   import {
+    applyClientCatalogFilters,
     CATALOG_PAGE_SIZE,
+    CLIENT_FILTER_FETCH_SIZE,
     fetchFilterOptions,
     fetchProductSearch,
   } from '../services/product.search.service';
@@ -232,14 +239,29 @@ import ProductCard from './ProductCard.astro';
     const params = new URLSearchParams(window.location.search);
     const criteria: ProductSearchCriteria = {};
 
-    const search = params.get('search');
+    const search = params.get('search')?.trim();
     if (search) criteria.search = search;
 
     const idCategory = params.get('idCategory');
-    if (idCategory) criteria.idCategory = Number.parseInt(idCategory, 10);
+    if (idCategory) {
+      const parsed = Number.parseInt(idCategory, 10);
+      if (!Number.isNaN(parsed)) criteria.idCategory = parsed;
+    }
 
     const idFranchise = params.get('idFranchise');
-    if (idFranchise) criteria.idFranchise = Number.parseInt(idFranchise, 10);
+    if (idFranchise) {
+      const parsed = Number.parseInt(idFranchise, 10);
+      if (!Number.isNaN(parsed)) criteria.idFranchise = parsed;
+    }
+
+    const material = params.get('material')?.trim();
+    if (material) criteria.material = material;
+
+    const maxPrice = params.get('maxPrice');
+    if (maxPrice) {
+      const parsed = Number.parseInt(maxPrice, 10);
+      if (!Number.isNaN(parsed) && parsed > 0) criteria.maxPrice = parsed;
+    }
 
     const rawPage = params.get('page');
     const parsedPage = rawPage ? Number.parseInt(rawPage, 10) : 1;
@@ -249,7 +271,13 @@ import ProductCard from './ProductCard.astro';
   }
 
   function hasActiveFilters(criteria: ProductSearchCriteria): boolean {
-    return Boolean(criteria.search || criteria.idCategory !== undefined || criteria.idFranchise !== undefined);
+    return Boolean(
+      criteria.search ||
+        criteria.idCategory !== undefined ||
+        criteria.idFranchise !== undefined ||
+        criteria.material ||
+        criteria.maxPrice !== undefined,
+    );
   }
 
   function populateSelectOptions(
@@ -270,16 +298,114 @@ import ProductCard from './ProductCard.astro';
     if (selectedId !== undefined) select.value = String(selectedId);
   }
 
-  async function rehydrateForm(criteria: ProductSearchCriteria): Promise<void> {
+  function renderActiveChips(
+    criteria: ProductSearchCriteria,
+    categories: FilterOption[],
+    franchises: FilterOption[],
+  ): void {
+    const bar = document.getElementById('product-search-active');
+    const list = document.getElementById('product-search-chips');
+    if (!bar || !list) return;
+
+    const chips: string[] = [];
+    if (criteria.search) chips.push(`Búsqueda: “${criteria.search}”`);
+    if (criteria.idCategory !== undefined) {
+      const label = categories.find((c) => c.id === criteria.idCategory)?.name;
+      if (label) chips.push(`Categoría: ${label}`);
+    }
+    if (criteria.idFranchise !== undefined) {
+      const label = franchises.find((f) => f.id === criteria.idFranchise)?.name;
+      if (label) chips.push(`Franquicia: ${label}`);
+    }
+    if (criteria.material) {
+      chips.push(`Material: ${resolveMaterialVisual(criteria.material).label}`);
+    }
+    if (criteria.maxPrice !== undefined) {
+      chips.push(`Hasta ${formatCatalogPrice(criteria.maxPrice)}`);
+    }
+
+    if (chips.length === 0) {
+      bar.hidden = true;
+      list.replaceChildren();
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    for (const text of chips) {
+      const li = document.createElement('li');
+      li.className = 'product-search__chip';
+      li.textContent = text;
+      fragment.appendChild(li);
+    }
+    list.replaceChildren(fragment);
+    bar.hidden = false;
+  }
+
+  function syncMaterialPills(criteria: ProductSearchCriteria): void {
+    const nav = document.getElementById('catalog-material-nav');
+    if (!nav) return;
+    const activeMaterial = criteria.material ? resolveMaterialVisual(criteria.material).label : '';
+    const links = nav.querySelectorAll<HTMLAnchorElement>('.products__mat-pill');
+
+    links.forEach((pill) => {
+      const targetMat = pill.dataset.material ?? '';
+      const params = new URLSearchParams();
+      if (criteria.search) params.set('search', criteria.search);
+      if (criteria.idCategory !== undefined) params.set('idCategory', String(criteria.idCategory));
+      if (criteria.idFranchise !== undefined) params.set('idFranchise', String(criteria.idFranchise));
+      if (criteria.maxPrice !== undefined) params.set('maxPrice', String(criteria.maxPrice));
+      if (targetMat) params.set('material', targetMat);
+      const query = params.toString();
+      pill.href = query ? `/products?${query}` : '/products';
+
+      const isActive = targetMat === activeMaterial;
+      pill.classList.toggle('is-active', isActive);
+      if (isActive) pill.setAttribute('aria-current', 'true');
+      else pill.removeAttribute('aria-current');
+    });
+  }
+
+  async function rehydrateForm(
+    criteria: ProductSearchCriteria,
+  ): Promise<{ categories: FilterOption[]; franchises: FilterOption[] }> {
     const searchInput = document.getElementById('product-search-input') as HTMLInputElement | null;
     if (searchInput && criteria.search) searchInput.value = criteria.search;
 
-    const categorySelect = document.getElementById('product-search-category') as HTMLSelectElement | null;
-    const franchiseSelect = document.getElementById('product-search-franchise') as HTMLSelectElement | null;
-    const { categories, franchises } = await fetchFilterOptions();
+    const materialInput = document.getElementById(
+      'product-search-material',
+    ) as HTMLInputElement | null;
+    if (materialInput) {
+      materialInput.value = criteria.material ? resolveMaterialVisual(criteria.material).label : '';
+    }
+    syncMaterialPills(criteria);
 
-    populateSelectOptions(categorySelect, categories, criteria.idCategory);
-    populateSelectOptions(franchiseSelect, franchises, criteria.idFranchise);
+    const maxPriceSelect = document.getElementById(
+      'product-search-max-price',
+    ) as HTMLSelectElement | null;
+    if (maxPriceSelect && criteria.maxPrice !== undefined) {
+      const value = String(criteria.maxPrice);
+      const hasOption = Array.from(maxPriceSelect.options).some((opt) => opt.value === value);
+      if (!hasOption) {
+        const customOpt = document.createElement('option');
+        customOpt.value = value;
+        customOpt.textContent = `Hasta ${formatCatalogPrice(criteria.maxPrice)}`;
+        maxPriceSelect.appendChild(customOpt);
+      }
+      maxPriceSelect.value = value;
+    }
+
+    const categorySelect = document.getElementById(
+      'product-search-category',
+    ) as HTMLSelectElement | null;
+    const franchiseSelect = document.getElementById(
+      'product-search-franchise',
+    ) as HTMLSelectElement | null;
+    const options = await fetchFilterOptions();
+
+    populateSelectOptions(categorySelect, options.categories, criteria.idCategory);
+    populateSelectOptions(franchiseSelect, options.franchises, criteria.idFranchise);
+    renderActiveChips(criteria, options.categories, options.franchises);
+    return options;
   }
 
   function showState(templateId: string, container: HTMLElement): void {
@@ -290,7 +416,9 @@ import ProductCard from './ProductCard.astro';
   }
 
   function renderGrid(products: APIProduct[], container: HTMLElement): void {
-    const cardTemplate = document.getElementById('product-card-template') as HTMLTemplateElement | null;
+    const cardTemplate = document.getElementById(
+      'product-card-template',
+    ) as HTMLTemplateElement | null;
     if (!cardTemplate) return;
 
     const fragment = document.createDocumentFragment();
@@ -301,35 +429,76 @@ import ProductCard from './ProductCard.astro';
       const article = clone.querySelector('article') as HTMLElement | null;
       if (article) article.dataset.category = catImg;
 
+      const mediaLink = clone.querySelector('.product-card__media-link') as HTMLAnchorElement | null;
       const link = clone.querySelector('.product-card-link') as HTMLAnchorElement | null;
       const img = clone.querySelector('.product-card__category-img') as HTMLImageElement | null;
-      const name = clone.querySelector('.product-card-name') as HTMLElement | null;
+      const matWrap = clone.querySelector('.product-card-material') as HTMLElement | null;
+      const matUse = clone.querySelector('.m3d-mat__icon use') as SVGUseElement | null;
+      const matLabel = clone.querySelector('.m3d-mat__label') as HTMLElement | null;
       const category = clone.querySelector('.product-card-category') as HTMLElement | null;
       const price = clone.querySelector('.product-card-price') as HTMLElement | null;
+      const meta = clone.querySelector('.product-card__meta') as HTMLElement | null;
+      const addButton = clone.querySelector('.product-card__add') as HTMLButtonElement | null;
 
-      if (link) {
-        link.href = `/product?id=${product.idProduct}`;
-        link.setAttribute('aria-label', formatProductCardAriaLabel(product.nameProduct, product.price));
+      const productHref = `/product?id=${product.idProduct}`;
+      const ariaLabel = formatProductCardAriaLabel(product.nameProduct, product.price);
+      if (mediaLink) {
+        mediaLink.href = productHref;
+        mediaLink.setAttribute('aria-label', ariaLabel);
       }
+      if (link) {
+        link.href = productHref;
+        link.textContent = product.nameProduct;
+      }
+
+      const isPlaceholder = isPlaceholderImage(product.image);
+      const resolvedImage = isPlaceholder
+        ? `/images/illustrations/${catImg}.svg`
+        : resolveImageUrl(product.image, 'products');
+
       if (img) {
-        const isPlaceholder = isPlaceholderImage(product.image);
-        if (isPlaceholder) {
-          img.src = `/images/illustrations/${catImg}.svg`;
-          img.alt = product.category || 'Otras';
-          img.classList.add('product-card__category-img--pixelart');
-        } else {
-          img.src = resolveImageUrl(product.image, 'products');
-          img.alt = product.nameProduct;
-          img.classList.remove('product-card__category-img--pixelart');
-        }
+        img.src = resolvedImage;
+        img.alt = isPlaceholder ? product.category || 'Otras' : product.nameProduct;
+        img.classList.toggle('product-card__category-img--pixelart', isPlaceholder);
         img.addEventListener('error', () => {
           img.src = '/images/illustrations/Otras.svg';
           img.classList.add('product-card__category-img--pixelart');
         });
       }
-      if (name) name.textContent = product.nameProduct;
-      if (category) category.textContent = product.category || 'Otras';
+
+      const mat = resolveMaterialVisual(product.material);
+      if (matWrap) matWrap.style.setProperty('--mat-color', mat.colorVar);
+      if (matUse) matUse.setAttribute('href', mat.symbolId);
+      if (matLabel) matLabel.textContent = mat.label;
+
+      if (category) {
+        const heightText =
+          typeof product.height === 'number' && Number.isFinite(product.height)
+            ? `${product.height} cm`
+            : product.category || 'Otras';
+        category.textContent = heightText;
+      }
       if (price) price.textContent = formatCatalogPrice(product.price);
+      if (meta) {
+        const finishText =
+          typeof product.finish === 'string' && product.finish.trim() && product.finish !== 'A consultar'
+            ? product.finish.trim()
+            : '';
+        const prodText =
+          typeof product.productionTime === 'number' && Number.isFinite(product.productionTime)
+            ? `${product.productionTime} días`
+            : '';
+        meta.textContent = finishText || prodText || product.category || '';
+      }
+      if (addButton) {
+        addButton.dataset.productId = String(product.idProduct);
+        addButton.dataset.productName = product.nameProduct;
+        addButton.dataset.productPrice = String(product.price);
+        addButton.dataset.productImage = isPlaceholder
+          ? `/images/illustrations/${catImg}.svg`
+          : product.image ?? '';
+        addButton.setAttribute('aria-label', `Agregar ${product.nameProduct} al carrito`);
+      }
 
       fragment.appendChild(clone);
     }
@@ -338,7 +507,22 @@ import ProductCard from './ProductCard.astro';
     container.appendChild(fragment);
   }
 
-  function renderPagination(pageLabel: string, prevHref: string | null, nextHref: string | null): void {
+  function updateSummaryCount(total: number, filtered: boolean): void {
+    const summaryEl = document.getElementById('catalog-results-summary');
+    if (!summaryEl) return;
+    if (total === 0) {
+      summaryEl.textContent = filtered ? '0 piezas coinciden' : '';
+      return;
+    }
+    const noun = total === 1 ? 'pieza' : 'piezas';
+    summaryEl.textContent = filtered ? `${total} ${noun} encontradas` : `${total} ${noun} en catálogo`;
+  }
+
+  function renderPagination(
+    pageLabel: string,
+    prevHref: string | null,
+    nextHref: string | null,
+  ): void {
     const paginationNav = document.getElementById('product-search-pagination');
     const pageLabelEl = document.getElementById('product-search-page-label');
     const prevEl = document.getElementById('product-search-prev') as HTMLAnchorElement | null;
@@ -418,12 +602,25 @@ import ProductCard from './ProductCard.astro';
     if (!container) return;
 
     const criteria = getCriteria();
+    const needsClientFilter = Boolean(criteria.material || criteria.maxPrice !== undefined);
+
     const [, result] = await Promise.all([
       rehydrateForm(criteria),
-      fetchProductSearch({ ...criteria, pageSize: CATALOG_PAGE_SIZE }),
+      fetchProductSearch(
+        needsClientFilter
+          ? {
+              search: criteria.search,
+              idCategory: criteria.idCategory,
+              idFranchise: criteria.idFranchise,
+              page: 1,
+              pageSize: CLIENT_FILTER_FETCH_SIZE,
+            }
+          : { ...criteria, pageSize: CATALOG_PAGE_SIZE },
+      ),
     ]);
 
     if (!result.ok) {
+      updateSummaryCount(0, false);
       showState('error-state-template', container);
       renderPagination('', null, null);
       if (result.reason === 'sleeping') {
@@ -433,14 +630,26 @@ import ProductCard from './ProductCard.astro';
       return;
     }
 
-    const presentation = presentProductSearchPage(result.page, criteria);
+    const effectivePage = needsClientFilter
+      ? applyClientCatalogFilters(
+          result.page.products,
+          { material: criteria.material, maxPrice: criteria.maxPrice },
+          criteria.page ?? 1,
+          CATALOG_PAGE_SIZE,
+        )
+      : result.page;
+
+    const filtered = hasActiveFilters(criteria);
+    updateSummaryCount(effectivePage.total, filtered);
+
+    const presentation = presentProductSearchPage(effectivePage, criteria);
     if (presentation.isEmpty) {
-      showState(hasActiveFilters(criteria) ? 'no-results-state-template' : 'empty-state-template', container);
+      showState(filtered ? 'no-results-state-template' : 'empty-state-template', container);
       renderPagination('', null, null);
       return;
     }
 
-    renderGrid(result.page.products, container);
+    renderGrid(effectivePage.products, container);
     renderPagination(presentation.pageLabel, presentation.prevHref, presentation.nextHref);
   }
 

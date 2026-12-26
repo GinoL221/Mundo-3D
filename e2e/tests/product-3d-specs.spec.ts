@@ -8,6 +8,7 @@ test.describe('Product 3D Specs Panel', () => {
   test('Renders full specs for a seeded product with all 3D attributes defined', async ({ page }) => {
     // Product id 1 (Mario Bros Coleccionable) is seeded with Material: PLA, Height: 15, Width: 10, Depth: 10, Finish, ProductionTime: 3
     await page.goto('/product?id=1');
+    await expect(page.locator('#product-content')).toBeVisible();
     await expect(page.locator('#product-name')).not.toBeEmpty();
 
     await expect(page.locator('#product-material')).toHaveText('PLA');

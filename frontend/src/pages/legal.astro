@@ -1,0 +1,115 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Términos y privacidad — Mundo 3D">
+  <main class="ws-page">
+    <header class="ws-page-head">
+      <div class="ws-wrap">
+        <h1 class="ws-page-head__title">Términos y privacidad</h1>
+        <p class="ws-page-head__lead">
+          Condiciones de uso de Mundo 3D como demo técnica interactiva, qué datos se guardan al
+          probarla y cuándo se eliminan.
+        </p>
+
+        <nav class="ws-jump" aria-label="Secciones legales">
+          <a class="ws-jump__link" href="#terminos">Términos de uso</a>
+          <a class="ws-jump__link" href="#privacidad">Política de privacidad</a>
+        </nav>
+      </div>
+    </header>
+
+    <div class="ws-band">
+      <div class="ws-wrap ws-legal-stack">
+        <article class="ws-legal-doc ws-anchor" id="terminos" aria-labelledby="terminos-heading">
+          <h2 class="ws-section-title" id="terminos-heading">Términos de uso</h2>
+
+          <section class="ws-legal-block" aria-labelledby="naturaleza-demo">
+            <h3 id="naturaleza-demo">Naturaleza de la demo</h3>
+            <p>
+              Mundo 3D es un proyecto de portfolio pensado para mostrar cómo funciona la tienda
+              tanto en el navegador como en el servidor. Recorrer el sitio o probar sus flujos no
+              establece un contrato comercial, una oferta de venta, un compromiso de fabricación ni
+              una garantía de entrega.
+            </p>
+          </section>
+
+          <section class="ws-legal-block" aria-labelledby="pedidos-simulados">
+            <h3 id="pedidos-simulados">Pedidos simulados y precios</h3>
+            <p>
+              Los valores publicados en el catálogo son datos de prueba cargados para la demo. El
+              proceso de confirmación crea pedidos simulados y nunca realiza cobros, emite
+              comprobantes fiscales ni dispara envíos reales.
+            </p>
+          </section>
+
+          <section class="ws-legal-block" aria-labelledby="uso-responsable">
+            <h3 id="uso-responsable">Solicitudes de encargo y uso responsable</h3>
+            <p>
+              La sección <a href="/encargos">Encargos</a> recibe propuestas de prueba para revisión
+              interna de cuentas con rol <code>STAFF</code> o <code>ADMIN</code> y las purga
+              automáticamente a los 30 días. Al probar cualquiera de los formularios, usá datos
+              ficticios y evitá ingresar información personal real o confidencial.
+            </p>
+            <p>
+              Podés consultar el detalle de retención en{' '}
+              <a href="#privacidad">Política de privacidad</a> o repasar el alcance técnico completo
+              en <a href="/proyecto">Sobre el proyecto</a>.
+            </p>
+          </section>
+        </article>
+
+        <article
+          class="ws-legal-doc ws-anchor"
+          id="privacidad"
+          aria-labelledby="privacidad-heading"
+        >
+          <h2 class="ws-section-title" id="privacidad-heading">Política de privacidad</h2>
+
+          <section class="ws-legal-block" aria-labelledby="solicitudes-encargo">
+            <h3 id="solicitudes-encargo">Solicitudes de encargo</h3>
+            <p>
+              Podés enviar una solicitud sin crear una cuenta. Guardamos tu nombre, correo
+              electrónico, teléfono (si elegís completarlo), descripción de la idea y, si elegís una
+              pieza del catálogo, el identificador de ese producto para que personas con rol{' '}
+              <code>STAFF</code> o <code>ADMIN</code> puedan revisarla.
+            </p>
+            <p>
+              La solicitud no genera presupuesto, pedido, pago ni correo automático, por lo que te
+              recomendamos usar datos ficticios al probar. Las solicitudes se ocultan a los 30 días
+              y el backend las elimina físicamente cada hora mientras está activo o en el próximo
+              inicio si estuvo detenido.
+            </p>
+          </section>
+
+          <section class="ws-legal-block" aria-labelledby="cuentas-y-navegador">
+            <h3 id="cuentas-y-navegador">Cuentas, sesiones y navegador</h3>
+            <p>
+              Si te registrás o iniciás sesión, la autenticación utiliza cookies{' '}
+              <code>httpOnly</code> de sesión y refresh tokens con rotación para validar permisos en
+              el servidor.
+            </p>
+            <p>
+              Además, el navegador guarda de forma local el estado de tu carrito y tu preferencia de
+              tema visual (<code>system</code>, <code>light</code> o <code>dark</code>) para
+              conservar tu vista entre páginas.
+            </p>
+          </section>
+
+          <section class="ws-legal-block" aria-labelledby="uso-informacion">
+            <h3 id="uso-informacion">Uso de la información</h3>
+            <p>
+              La información registrada se utiliza únicamente para hacer funcionar esta demo
+              interactiva y su revisión interna; no se vende ni se comparte con terceros con fines
+              comerciales o publicitarios.
+            </p>
+            <p>
+              Si querés probar el envío de una propuesta podés ir a <a href="/encargos">Encargos</a>,
+              y en <a href="#terminos">Términos de uso</a> encontrás el alcance general de la demo.
+            </p>
+          </section>
+        </article>
+      </div>
+    </div>
+  </main>
+</Layout>

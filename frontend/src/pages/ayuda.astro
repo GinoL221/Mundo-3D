@@ -1,0 +1,242 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Ayuda y preguntas frecuentes — Mundo 3D">
+  <main class="ws-page">
+    <header class="ws-page-head">
+      <div class="ws-wrap">
+        <h1 class="ws-page-head__title">Ayuda y preguntas frecuentes</h1>
+        <p class="ws-page-head__lead">
+          Respuestas claras sobre materiales, tiempos de impresión, pedidos simulados y solicitudes
+          de encargo en la tienda.
+        </p>
+
+        <nav class="ws-jump" aria-label="Secciones de ayuda">
+          <a class="ws-jump__link" href="#materiales-guia">Materiales</a>
+          <a class="ws-jump__link" href="#catalogo-y-pedidos">Catálogo y pedidos</a>
+          <a class="ws-jump__link" href="#encargos-y-cuentas">Encargos y cuentas</a>
+        </nav>
+      </div>
+    </header>
+
+    <section
+      class="ws-band ws-anchor"
+      id="materiales-guia"
+      aria-labelledby="materiales-guia-heading"
+    >
+      <div class="ws-wrap">
+        <div class="ws-section-head">
+          <h2 class="ws-section-title" id="materiales-guia-heading">Guía rápida de materiales</h2>
+          <p class="ws-section-note">
+            Cada pieza indica su material, tamaño, terminación y tiempo estimado de producción en su
+            ficha.
+          </p>
+        </div>
+
+        <div class="ws-materials-grid">
+          <article class="ws-material-card ws-material-card--pla">
+            <div class="ws-material-card__head">
+              <svg class="ws-material-card__icon" width="20" height="20" aria-hidden="true">
+                <use href="#i-mat-pla" />
+              </svg>
+              <h3 class="ws-material-card__title">PLA</h3>
+            </div>
+            <p class="ws-material-card__copy">
+              Rígido, liviano y versátil. Ideal para figuras de estante, lámparas, organizadores y
+              soportes de escritorio.
+            </p>
+            <a class="ws-material-card__link" href="/products?material=PLA">Ver piezas en PLA →</a>
+          </article>
+
+          <article class="ws-material-card ws-material-card--resina">
+            <div class="ws-material-card__head">
+              <svg class="ws-material-card__icon" width="20" height="20" aria-hidden="true">
+                <use href="#i-mat-resina" />
+              </svg>
+              <h3 class="ws-material-card__title">Resina</h3>
+            </div>
+            <p class="ws-material-card__copy">
+              Superficie lisa y detalle fino por fotopolimerización SLA. Elegida para bustos,
+              miniaturas y coleccionables.
+            </p>
+            <a class="ws-material-card__link" href="/products?material=Resina"
+              >Ver piezas en Resina →</a
+            >
+          </article>
+
+          <article class="ws-material-card ws-material-card--petg">
+            <div class="ws-material-card__head">
+              <svg class="ws-material-card__icon" width="20" height="20" aria-hidden="true">
+                <use href="#i-mat-petg" />
+              </svg>
+              <h3 class="ws-material-card__title">PETG</h3>
+            </div>
+            <p class="ws-material-card__copy">
+              Mayor resistencia mecánica y mejor comportamiento frente a humedad y temperatura
+              moderada: macetas y piezas utilitarias.
+            </p>
+            <a class="ws-material-card__link" href="/products?material=PETG"
+              >Ver piezas en PETG →</a
+            >
+          </article>
+
+          <article class="ws-material-card ws-material-card--flex">
+            <div class="ws-material-card__head">
+              <svg class="ws-material-card__icon" width="20" height="20" aria-hidden="true">
+                <use href="#i-mat-flex" />
+              </svg>
+              <h3 class="ws-material-card__title">Flex</h3>
+            </div>
+            <p class="ws-material-card__copy">
+              Filamento elástico que se dobla y recupera su forma. Pensado para piezas articuladas,
+              llaveros y accesorios flexibles.
+            </p>
+            <a class="ws-material-card__link" href="/products?material=Flex"
+              >Ver piezas en Flex →</a
+            >
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="ws-band ws-band--mist" aria-label="Preguntas frecuentes">
+      <div class="ws-wrap ws-faq-groups">
+        <section
+          class="ws-anchor"
+          id="catalogo-y-pedidos"
+          aria-labelledby="catalogo-y-pedidos-heading"
+        >
+          <div class="ws-section-head">
+            <h2 class="ws-section-title" id="catalogo-y-pedidos-heading">Catálogo y pedidos</h2>
+          </div>
+
+          <div class="ws-accordion">
+            <details class="ws-accordion__item" open>
+              <summary class="ws-accordion__summary">
+                ¿Necesito crear una cuenta para ver el catálogo?
+              </summary>
+              <div class="ws-accordion__body">
+                <p>
+                  No. Podés recorrer todo el <a href="/products">catálogo disponible</a>, filtrar
+                  por categoría, franquicia, material o precio, consultar la ficha técnica de cada
+                  pieza y armar tu carrito local sin registrarte.
+                </p>
+              </div>
+            </details>
+
+            <details class="ws-accordion__item">
+              <summary class="ws-accordion__summary">
+                ¿Los pedidos son compras reales? ¿Hay cobro o envío?
+              </summary>
+              <div class="ws-accordion__body">
+                <p>
+                  No. Mundo 3D es una demo interactiva: los precios son datos de prueba, los pedidos
+                  son simulados y no se procesa ningún cobro ni envío comercial.
+                </p>
+              </div>
+            </details>
+
+            <details class="ws-accordion__item">
+              <summary class="ws-accordion__summary">
+                ¿Dónde consulto los pedidos que creé?
+              </summary>
+              <div class="ws-accordion__body">
+                <p>
+                  Después de iniciar sesión como Comprador y confirmar un pedido simulado, podés
+                  revisar su estado e historial en <a href="/orders">Mis pedidos</a>.
+                </p>
+              </div>
+            </details>
+
+            <details class="ws-accordion__item">
+              <summary class="ws-accordion__summary">
+                ¿Cómo se definen la terminación y el tiempo de producción?
+              </summary>
+              <div class="ws-accordion__body">
+                <p>
+                  El tiempo estimado depende del volumen de la pieza, el material elegido (FDM en
+                  filamento o resina SLA) y el trabajo posterior de taller: retiro de soportes,
+                  lijado y acabado (mate, seda, barniz o pintado a mano).
+                </p>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <section
+          class="ws-anchor"
+          id="encargos-y-cuentas"
+          aria-labelledby="encargos-y-cuentas-heading"
+        >
+          <div class="ws-section-head">
+            <h2 class="ws-section-title" id="encargos-y-cuentas-heading">Encargos y cuentas</h2>
+          </div>
+
+          <div class="ws-accordion">
+            <details class="ws-accordion__item">
+              <summary class="ws-accordion__summary">
+                ¿Cómo envío una solicitud de encargo a medida?
+              </summary>
+              <div class="ws-accordion__body">
+                <p>
+                  Desde <a href="/encargos">Encargos</a>, sin crear cuenta: dejás tu nombre, correo,
+                  la descripción de tu idea y, si querés, una pieza del catálogo como referencia.
+                  Usá datos ficticios al probar.
+                </p>
+              </div>
+            </details>
+
+            <details class="ws-accordion__item">
+              <summary class="ws-accordion__summary">
+                ¿Enviar una idea genera presupuesto o correo automático?
+              </summary>
+              <div class="ws-accordion__body">
+                <p>
+                  No. La solicitud queda guardada para revisión interna del equipo del taller y se
+                  elimina automáticamente a los 30 días. No implica cotización, pedido ni respuesta
+                  por email. Podés leer los detalles en{' '}
+                  <a href="/legal#privacidad">Política de privacidad</a>.
+                </p>
+              </div>
+            </details>
+
+            <details class="ws-accordion__item">
+              <summary class="ws-accordion__summary">
+                ¿Qué diferencia hay entre una cuenta de comprador y una del taller?
+              </summary>
+              <div class="ws-accordion__body">
+                <p>
+                  Las cuentas de comprador arman carrito, crean pedidos simulados y siguen sus
+                  encargos propios. Las cuentas operativas del taller administran stock, piezas y
+                  solicitudes recibidas, y no realizan compras.
+                </p>
+                <p>
+                  Si querés revisar el detalle técnico de roles, permisos y arquitectura, consultá{' '}
+                  <a href="/proyecto">Sobre el proyecto</a>.
+                </p>
+              </div>
+            </details>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section class="ws-band ws-band--tight" aria-label="Siguientes pasos">
+      <div class="ws-wrap">
+        <div class="ws-cta-strip">
+          <div class="ws-cta-strip__copy">
+            <h2 class="ws-cta-strip__title">¿No encontraste la pieza que buscabas?</h2>
+            <p class="ws-cta-strip__text">
+              Recorré el catálogo por material o envianos tu idea en la página de encargos.
+            </p>
+          </div>
+          <div class="ws-cta-strip__actions">
+            <a class="ui-btn ui-btn--primary" href="/encargos">Pedir un encargo</a>
+            <a class="ui-btn ui-btn--secondary" href="/products">Ver el catálogo</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</Layout>

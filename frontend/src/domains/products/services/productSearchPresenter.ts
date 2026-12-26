@@ -21,6 +21,10 @@ function buildHref(criteria: ProductSearchCriteria, page: number): string {
   if (trimmedSearch) params.set('search', trimmedSearch);
   if (criteria.idCategory !== undefined) params.set('idCategory', String(criteria.idCategory));
   if (criteria.idFranchise !== undefined) params.set('idFranchise', String(criteria.idFranchise));
+  if (criteria.material?.trim()) params.set('material', criteria.material.trim());
+  if (criteria.maxPrice !== undefined && Number.isFinite(criteria.maxPrice)) {
+    params.set('maxPrice', String(criteria.maxPrice));
+  }
   params.set('page', String(page));
   return `/products?${params.toString()}`;
 }
