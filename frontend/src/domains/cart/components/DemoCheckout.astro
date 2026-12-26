@@ -313,7 +313,7 @@
   form?.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (busy) return;
-    const choices = readChoices();
+    const choices = getUnresolvedDemoChoices() ?? readChoices();
     busy = true;
     setHidden('demo-error', true);
     render();
