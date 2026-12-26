@@ -4,19 +4,17 @@ import '../styles/components/profile.css';
 ---
 
 <Layout title="Mi perfil — Mundo 3D">
-  <main>
-    <div class="profile-shell">
-      <header class="ui-page-head">
-        <div class="ui-page-head__main">
-          <div class="ui-page-head__title-row">
-            <h1 class="ui-page-head__title">Mi perfil</h1>
-          </div>
-          <p class="ui-page-head__scope">
-            Información de tu cuenta, rol activo y accesos disponibles en Mundo 3D.
-          </p>
-        </div>
-      </header>
+  <main class="ws-page profile-page" aria-labelledby="profile-title">
+    <header class="ws-page-head">
+      <div class="ws-wrap">
+        <h1 class="ws-page-head__title" id="profile-title">Mi perfil</h1>
+        <p class="ws-page-head__lead">
+          Información de tu cuenta, rol activo y accesos disponibles en Mundo 3D.
+        </p>
+      </div>
+    </header>
 
+    <div class="ws-wrap profile-shell">
       <div id="profile-loading" class="ui-state" aria-busy="true">
         <p class="ui-state__title">Cargando tu perfil</p>
         <p class="ui-state__text">Consultando los datos de tu cuenta y el rol de tu sesión.</p>
@@ -88,61 +86,59 @@ import '../styles/components/profile.css';
           </div>
         </div>
 
-        <article class="profile-card">
-          <header class="profile-card__identity">
-            <img
-              id="profile-avatar"
-              class="profile-card__avatar"
-              src="/img/users/default-avatar.png"
-              alt=""
-              width="72"
-              height="72"
-            />
-            <div class="profile-card__heading">
-              <h2 id="profile-full-name" class="profile-card__name"></h2>
-              <span id="profile-role-badge" class="ui-badge ui-badge--user"></span>
-            </div>
-          </header>
+        <div class="profile-identity">
+          <img
+            id="profile-avatar"
+            class="profile-identity__avatar"
+            src="/img/users/default-avatar.png"
+            alt=""
+            width="72"
+            height="72"
+          />
+          <div class="profile-identity__heading">
+            <h2 id="profile-full-name" class="profile-identity__name"></h2>
+            <span id="profile-role-badge" class="ui-badge ui-badge--user"></span>
+          </div>
+        </div>
 
-          <div class="profile-card__body">
-            <div class="profile-section">
-              <h3 class="profile-section__title">Datos de la cuenta</h3>
-              <dl class="profile-details">
-                <div class="profile-details__row">
-                  <dt>Nombre</dt>
-                  <dd id="profile-detail-name"></dd>
-                </div>
-                <div class="profile-details__row">
-                  <dt>Correo electrónico</dt>
-                  <dd id="profile-detail-email"></dd>
-                </div>
-                <div class="profile-details__row">
-                  <dt>Rol activo</dt>
-                  <dd id="profile-detail-role"></dd>
-                </div>
-                <div class="profile-details__row">
-                  <dt>Tipo de cuenta</dt>
-                  <dd id="profile-detail-kind"></dd>
-                </div>
-              </dl>
-            </div>
+        <div class="profile-actions">
+          <h3 class="profile-section__title">Accesos rápidos</h3>
+          <nav aria-label="Accesos rápidos de tu cuenta">
+            <ul id="profile-shortcuts" class="profile-shortcuts" role="list"></ul>
+          </nav>
+        </div>
 
-            <div class="profile-section">
-              <h3 class="profile-section__title">Alcance de tu rol</h3>
-              <p id="profile-scope-summary" class="profile-scope-summary"></p>
-              <p class="profile-readonly-note">
-                Vista de solo lectura. La edición de perfil todavía no está habilitada.
-              </p>
-            </div>
+        <div class="profile-record">
+          <div class="profile-section">
+            <h3 class="profile-section__title">Datos de la cuenta</h3>
+            <dl class="profile-details">
+              <div class="profile-details__row">
+                <dt>Nombre</dt>
+                <dd id="profile-detail-name"></dd>
+              </div>
+              <div class="profile-details__row">
+                <dt>Correo electrónico</dt>
+                <dd id="profile-detail-email"></dd>
+              </div>
+              <div class="profile-details__row">
+                <dt>Rol activo</dt>
+                <dd id="profile-detail-role"></dd>
+              </div>
+              <div class="profile-details__row">
+                <dt>Tipo de cuenta</dt>
+                <dd id="profile-detail-kind"></dd>
+              </div>
+            </dl>
           </div>
 
-          <footer class="profile-card__footer">
-            <h3 class="profile-section__title">Accesos rápidos</h3>
-            <nav aria-label="Accesos rápidos de tu cuenta">
-              <ul id="profile-shortcuts" class="profile-shortcuts"></ul>
-            </nav>
-          </footer>
-        </article>
+          <div class="profile-section">
+            <h3 class="profile-section__title">Alcance de tu rol</h3>
+            <p id="profile-scope-summary" class="profile-scope-summary"></p>
+            <p class="profile-readonly-note">
+              Vista de solo lectura. La edición de perfil todavía no está habilitada.
+            </p>
+          </div>
+        </div>
       </div>
     </div>
   </main>

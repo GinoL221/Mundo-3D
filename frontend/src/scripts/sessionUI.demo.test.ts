@@ -89,7 +89,18 @@ function createFakeDom(initialCookie = '') {
 
   vi.stubGlobal('document', doc);
   vi.stubGlobal('window', win);
-  return { doc, win, guestEl, userEl, adminEl, adminStrictEl, buyerEl, greeting, logoutBtn };
+  return {
+    doc,
+    win,
+    guestEl,
+    userEl,
+    adminEl,
+    adminStrictEl,
+    buyerEl,
+    greeting,
+    avatar,
+    logoutBtn,
+  };
 }
 
 describe('Demo shell integration (sessionUI + m3d_demo_cart)', () => {
@@ -179,6 +190,49 @@ describe('Demo shell integration (sessionUI + m3d_demo_cart)', () => {
     expect(adminStrictEl.style.display).toBe('block');
     expect(buyerEl.style.display).toBe('none');
     expect(greeting.textContent).toBe('Cuenta demo');
+    cleanup();
+  });
+
+  it('shows one portrait per demo role, and the default until the role is hydrated', () => {
+    const session = createMemoryStorage();
+    vi.stubGlobal('sessionStorage', session);
+    const { doc, win, avatar } = createFakeDom(`${DEMO_CSRF_COOKIE_NAME}=demo.sig`);
+
+    const cleanup = initializeSessionUI(doc, win);
+    expect(avatar.src).toBe('/img/users/default-avatar.png');
+
+    for (const [role, portrait] of [
+      ['USER', '/img/users/demo-buyer.webp'],
+      ['STAFF', '/img/users/demo-staff.webp'],
+      ['ADMIN', '/img/users/demo-admin.webp'],
+    ]) {
+      session.setItem(
+        DEMO_STORAGE_KEY,
+        JSON.stringify({
+          active: true,
+          role,
+          user: { idUser: 1, firstName: 'Demo', lastName: role, email: '' },
+          lease: {},
+        }),
+      );
+      win.dispatchEvent(new Event('demo-session-changed'));
+      expect(avatar.src).toBe(portrait);
+    }
+    cleanup();
+  });
+
+  it.each([
+    ['', '/img/users/default-avatar.png'],
+    ['custom.png', '/img/users/custom.png'],
+  ])('keeps the normal account avatar for image "%s"', (image, expected) => {
+    vi.stubGlobal('sessionStorage', createMemoryStorage());
+    const cookie = encodeURIComponent(JSON.stringify({ firstName: 'Ana', image, idRole: 2 }));
+    const { doc, win, avatar } = createFakeDom(`m3d_user=${cookie}`);
+    avatar.src = '/img/users/demo-buyer.webp';
+
+    const cleanup = initializeSessionUI(doc, win);
+
+    expect(avatar.src).toBe(expected);
     cleanup();
   });
 

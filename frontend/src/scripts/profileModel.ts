@@ -1,5 +1,6 @@
 import { Role, type User } from '../domains/auth/adapters/auth.adapter';
 import { resolveImageUrl } from '../lib/imageUrl';
+import { demoPortraitForRole } from './demoAvatar';
 
 export const DEFAULT_AVATAR_URL = '/img/users/default-avatar.png';
 
@@ -28,7 +29,7 @@ const SHOPPER_SHORTCUTS: ProfileShortcut[] = [
   { href: '/orders', label: 'Mis pedidos', variant: 'primary' },
   { href: '/my-commissions', label: 'Mis encargos', variant: 'secondary' },
   { href: '/', label: 'Explorar catálogo', variant: 'secondary' },
-  { href: '/help#encargos', label: 'Pedir un encargo', variant: 'secondary' },
+  { href: '/encargos', label: 'Pedir un encargo', variant: 'secondary' },
 ];
 
 const WORKSHOP_SHORTCUTS: ProfileShortcut[] = [
@@ -46,7 +47,8 @@ const ADMIN_SHORTCUTS: ProfileShortcut[] = [
 export function buildProfilePresentation(user: User, isDemo: boolean): ProfilePresentation {
   const combinedName = `${user.firstName} ${user.lastName}`.trim();
   const fullName = combinedName || user.email;
-  const avatarSrc = resolveImageUrl(user.image, 'users') || DEFAULT_AVATAR_URL;
+  const demoPortrait = isDemo ? demoPortraitForRole(user.idRole) : undefined;
+  const avatarSrc = resolveImageUrl(user.image, 'users') || demoPortrait || DEFAULT_AVATAR_URL;
   const demoNote = isDemo ? DEMO_NOTE_TEXT : null;
 
   if (user.idRole === Role.ADMIN) {

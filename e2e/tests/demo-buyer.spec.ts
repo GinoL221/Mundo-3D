@@ -281,7 +281,14 @@ test('handles 503 DEMO_SANDBOX_BUSY and 401 lease expiry honestly on mobile with
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   expect(overflow).toBe(false);
 
-  await page.locator('#demo-notice-retry').click();
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.waitForResponse(
+      (r) => r.url().includes('/api/demo/session') && r.request().method() === 'POST',
+    ),
+    page.locator('#demo-notice-retry').click(),
+  ]);
+  await page.waitForLoadState('networkidle');
   await expect(page.locator('#demo-session-bar')).toBeVisible();
 
   expired = true;

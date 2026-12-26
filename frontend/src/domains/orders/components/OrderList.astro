@@ -111,37 +111,44 @@
 
   <div id="my-orders-content" class="order-list__container" hidden>
     <div class="ui-table-wrap orders-table-wrap">
-      <table class="ui-table orders-table">
-        <thead>
-          <tr>
-            <th scope="col" class="ui-table__num orders-col-num orders-col-id">Pedido</th>
-            <th scope="col">Estado</th>
-            <th scope="col">Fecha</th>
-            <th scope="col" class="ui-table__num orders-col-num">Total</th>
-            <th scope="col" class="orders-col-action"><span class="sr-only">Acciones</span></th>
+      <table class="ui-table orders-table" role="table">
+        <caption class="sr-only">Historial de pedidos</caption>
+        <thead class="sr-only" role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader">Pedido</th>
+            <th scope="col" role="columnheader">Estado</th>
+            <th scope="col" role="columnheader">Fecha</th>
+            <th scope="col" role="columnheader">Total</th>
+            <th scope="col" role="columnheader"><span class="sr-only">Acciones</span></th>
           </tr>
         </thead>
-        <tbody id="my-orders-body"></tbody>
+        <tbody id="my-orders-body" role="rowgroup"></tbody>
       </table>
     </div>
 
     <nav class="order-list__pagination" aria-label="Paginación de pedidos">
-      <a id="my-orders-prev" class="ui-btn ui-btn--secondary ui-btn--sm" href="#" hidden>&laquo; Anterior</a>
+      <a id="my-orders-prev" class="ui-btn ui-btn--secondary ui-btn--sm" href="#" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+        Anterior
+      </a>
       <span id="my-orders-page-label" class="orders-tabular"></span>
-      <a id="my-orders-next" class="ui-btn ui-btn--secondary ui-btn--sm" href="#" hidden>Siguiente &raquo;</a>
+      <a id="my-orders-next" class="ui-btn ui-btn--secondary ui-btn--sm" href="#" hidden>
+        Siguiente
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+      </a>
     </nav>
   </div>
 </section>
 
 <template id="my-orders-row-template">
-  <tr>
-    <td class="order-row-id ui-table__num orders-col-num" data-label="Pedido"></td>
-    <td class="order-row-status" data-label="Estado">
+  <tr role="row">
+    <td class="order-row-id ui-table__num" data-label="Pedido" role="cell"></td>
+    <td class="order-row-status" data-label="Estado" role="cell">
       <span class="ui-badge ui-badge--neutral order-row-status-badge"></span>
     </td>
-    <td class="order-row-created-at ui-table__num" data-label="Fecha"></td>
-    <td class="order-row-total ui-table__num orders-col-num" data-label="Total"></td>
-    <td class="order-row-action">
+    <td class="order-row-created-at ui-table__num" data-label="Fecha" role="cell"></td>
+    <td class="order-row-total ui-table__num" data-label="Total" role="cell"></td>
+    <td class="order-row-action" role="cell">
       <a class="order-row-link ui-btn ui-btn--secondary ui-btn--sm">Ver detalle</a>
     </td>
   </tr>

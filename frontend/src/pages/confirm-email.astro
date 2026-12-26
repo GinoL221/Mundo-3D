@@ -5,13 +5,28 @@ import EmailConfirmationForm from '../domains/auth/components/EmailConfirmationF
 
 <Layout title="Confirmá tu correo - Mundo 3D">
   <main class="auth-page" data-auth-route="confirm-email">
-    <header class="auth-page__header">
-      <h1>Confirmá tu correo electrónico</h1>
-      <p>Este paso se completa solo cuando elegís confirmarlo.</p>
-    </header>
+    <div class="auth-page__layout">
+      <header class="auth-page__header">
+        <h1>Confirmá tu correo electrónico</h1>
+        <p>Este paso se completa solo cuando elegís confirmarlo.</p>
+      </header>
 
-    <div class="auth-page__body auth-page__body--narrow">
-      <EmailConfirmationForm />
+      <div class="auth-page__body auth-page__body--narrow">
+        <EmailConfirmationForm />
+      </div>
+
+      <aside class="auth-page__notes" aria-label="Ayuda con el enlace">
+        <ul>
+          <li>
+            <strong>¿No encontrás el correo?</strong>
+            <span>Revisá la carpeta de spam o correo no deseado.</span>
+          </li>
+          <li>
+            <strong>¿El enlace no funciona?</strong>
+            <span>Pedí uno nuevo desde el formulario de esta página.</span>
+          </li>
+        </ul>
+      </aside>
     </div>
   </main>
 </Layout>

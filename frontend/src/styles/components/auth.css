@@ -1,55 +1,131 @@
+/* Account access — a graphite workshop rail beside the task, on solid grounds. */
+
 .auth-page {
-  width: min(100%, var(--sys-frame-max));
-  margin: 0 auto;
-  padding-block: var(--space-xl) var(--space-2xl);
+  padding: 0;
   color: var(--fg);
 }
 
+.auth-page [hidden] {
+  display: none;
+}
+
+.auth-page__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--surface-subtle);
+}
+
 .auth-page__header {
-  width: min(100%, 560px);
-  margin: 0 auto var(--space-xl);
-  text-align: center;
+  color-scheme: dark;
+  padding: var(--space-lg) var(--sys-frame-gutter);
+  background: var(--workshop-cover);
+  color: var(--workshop-on-dark);
 }
 
 .auth-page__header h1 {
-  margin-bottom: var(--space-sm);
-  font-size: clamp(var(--text-h1), 4vw, var(--sys-text-display));
-  letter-spacing: -0.02em;
-  text-wrap: balance;
+  margin: 0 0 var(--space-sm);
+  color: var(--workshop-on-dark);
+  font-size: clamp(2rem, 1.4rem + 2.4vw, 3.125rem);
+  font-weight: 900;
+  line-height: 1.06;
+  letter-spacing: -0.025em;
 }
 
 .auth-page__header p {
+  max-width: 44ch;
   margin: 0;
-  color: var(--sys-text-muted);
+  color: var(--workshop-on-dark-muted);
+  line-height: 1.55;
   text-wrap: pretty;
 }
 
 .auth-page__body {
-  width: min(100%, 560px);
-  margin: 0 auto;
+  width: min(100%, 680px);
+  min-width: 0;
+  margin-inline: auto;
+  padding: var(--space-lg) var(--space-md);
 }
 
 .auth-page__body--narrow {
-  width: min(100%, 480px);
+  width: min(100%, 520px);
 }
 
-.auth-page__panel {
+.auth-page__notes {
+  padding: var(--space-lg) var(--sys-frame-gutter) var(--space-2xl);
+  border-top: 1px solid var(--border);
+}
+
+.auth-page__notes ul {
+  display: grid;
+  max-width: 44ch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.auth-page__notes li {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block: var(--space-md);
+}
+
+.auth-page__notes li + li {
+  border-top: 1px solid var(--border);
+}
+
+.auth-page__notes span {
+  color: var(--sys-text-muted);
+  font-size: var(--text-small);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+/* One white sheet per task; sections inside it are flat, never nested cards. */
+.auth-page__panel,
+.auth-page #register-form {
   min-width: 0;
   padding: var(--space-xl);
   border: 1px solid var(--border);
   border-radius: var(--radius-surface);
   background: var(--surface);
+}
+
+.auth-page__panel {
   display: grid;
   gap: var(--space-lg);
 }
 
+.auth-page .ui-fieldset {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.auth-page .ui-fieldset + .ui-fieldset {
+  padding-top: var(--space-lg);
+  border-top: 1px solid var(--border);
+}
+
+/* Floating the legend keeps it below the section divider instead of astride it. */
+.auth-page .ui-fieldset__legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.auth-page .ui-input {
+  min-block-size: 48px;
+  font-size: 1rem;
+}
+
 .auth-page__panel-title {
   margin: 0;
-  font-family: var(--font-heading);
-  font-size: 1.125rem;
-  font-weight: 600;
+  font-size: 1.25rem;
+  font-weight: 700;
   line-height: 1.3;
-  color: var(--fg);
 }
 
 .auth-page__panel-lead {
@@ -76,6 +152,14 @@
 
 .auth-page__submit {
   width: 100%;
+  min-block-size: 48px;
+}
+
+.auth-page__demo {
+  justify-self: center;
+  color: var(--link-text);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 .auth-page__footer {
@@ -84,12 +168,13 @@
   border-top: 1px solid var(--border);
   color: var(--sys-text-muted);
   font-size: var(--text-small);
-  text-align: left;
 }
 
 .auth-page__link {
+  display: inline-block;
+  padding-block: var(--space-sm);
   color: var(--link-text);
-  font-weight: 600;
+  font-weight: 700;
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
@@ -100,17 +185,116 @@
   border-radius: 2px;
 }
 
+/* Login: the form leads; workshop art replaces the graphite rail on wide screens. */
+.auth-page__login-title {
+  margin: 0;
+  font-size: clamp(2rem, 1.5rem + 1.6vw, 2.5rem);
+  font-weight: 900;
+  line-height: 1.06;
+  letter-spacing: -0.025em;
+}
+
+.auth-page__art {
+  display: none;
+}
+
 @media (max-width: 639px) {
-  .auth-page {
-    padding-block: var(--space-lg) var(--space-xl);
+  .auth-page__panel,
+  .auth-page #register-form {
+    padding: var(--space-lg) var(--space-md);
+  }
+}
+
+/* The graphite rail takes the left column; the task stays beside its heading. */
+@media (min-width: 1024px) {
+  .auth-page__layout {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    grid-template-rows: auto 1fr;
+    min-height: 40rem;
+  }
+
+  .auth-page__header,
+  .auth-page__notes {
+    grid-column: 1;
+    padding-inline: max(var(--sys-frame-gutter), (100vw - var(--sys-frame-max)) / 2)
+      var(--space-2xl);
   }
 
   .auth-page__header {
-    margin-bottom: var(--space-lg);
+    padding-top: var(--space-2xl);
   }
 
-  .auth-page__panel {
+  .auth-page__notes {
+    color-scheme: dark;
+    padding-top: var(--space-lg);
+    border-top: 0;
+    background: var(--workshop-cover);
+    color: var(--workshop-on-dark);
+  }
+
+  .auth-page__notes li + li,
+  .auth-page__notes li:first-child {
+    border-top: 1px solid var(--workshop-graphite-line);
+  }
+
+  .auth-page__notes span {
+    color: var(--workshop-on-dark-muted);
+  }
+
+  .auth-page__body {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: start;
+    padding: var(--space-2xl) var(--space-xl);
+  }
+
+  /* Login splits the full viewport in halves, past the shared 1440px cap on main. */
+  .auth-page[data-auth-route='login'] {
+    max-width: none;
+  }
+
+  [data-auth-route='login'] .auth-page__layout {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto;
+    align-items: center;
+    min-height: clamp(40rem, 49vw, 54rem);
+  }
+
+  [data-auth-route='login'] .auth-page__body {
+    grid-row: 1;
+    align-self: center;
+  }
+
+  [data-auth-route='login'] .auth-page__art {
+    display: block;
+    position: relative;
+    grid-column: 1;
+    grid-row: 1;
+    place-self: stretch;
+  }
+
+  /*
+   * The paper is pushed to white so multiply leaves only the drawing on the page.
+   * The mask feathers the lines that run off the artwork. Keep blend, filter and
+   * mask on the image: on a wrapper they would isolate it from the page ground.
+   */
+  .auth-page__art img {
+    position: absolute;
+    inset: 0;
     width: 100%;
-    padding: var(--space-lg) var(--space-md);
+    height: 100%;
+    object-fit: cover;
+    filter: brightness(1.1) contrast(1.15);
+    mix-blend-mode: multiply;
+    mask-image:
+      linear-gradient(to right, transparent, #000 6%, #000 94%, transparent),
+      linear-gradient(to bottom, transparent, #000 7%, #000 93%, transparent);
+    mask-composite: intersect;
+  }
+
+  /* Dark: the white paper inverts to black, which screen drops; hue-rotate keeps the blue. */
+  [data-theme='dark'] .auth-page__art img {
+    filter: brightness(1.1) contrast(1.15) invert(1) hue-rotate(180deg);
+    mix-blend-mode: screen;
   }
 }

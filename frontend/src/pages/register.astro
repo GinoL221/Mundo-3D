@@ -5,13 +5,32 @@ import { RegisterForm } from '../domains/auth';
 
 <Layout title="Registro - Mundo 3D">
   <main class="auth-page" data-auth-route="register">
-    <header class="auth-page__header">
-      <h1>Creá tu cuenta</h1>
-      <p>Guardá tu selección y consultá tus pedidos cuando vuelvas.</p>
-    </header>
+    <div class="auth-page__layout">
+      <header class="auth-page__header">
+        <h1>Creá tu cuenta</h1>
+        <p>Guardá tu selección y consultá tus pedidos cuando vuelvas.</p>
+      </header>
 
-    <div class="auth-page__body">
-      <RegisterForm />
+      <div class="auth-page__body">
+        <RegisterForm />
+      </div>
+
+      <aside class="auth-page__notes" aria-label="Antes de registrarte">
+        <ul>
+          <li>
+            <strong>Lo justo y necesario</strong>
+            <span>Nombre, apellido, correo y contraseña. La imagen de perfil es opcional.</span>
+          </li>
+          <li>
+            <strong>Tu carrito te sigue</strong>
+            <span>Lo que agregaste como visitante se suma al carrito de tu cuenta.</span>
+          </li>
+          <li>
+            <strong>Compra simulada</strong>
+            <span>No se cobra dinero ni se envían productos.</span>
+          </li>
+        </ul>
+      </aside>
     </div>
   </main>
 </Layout>

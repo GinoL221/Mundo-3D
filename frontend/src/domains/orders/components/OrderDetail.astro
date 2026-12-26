@@ -91,35 +91,37 @@
       <div class="order-detail__status-wrap">
         <span id="order-status" class="ui-badge ui-badge--neutral"></span>
       </div>
+      <p class="order-detail__total">
+        <span>Total</span>
+        <strong id="order-total" class="orders-tabular"></strong>
+      </p>
     </section>
 
     <div class="ui-table-wrap orders-table-wrap">
-      <table class="ui-table orders-table order-detail__items">
-        <thead>
-          <tr>
-            <th scope="col">Pieza</th>
-            <th scope="col" class="ui-table__num orders-col-num">Cantidad</th>
-            <th scope="col" class="ui-table__num orders-col-num">Precio unitario</th>
-            <th scope="col" class="ui-table__num orders-col-num">Subtotal</th>
+      <table class="ui-table orders-table order-detail__items" role="table">
+        <caption class="sr-only">Piezas del pedido</caption>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader">Pieza</th>
+            <th scope="col" class="ui-table__num orders-col-num" role="columnheader">Cantidad</th>
+            <th scope="col" class="ui-table__num orders-col-num" role="columnheader">
+              Precio unitario
+            </th>
+            <th scope="col" class="ui-table__num orders-col-num" role="columnheader">Subtotal</th>
           </tr>
         </thead>
-        <tbody id="order-items-body"></tbody>
+        <tbody id="order-items-body" role="rowgroup"></tbody>
       </table>
-    </div>
-
-    <div class="order-detail__total">
-      <span>Total</span>
-      <strong id="order-total" class="orders-tabular"></strong>
     </div>
   </div>
 </section>
 
 <template id="order-item-row-template">
-  <tr>
-    <td class="order-item-name" data-label="Pieza"></td>
-    <td class="order-item-qty ui-table__num orders-col-num" data-label="Cantidad"></td>
-    <td class="order-item-price ui-table__num orders-col-num" data-label="Precio unitario"></td>
-    <td class="order-item-subtotal ui-table__num orders-col-num" data-label="Subtotal"></td>
+  <tr role="row">
+    <td role="cell" class="order-item-name" data-label="Pieza"></td>
+    <td role="cell" class="order-item-qty ui-table__num orders-col-num" data-label="Cantidad"></td>
+    <td role="cell" class="order-item-price ui-table__num orders-col-num" data-label="Precio unitario"></td>
+    <td role="cell" class="order-item-subtotal ui-table__num orders-col-num" data-label="Subtotal"></td>
   </tr>
 </template>
 

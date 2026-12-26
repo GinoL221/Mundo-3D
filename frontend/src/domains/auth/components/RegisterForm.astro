@@ -16,6 +16,7 @@
     <div class="ui-form-row ui-form-row--2">
       <div class="ui-field">
         <label class="ui-label" for="firstName">Nombre</label>
+        <p id="firstName-help" class="ui-help">Entre 2 y 10 caracteres.</p>
         <input
           type="text"
           id="firstName"
@@ -27,12 +28,12 @@
           aria-describedby="firstName-help"
           required
         />
-        <p id="firstName-help" class="ui-help">Entre 2 y 10 caracteres.</p>
         <p id="firstName-error" class="ui-error" hidden></p>
       </div>
 
       <div class="ui-field">
         <label class="ui-label" for="lastName">Apellido</label>
+        <p id="lastName-help" class="ui-help">Entre 2 y 10 caracteres.</p>
         <input
           type="text"
           id="lastName"
@@ -44,7 +45,6 @@
           aria-describedby="lastName-help"
           required
         />
-        <p id="lastName-help" class="ui-help">Entre 2 y 10 caracteres.</p>
         <p id="lastName-error" class="ui-error" hidden></p>
       </div>
     </div>
@@ -56,7 +56,8 @@
         id="email"
         name="email"
         class="ui-input"
-        autocomplete="email"
+        autocomplete="username"
+        spellcheck="false"
         required
       />
       <p id="email-error" class="ui-error" hidden></p>
@@ -68,38 +69,6 @@
 
     <div class="ui-field">
       <label class="ui-label" for="password">Contraseña</label>
-      <div class="ui-input-group ui-input-group--field">
-        <input
-          type="password"
-          id="password"
-          name="password"
-          minlength="8"
-          maxlength="32"
-          class="ui-input"
-          autocomplete="new-password"
-          aria-describedby="password-strength-checks"
-          required
-        />
-        <button
-          type="button"
-          class="ui-btn ui-btn--ghost ui-btn--icon"
-          data-password-toggle
-          aria-pressed="false"
-          aria-controls="password"
-          aria-label="Mostrar contraseña"
-        >
-          <svg data-icon="show" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
-            <circle cx="12" cy="12" r="3" />
-          </svg>
-          <svg data-icon="hide" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-6.5 0-10-8-10-8a18.45 18.45 0 0 1 5.06-5.94" />
-            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19" />
-            <line x1="2" y1="2" x2="22" y2="22" />
-          </svg>
-        </button>
-      </div>
-      <p id="password-error" class="ui-error" hidden></p>
       <ul class="ui-checklist" id="password-strength-checks" aria-live="polite">
         <li class="ui-checklist__item" id="check-length">
           <svg class="ui-checklist__icon" data-check-pending viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -138,6 +107,38 @@
           <span>Al menos 1 carácter especial</span>
         </li>
       </ul>
+      <div class="ui-input-group ui-input-group--field">
+        <input
+          type="password"
+          id="password"
+          name="password"
+          minlength="8"
+          maxlength="32"
+          class="ui-input"
+          autocomplete="new-password"
+          aria-describedby="password-strength-checks"
+          required
+        />
+        <button
+          type="button"
+          class="ui-btn ui-btn--ghost ui-btn--icon"
+          data-password-toggle
+          aria-pressed="false"
+          aria-controls="password"
+          aria-label="Mostrar contraseña"
+        >
+          <svg data-icon="show" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+          <svg data-icon="hide" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-6.5 0-10-8-10-8a18.45 18.45 0 0 1 5.06-5.94" />
+            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19" />
+            <line x1="2" y1="2" x2="22" y2="22" />
+          </svg>
+        </button>
+      </div>
+      <p id="password-error" class="ui-error" hidden></p>
     </div>
 
     <div class="ui-field">
