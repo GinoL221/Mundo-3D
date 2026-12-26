@@ -244,8 +244,13 @@ export async function demoCheckout(selected: DemoCheckoutChoices): Promise<DemoC
 
   if (res.status >= 500) return unresolved();
   if (!res.ok) {
-    if (!INCONCLUSIVE_STATUSES.includes(res.status)) clearCheckoutAttempt();
-    return rejection(res);
+    if (!INCONCLUSIVE_STATUSES.includes(res.status)) {
+      clearCheckoutAttempt();
+      return rejection(res);
+    }
+    // The attempt is retained, and its order may already be committed.
+    const result = await rejection(res);
+    return result.ok ? result : { ...result, unresolved: true };
   }
 
   let order: unknown;

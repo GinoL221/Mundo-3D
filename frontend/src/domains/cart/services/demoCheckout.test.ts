@@ -139,6 +139,42 @@ describe('demoCheckout', () => {
     expect(getUnresolvedDemoChoices()).toBeNull();
   });
 
+  it.each([401, 403, 408, 425, 429])(
+    'stays unresolved when a lost response is followed by %i',
+    async (status) => {
+      fetchMock.mockRejectedValueOnce(new Error('down'));
+      fetchMock.mockResolvedValueOnce(jsonResponse(status, { error: 'Esperá' }));
+      // A 401 makes authFetch try a session refresh, which fails here.
+      if (status === 401) fetchMock.mockResolvedValueOnce(jsonResponse(401, {}));
+      fetchMock.mockResolvedValueOnce(jsonResponse(201, ORDER));
+      const changed: DemoCheckoutChoices = { delivery: 'pickup', method: 'transfer' };
+
+      await demoCheckout(CHOICES);
+      expect(await demoCheckout(changed)).toEqual({
+        ok: false,
+        unresolved: true,
+        message:
+          status === 401
+            ? 'Tu sesión demo venció. Iniciá una nueva demo para finalizar la compra.'
+            : 'Esperá',
+      });
+      expect(cartItems.get()).toEqual(CART);
+      // The failed refresh expired the demo cookie; the attempt returns with it.
+      document.cookie = 'm3d_demo_csrf=demo.sig';
+      expect(getUnresolvedDemoChoices()).toEqual(CHOICES);
+      await demoCheckout(changed);
+
+      const [first, ...retries] = fetchMock.mock.calls
+        .filter(([url]) => String(url).endsWith('/checkout'))
+        .map((call) => call[1]);
+      expect(retries).toHaveLength(2);
+      for (const retry of retries) {
+        expect(retry.headers['Idempotency-Key']).toBe(first.headers['Idempotency-Key']);
+        expect(retry.body).toBe(first.body);
+      }
+    },
+  );
+
   it('keeps the cart and starts a new attempt after a definitive rejection', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(409, { error: 'Sin stock' }));
     fetchMock.mockResolvedValueOnce(jsonResponse(201, ORDER));
