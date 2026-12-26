@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { applyClientCatalogFilters } from './product.search.service';
 import {
   formatCatalogPrice,
   formatProductCardAriaLabel,
@@ -109,5 +110,47 @@ describe('formatProductCardAriaLabel', () => {
       'Goku Super Saiyan — $ 1.500',
     );
     expect(formatProductCardAriaLabel('Llavero Mario', 850.5)).toBe('Llavero Mario — $ 850,50');
+  });
+});
+
+describe('applyClientCatalogFilters and extended pagination hrefs', () => {
+  it('filters by canonical material and maxPrice and preserves both in pagination links', () => {
+    const raw = [
+      {
+        idProduct: 1,
+        nameProduct: 'A',
+        price: 12000,
+        descriptionProduct: null,
+        image: null,
+        material: 'PLA',
+      },
+      {
+        idProduct: 2,
+        nameProduct: 'B',
+        price: 35000,
+        descriptionProduct: null,
+        image: null,
+        material: 'Resina',
+      },
+      {
+        idProduct: 3,
+        nameProduct: 'C',
+        price: 18000,
+        descriptionProduct: null,
+        image: null,
+        material: 'Resina',
+      },
+    ];
+
+    const page = applyClientCatalogFilters(raw, { material: 'Resina', maxPrice: 20000 }, 1, 1);
+    expect(page.products.map((p) => p.idProduct)).toEqual([3]);
+    expect(page.total).toBe(1);
+
+    const multi = presentProductSearchPage(
+      { products: raw.slice(0, 1), page: 1, pageSize: 1, total: 2, totalPages: 2 },
+      { material: 'Resina', maxPrice: 20000, page: 1 },
+    );
+    expect(multi.nextHref).toContain('material=Resina');
+    expect(multi.nextHref).toContain('maxPrice=20000');
   });
 });

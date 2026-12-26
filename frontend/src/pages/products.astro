@@ -3,12 +3,102 @@ import Layout from '../layouts/Layout.astro';
 import { ProductSearch } from '../domains/products';
 ---
 
-<Layout title="Catálogo - Mundo 3D">
-  <main class="products">
-    <header class="products__intro">
-      <h1 class="page-heading">Catálogo de piezas</h1>
-      <p>Elegí una pieza para ver sus detalles.</p>
+<Layout title="Catálogo — Mundo 3D">
+  <main class="products" id="catalog-main">
+    <header class="products__hero">
+      <div class="products__hero-inner">
+        <div class="products__hero-head">
+          <div>
+            <h1 class="page-heading">Catálogo de piezas</h1>
+            <p class="products__lead">
+              Figuras, bustos, accesorios y props impresos en 3D con datos de fabricación a la vista.
+            </p>
+          </div>
+          <p class="products__count" id="catalog-results-summary" role="status" aria-live="polite"></p>
+        </div>
+
+        <nav class="products__materials" id="catalog-material-nav" aria-label="Filtrar por material">
+          <a class="products__mat-pill" href="/products" data-material="">Todos los materiales</a>
+          <a class="products__mat-pill products__mat-pill--pla" href="/products?material=PLA" data-material="PLA">
+            <svg class="products__mat-icon" width="16" height="16" aria-hidden="true">
+              <use href="#i-mat-pla" />
+            </svg>
+            <span>PLA</span>
+          </a>
+          <a class="products__mat-pill products__mat-pill--resina" href="/products?material=Resina" data-material="Resina">
+            <svg class="products__mat-icon" width="16" height="16" aria-hidden="true">
+              <use href="#i-mat-resina" />
+            </svg>
+            <span>Resina</span>
+          </a>
+          <a class="products__mat-pill products__mat-pill--petg" href="/products?material=PETG" data-material="PETG">
+            <svg class="products__mat-icon" width="16" height="16" aria-hidden="true">
+              <use href="#i-mat-petg" />
+            </svg>
+            <span>PETG</span>
+          </a>
+          <a class="products__mat-pill products__mat-pill--flex" href="/products?material=Flex" data-material="Flex">
+            <svg class="products__mat-icon" width="16" height="16" aria-hidden="true">
+              <use href="#i-mat-flex" />
+            </svg>
+            <span>Flex</span>
+          </a>
+        </nav>
+      </div>
     </header>
+
     <ProductSearch />
+
+    <p class="sr-only" id="catalog-cart-announcer" role="status" aria-live="polite"></p>
+
+    <section class="products__commission-nudge" aria-label="Encargos a medida">
+      <div class="products__commission-inner">
+        <div>
+          <h2 class="products__commission-title">¿Buscás una pieza o medida que no está acá?</h2>
+          <p class="products__commission-copy">
+            Contanos tu idea, material y tamaño estimado para que el taller la revise en esta demo.
+          </p>
+        </div>
+        <a class="ui-btn ui-btn--primary" href="/encargos">Pedir un encargo</a>
+      </div>
+    </section>
   </main>
 </Layout>
+
+<script>
+  import { DEMO_SESSION_EVENT, getSessionUser, isOperationalRole } from '../config';
+  import { CartService } from '../domains/cart';
+
+  const catalogMain = document.getElementById('catalog-main');
+  const announcer = document.getElementById('catalog-cart-announcer');
+
+  function syncOperationalMode(): void {
+    if (!catalogMain) return;
+    catalogMain.classList.toggle('is-operational-role', isOperationalRole(getSessionUser()));
+  }
+
+  syncOperationalMode();
+  window.addEventListener('session-changed', syncOperationalMode);
+  window.addEventListener(DEMO_SESSION_EVENT, syncOperationalMode);
+
+  catalogMain?.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('.product-card__add') : null;
+    if (!target || isOperationalRole(getSessionUser())) return;
+
+    const id = Number.parseInt(target.dataset.productId ?? '', 10);
+    const price = Number(target.dataset.productPrice ?? '');
+    const name = target.dataset.productName ?? '';
+    const image = target.dataset.productImage ?? '';
+    if (!Number.isFinite(id) || !Number.isFinite(price) || !name) return;
+
+    CartService.addToCart({ id, name, price, image });
+    target.classList.add('is-added');
+    target.setAttribute('aria-label', `${name} agregado al carrito`);
+    if (announcer) announcer.textContent = `${name} se agregó al carrito.`;
+
+    window.setTimeout(() => {
+      target.classList.remove('is-added');
+      target.setAttribute('aria-label', `Agregar ${name} al carrito`);
+    }, 1500);
+  });
+</script>
