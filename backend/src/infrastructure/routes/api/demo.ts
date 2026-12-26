@@ -8,6 +8,13 @@ import {
   createDemoSandboxBuyerControllers as getBuyer,
   type DemoSandboxBuyerControllers as Buyer,
 } from '../../controllers/demoSandboxBuyerControllers';
+import { createDemoMercadoPagoProvider } from '../../demoCheckout/mercadoPagoClient';
+import {
+  DEMO_MERCADOPAGO_WEBHOOK_PATH,
+  loadDemoMercadoPagoConfig,
+} from '../../demoCheckout/mercadoPagoConfig';
+import { demoMercadoPagoWebhook } from '../../demoCheckout/mercadoPagoWebhook';
+import { setDemoCheckoutProvider } from '../../demoCheckout/provider';
 import * as rtMod from '../../maintenance/demoSandboxRuntime';
 import * as ses from '../../middlewares/demoSandboxSession';
 import {
@@ -47,6 +54,7 @@ export interface DemoRouterOptions {
   roleSwitchLimiterMax?: number;
   staffWriteLimiterWindowMs?: number;
   staffWriteLimiterMax?: number;
+  env?: NodeJS.ProcessEnv;
 }
 
 const makeLim = (windowMs: number, max: number, error: string, skipFailedRequests = false) =>
@@ -123,6 +131,16 @@ export function createDemoRouter(o: DemoRouterOptions = {}): Router {
     run((b) => b.commissions.create),
   ];
   router.use(ses.requireDemoSandboxEnabled);
+  const mercadoPago = loadDemoMercadoPagoConfig(o.env ?? process.env);
+  if (mercadoPago) {
+    const provider = createDemoMercadoPagoProvider(mercadoPago);
+    setDemoCheckoutProvider(provider);
+    router.post(
+      DEMO_MERCADOPAGO_WEBHOOK_PATH,
+      makeLim(w, 300, cmMsg),
+      demoMercadoPagoWebhook(mercadoPago, provider),
+    );
+  }
   router.get('/status', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({ enabled: true });
