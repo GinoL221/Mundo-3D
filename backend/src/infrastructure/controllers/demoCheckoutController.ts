@@ -1,0 +1,160 @@
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
+import type {
+  DemoCheckoutInput,
+  DemoCheckoutUseCase,
+} from '../../application/use-cases/DemoCheckoutUseCase';
+import { CartChangedException } from '../../domain/exceptions/CartChangedException';
+import {
+  DemoCheckoutException,
+  type DemoCheckoutErrorCode,
+} from '../../domain/exceptions/DemoCheckoutException';
+import { EmptyCartException } from '../../domain/exceptions/EmptyCartException';
+import { IllegalOrderTransitionException } from '../../domain/exceptions/IllegalOrderTransitionException';
+import { InsufficientStockException } from '../../domain/exceptions/InsufficientStockException';
+import type { DemoCheckoutFenceSnapshot } from '../../domain/ports/DemoCheckoutPorts';
+import { createDemoCheckout } from '../demoCheckout/composition';
+import { getDemoCheckoutProvider } from '../demoCheckout/provider';
+import * as rtMod from '../maintenance/demoSandboxRuntime';
+import { validateActiveSandboxLease } from '../middlewares/demoSandboxSession';
+
+const DELIVERIES = ['pickup', 'shipping'];
+const ADDRESSES = ['centro', 'norte'];
+const METHODS = ['card', 'transfer', 'cash', 'mercadopago'];
+const OUTCOMES = ['approved', 'pending', 'rejected'];
+const MAX_KEY_LENGTH = 64;
+
+const ERRORS: Record<DemoCheckoutErrorCode, [number, string]> = {
+  PROVIDER_UNAVAILABLE: [409, 'Mercado Pago no está disponible en esta demo'],
+  PAYMENT_NOT_FOUND: [404, 'Pago no encontrado'],
+  PAYMENT_NOT_RETRYABLE: [409, 'El pago no admite un nuevo intento'],
+  IDEMPOTENCY_KEY_CONFLICT: [409, 'La clave de idempotencia ya fue usada'],
+  SANDBOX_RESET: [409, 'La demo se reinició; vuelve a comenzar'],
+};
+
+const oneOf = (list: string[], value: unknown): boolean =>
+  typeof value === 'string' && list.includes(value);
+
+const invalid = (res: Response, error: string, code: string): void => {
+  res.status(400).json({ error, code });
+};
+
+function idempotencyKey(req: Request, res: Response): string | null {
+  const key = req.headers['idempotency-key'];
+  if (typeof key !== 'string' || key.trim() === '' || key.length > MAX_KEY_LENGTH) {
+    invalid(res, 'Falta el header Idempotency-Key', 'IDEMPOTENCY_KEY_REQUIRED');
+    return null;
+  }
+  return key;
+}
+
+const isItem = (item: unknown): boolean => {
+  const { productId, quantity } = (item ?? {}) as Record<string, unknown>;
+  return [productId, quantity].every((n) => Number.isInteger(n) && Number(n) >= 1);
+};
+
+function parseCheckout(body: unknown): DemoCheckoutInput | null {
+  const { delivery, address, method, outcome, items } = (body ?? {}) as Record<string, unknown>;
+  const valid =
+    oneOf(DELIVERIES, delivery) &&
+    oneOf(METHODS, method) &&
+    (delivery === 'shipping' ? oneOf(ADDRESSES, address) : address === undefined) &&
+    !(method === 'cash' && delivery !== 'pickup') &&
+    (outcome === undefined || oneOf(OUTCOMES, outcome)) &&
+    (items === undefined || (Array.isArray(items) && items.every(isItem)));
+  return valid ? ({ delivery, address, method, outcome, items } as DemoCheckoutInput) : null;
+}
+
+function handled(error: unknown, res: Response): boolean {
+  if (error instanceof DemoCheckoutException) {
+    const [status, message] = ERRORS[error.code];
+    res.status(status).json({ error: message, code: error.code });
+  } else if (error instanceof EmptyCartException) {
+    res.status(409).json({ error: 'El carrito está vacío', code: 'EMPTY_CART' });
+  } else if (error instanceof CartChangedException) {
+    res.status(409).json({
+      error: 'El carrito cambió desde la última vez que lo viste',
+      code: 'CART_CHANGED',
+    });
+  } else if (error instanceof InsufficientStockException) {
+    res.status(409).json({
+      error: 'Stock insuficiente para uno o más productos',
+      code: 'INSUFFICIENT_STOCK',
+      shortages: error.shortages,
+    });
+  } else if (error instanceof IllegalOrderTransitionException) {
+    res.status(409).json({
+      error: 'Transición de estado de orden no permitida',
+      code: 'ILLEGAL_ORDER_TRANSITION',
+    });
+  } else {
+    return false;
+  }
+  return true;
+}
+
+type Action = (
+  req: Request,
+  res: Response,
+  useCase: DemoCheckoutUseCase,
+  fence: () => Promise<DemoCheckoutFenceSnapshot | null>,
+) => Promise<void>;
+
+function route(action: Action): RequestHandler {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    const runtime = rtMod.getActiveDemoSandboxRuntime();
+    const lease = req.sandbox;
+    if (!runtime || !lease) return void res.status(404).json({ message: 'Not found' });
+    try {
+      const { store, useCase } = createDemoCheckout(runtime.repositories, lease);
+      // Capture before re-checking the lease, so a reset between the two is detected.
+      const fence = async () => {
+        const snapshot = await store.captureFence();
+        if (await validateActiveSandboxLease(runtime, lease)) return snapshot;
+        res.status(401).json({ error: 'Demo sandbox lease invalid or expired' });
+        return null;
+      };
+      await action(req, res, useCase, fence);
+    } catch (error) {
+      if (!handled(error, res)) next(error);
+    }
+  };
+}
+
+const orderIdOf = (req: Request): number => {
+  const id = String(req.params.id);
+  if (!/^\d{1,9}$/.test(id)) throw new DemoCheckoutException('PAYMENT_NOT_FOUND');
+  return Number(id);
+};
+
+export const demoCheckoutController = {
+  options: ((_req, res) => {
+    res.status(200).json({ mercadoPago: getDemoCheckoutProvider().isEnabled() });
+  }) as RequestHandler,
+
+  create: route(async (req, res, useCase, fence) => {
+    const key = idempotencyKey(req, res);
+    if (key === null) return;
+    const input = parseCheckout(req.body);
+    if (!input) return invalid(res, 'Los datos de la compra no son válidos', 'INVALID_CHECKOUT');
+    const snapshot = await fence();
+    if (!snapshot) return;
+    res.status(201).json(await useCase.checkout(req.user!.userId, key, input, snapshot));
+  }),
+
+  show: route(async (req, res, useCase) => {
+    res.json(await useCase.get(req.user!.userId, orderIdOf(req)));
+  }),
+
+  retry: route(async (req, res, useCase, fence) => {
+    const key = idempotencyKey(req, res);
+    if (key === null) return;
+    const { outcome } = (req.body ?? {}) as { outcome?: DemoCheckoutInput['outcome'] };
+    if (outcome !== undefined && !oneOf(OUTCOMES, outcome)) {
+      return invalid(res, 'El resultado solicitado no es válido', 'INVALID_CHECKOUT');
+    }
+    const orderId = orderIdOf(req);
+    const snapshot = await fence();
+    if (!snapshot) return;
+    res.json(await useCase.retry(req.user!.userId, orderId, key, outcome, snapshot));
+  }),
+};

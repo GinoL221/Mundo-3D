@@ -2,6 +2,7 @@ import { NextFunction, Request, RequestHandler, Response, Router } from 'express
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { validationResult } from 'express-validator';
 import { Role } from '../../../domain/Role';
+import { demoCheckoutController as checkout } from '../../controllers/demoCheckoutController';
 import { DemoSandboxSessionController } from '../../controllers/DemoSandboxSessionController';
 import {
   createDemoSandboxBuyerControllers as getBuyer,
@@ -142,6 +143,10 @@ export function createDemoRouter(o: DemoRouterOptions = {}): Router {
   for (const [path, pick] of READS) router.get(path, auth, run(pick));
   router.put('/cart', ...write, buyerOnly, cartVal, hCart);
   router.post('/orders', ...write, buyerOnly, ordVal, hOrd);
+  router.get('/orders/checkout/options', auth, buyerOnly, checkout.options);
+  router.post('/orders/checkout', ...write, buyerOnly, checkout.create);
+  router.get('/orders/:id/payment', auth, buyerOnly, checkout.show);
+  router.post('/orders/:id/payment/retry', ...write, buyerOnly, checkout.retry);
   router.post('/custom-commission-requests', ...write, cmLim, ...commVal, commErr, hComm);
   router.get(
     '/custom-commission-requests/mine',
