@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-const page = readFileSync(new URL('../../pages/help.astro', import.meta.url), 'utf8');
+const page = readFileSync(new URL('../../pages/encargos.astro', import.meta.url), 'utf8');
 const product = readFileSync(new URL('../../../../PRODUCT.md', import.meta.url), 'utf8');
 
 describe('commission intake privacy contract', () => {
@@ -10,7 +10,7 @@ describe('commission intake privacy contract', () => {
     const submit = page.match(/<button\b[^>]*type="submit"[^>]*>/)?.[0] ?? '';
     const handler = page.indexOf("form?.addEventListener('submit'");
     expect(form).toMatch(/\bmethod="post"/);
-    expect(form).toMatch(/\baction="\/help"/);
+    expect(form).toMatch(/\baction="\/encargos"/);
     expect(submit).toContain('disabled');
     expect(page.indexOf('submitButton.disabled = false')).toBeGreaterThan(handler);
   });

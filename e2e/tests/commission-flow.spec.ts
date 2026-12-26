@@ -33,10 +33,10 @@ test.describe('Custom Commission Requests - Real Backend E2E', () => {
     await page.goto('/');
     const commissionCta = page
       .locator('#encargos')
-      .getByRole('link', { name: /Enviar solicitud de encargo/ });
+      .getByRole('link', { name: /Pedir un encargo/ });
     await expect(commissionCta).toBeVisible();
     await commissionCta.click();
-    await expect(page).toHaveURL('/help');
+    await expect(page).toHaveURL('/encargos');
     await expect(page.getByRole('heading', { name: 'Contanos tu idea' })).toBeVisible();
 
     const productSelect = page.locator('#commission-product');

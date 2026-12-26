@@ -89,6 +89,14 @@ test('visitor submits from the home CTA; STAFF/ADMIN can read while USER/guest a
         return;
       }
 
+      if (
+        request.method() === 'GET' &&
+        (url.pathname === '/api/categories' || url.pathname === '/api/franchises')
+      ) {
+        await fulfillJson(route, 200, []);
+        return;
+      }
+
       if (url.pathname === COMMISSION_REQUEST_PATH && request.method() === 'POST') {
         submissionCount += 1;
         submissionPayload = request.postDataJSON();
@@ -119,10 +127,10 @@ test('visitor submits from the home CTA; STAFF/ADMIN can read while USER/guest a
   });
 
   await page.goto('/');
-  const commissionCta = page.locator('#encargos').getByRole('link', { name: /Enviar solicitud de encargo/ });
+  const commissionCta = page.locator('#encargos').getByRole('link', { name: /Pedir un encargo/ });
   await expect(commissionCta).toBeVisible();
   await commissionCta.click();
-  await expect(page).toHaveURL('/help');
+  await expect(page).toHaveURL('/encargos');
   await expect(page.getByRole('heading', { name: 'Contanos tu idea' })).toBeVisible();
   await expect(page.locator('#commission-product')).toBeEnabled();
 

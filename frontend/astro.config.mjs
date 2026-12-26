@@ -20,4 +20,12 @@ export default defineConfig({
   devToolbar: {
     enabled: false,
   },
+  redirects: {
+    '/help': '/encargos',
+    '/faq': '/ayuda',
+    '/step-by-step': '/proyecto',
+    '/aboutUs': '/proyecto',
+    '/terms': '/legal#terminos',
+    '/privacy': '/legal#privacidad',
+  },
 });
