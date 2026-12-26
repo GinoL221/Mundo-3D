@@ -411,6 +411,27 @@ describe('/api/demo checkout', () => {
     expect((await get('/1/payment')).body.redirectUrl).toBeUndefined();
   });
 
+  it('rejects a simulator outcome for mercadopago on checkout and retry, replays included', async () => {
+    const world = makeWorld();
+    const createCheckout = jest.fn(async () => Promise.reject(new Error('down')));
+    setDemoCheckoutProvider({ isEnabled: () => true, createCheckout });
+    const body = { delivery: 'pickup', method: 'mercadopago' };
+    const forced = { outcome: 'approved' };
+    const expectInvalid = async (path: string, payload: object, key: string) => {
+      const before = structuredClone([world.orders, [...world.payments], world.state]);
+      const res = await post(path, payload, key);
+      expect([res.status, res.body.code]).toEqual([400, 'INVALID_CHECKOUT']);
+      expect([world.orders, [...world.payments], world.state]).toEqual(before);
+    };
+    await expectInvalid('/checkout', { ...body, ...forced }, 'k1');
+    await post('/checkout', body, 'k1');
+    await expectInvalid('/checkout', { ...body, ...forced }, 'k1');
+    await expectInvalid('/1/payment/retry', forced, 'r1');
+    expect((await post('/1/payment/retry', {}, 'r1')).status).toBe(200);
+    await expectInvalid('/1/payment/retry', forced, 'r1');
+    expect(createCheckout).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the committed order retryable when the provider fails', async () => {
     const world = makeWorld();
     setDemoCheckoutProvider({

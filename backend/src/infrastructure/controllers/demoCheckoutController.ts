@@ -59,7 +59,7 @@ function parseCheckout(body: unknown): DemoCheckoutInput | null {
     oneOf(METHODS, method) &&
     (delivery === 'shipping' ? oneOf(ADDRESSES, address) : address === undefined) &&
     !(method === 'cash' && delivery !== 'pickup') &&
-    (outcome === undefined || oneOf(OUTCOMES, outcome)) &&
+    (outcome === undefined || (method !== 'mercadopago' && oneOf(OUTCOMES, outcome))) &&
     (items === undefined || (Array.isArray(items) && items.every(isItem)));
   return valid ? ({ delivery, address, method, outcome, items } as DemoCheckoutInput) : null;
 }
@@ -155,6 +155,13 @@ export const demoCheckoutController = {
     const orderId = orderIdOf(req);
     const snapshot = await fence();
     if (!snapshot) return;
+    // The method never changes, so reading it before the retry transaction is safe.
+    if (outcome !== undefined) {
+      const { method } = await useCase.get(req.user!.userId, orderId);
+      if (method === 'mercadopago') {
+        return invalid(res, 'El resultado solicitado no es válido', 'INVALID_CHECKOUT');
+      }
+    }
     res.json(await useCase.retry(req.user!.userId, orderId, key, outcome, snapshot));
   }),
 };
