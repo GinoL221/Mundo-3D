@@ -177,4 +177,6 @@ El backend **no** utiliza `sequelize.sync({ alter: true })`. Al iniciar, `backen
 
 ## Modelos y migraciones de slots de sandbox (`backend/src/database/slot-migrations/`)
 
+La tabla `DemoCheckoutPayment` guarda el pago simulado, la entrega y los reintentos de cada pedido del slot. El reinicio la vacía antes de borrar los pedidos y verifica que no queden pagos. Para actualizar slots existentes, seguí el [procedimiento de actualización](docs/RUNBOOKS.md#6-upgrade-existing-slots-for-demo-checkout-vps).
+
 En [`backend/src/database/models/`](backend/src/database/models/) existen además los modelos TypeScript aislados `DemoSandboxFence`, `DemoSandboxResetReceipt`, `DemoSandboxReleaseOperation` y `DemoSandboxReleaseSession`. Estas tablas no se registran en `registerModels.js` ni se migran en la base principal mediante `backend/src/database/migrations/`, sino que se migran en cada base de datos de sandbox por slot a través de [`backend/src/database/slot-migrations/`](backend/src/database/slot-migrations/).

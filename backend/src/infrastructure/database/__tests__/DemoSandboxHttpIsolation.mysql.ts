@@ -52,8 +52,50 @@ const SLOT_MIGRATIONS: readonly Mig[] = [
   require('../../../database/migrations/20261127000000-custom-commission-requests-user-and-phone'),
   require('../../../database/slot-migrations/20261102000000-demo-sandbox-fence'),
   require('../../../database/slot-migrations/20261103000000-demo-sandbox-reset-receipt'),
+  require('../../../database/slot-migrations/20261226000000-demo-checkout-payment'),
 ];
 const CONTROL_MIGRATION: Mig = require('../../../database/migrations/20261026000000-demo-sandbox-slots');
+// Allowlisted DDL: schema and account names are literals that must match the names derived above.
+const FIXTURE_SQL = {
+  isolation: {
+    createDatabases: [
+      'CREATE DATABASE `m3d_sandbox_cut2_control`',
+      'CREATE DATABASE `m3d_sandbox_cut2_slot_1`',
+      'CREATE DATABASE `m3d_sandbox_cut2_slot_2`',
+    ],
+    slotAccounts: [
+      {
+        createUser: "CREATE USER 'm3d_cut2_1'@'%' IDENTIFIED BY ?",
+        grant:
+          "GRANT SELECT, INSERT, UPDATE, DELETE ON `m3d_sandbox_cut2_slot_1`.* TO 'm3d_cut2_1'@'%'",
+      },
+      {
+        createUser: "CREATE USER 'm3d_cut2_2'@'%' IDENTIFIED BY ?",
+        grant:
+          "GRANT SELECT, INSERT, UPDATE, DELETE ON `m3d_sandbox_cut2_slot_2`.* TO 'm3d_cut2_2'@'%'",
+      },
+    ],
+  },
+  heartbeat: {
+    createDatabases: [
+      'CREATE DATABASE `m3d_sandbox_cut2_control_heartbeat`',
+      'CREATE DATABASE `m3d_sandbox_cut2_slot_1_heartbeat`',
+      'CREATE DATABASE `m3d_sandbox_cut2_slot_2_heartbeat`',
+    ],
+    slotAccounts: [
+      {
+        createUser: "CREATE USER 'm3d_cut2_1_heartbeat'@'%' IDENTIFIED BY ?",
+        grant:
+          "GRANT SELECT, INSERT, UPDATE, DELETE ON `m3d_sandbox_cut2_slot_1_heartbeat`.* TO 'm3d_cut2_1_heartbeat'@'%'",
+      },
+      {
+        createUser: "CREATE USER 'm3d_cut2_2_heartbeat'@'%' IDENTIFIED BY ?",
+        grant:
+          "GRANT SELECT, INSERT, UPDATE, DELETE ON `m3d_sandbox_cut2_slot_2_heartbeat`.* TO 'm3d_cut2_2_heartbeat'@'%'",
+      },
+    ],
+  },
+} as const;
 
 const opened: Sequelize[] = [];
 let controlDb: Sequelize;
@@ -172,9 +214,8 @@ async function setupFixture(scope: 'isolation' | 'heartbeat') {
       `Disposable fixture schemas already exist: ${existing.map((row) => row.schemaName).join(', ')}`,
     );
   }
-  for (const dbName of fixtureDatabases) {
-    await root.query(`CREATE DATABASE ${root.getQueryInterface().quoteIdentifier(dbName)}`);
-  }
+  const { createDatabases, slotAccounts } = FIXTURE_SQL[scope];
+  for (const statement of createDatabases) await root.query(statement);
   controlDb = adminConn(passwords[0], controlDatabase, 2);
   await CONTROL_MIGRATION.up({ context: controlDb.getQueryInterface() });
 
@@ -182,15 +223,11 @@ async function setupFixture(scope: 'isolation' | 'heartbeat') {
     const qi = adminConn(passwords[0], dbName).getQueryInterface();
     for (const mig of SLOT_MIGRATIONS) await mig.up({ context: qi });
     try {
-      await root.query(
-        `CREATE USER '${slotUsers[index]}'@'%' IDENTIFIED BY '${passwords[index + 1]}'`,
-      );
+      await root.query(slotAccounts[index].createUser, { replacements: [passwords[index + 1]] });
     } catch {
       throw new Error('Disposable slot account creation failed; credential SQL omitted');
     }
-    await root.query(
-      `GRANT SELECT, INSERT, UPDATE, DELETE ON \`${dbName}\`.* TO '${slotUsers[index]}'@'%'`,
-    );
+    await root.query(slotAccounts[index].grant);
   }
 
   connections = createDemoSandboxConnections({
