@@ -82,6 +82,12 @@ describe('demoSessionState', () => {
       `${API_URL}/api/demo/custom-commission-requests`,
     );
     expect(rewriteDemoApiUrl('/api/orders')).toBe('/api/demo/orders');
+    expect(rewriteDemoApiUrl(`${API_URL}/api/orders/41/payment`)).toBe(
+      `${API_URL}/api/demo/orders/41/payment`,
+    );
+    expect(rewriteDemoApiUrl('/api/orders/41/payment/retry')).toBe(
+      '/api/demo/orders/41/payment/retry',
+    );
     expect(rewriteDemoApiUrl(`${API_URL}/api/users`)).toBe(`${API_URL}/api/demo/users`);
     expect(rewriteDemoApiUrl(`${API_URL}/api/users/me`)).toBe(`${API_URL}/api/demo/users/me`);
     expect(rewriteDemoApiUrl(`${API_URL}/api/users/3`)).toBe(`${API_URL}/api/demo/users/3`);
