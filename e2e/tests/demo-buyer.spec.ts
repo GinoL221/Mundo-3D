@@ -58,6 +58,8 @@ test('completes full Buyer demo flow over /api/demo/* with m3d_demo_csrf and cle
   let createdOrder: Record<string, unknown> | null = null;
   let commissionSubmitted = false;
   let sessionDeleted = false;
+  let checkoutBody: unknown = null;
+  let checkoutKey = '';
   const csrfObserved: string[] = [];
 
   await page.route('**/api/**', async (route) => {
@@ -115,7 +117,10 @@ test('completes full Buyer demo flow over /api/demo/* with m3d_demo_csrf and cle
       cartState = body.items ?? [];
       return json(route, 200, { ok: true });
     }
-    if (pathname === '/api/demo/orders' && method === 'POST') {
+    if (pathname === '/api/demo/orders/checkout/options' && method === 'GET') {
+      return json(route, 200, { mercadoPago: false });
+    }
+    if (pathname === '/api/demo/orders/checkout' && method === 'POST') {
       const hdr = req.headers()['x-csrf-token'] ?? '';
       if (hdr !== DEMO_CSRF) return json(route, 403, { error: 'Invalid demo CSRF' });
       csrfObserved.push(`POST_ORDER:${hdr}`);
@@ -135,10 +140,29 @@ test('completes full Buyer demo flow over /api/demo/* with m3d_demo_csrf and cle
         ],
       };
       cartState = [];
-      return json(route, 201, createdOrder);
+      checkoutBody = req.postDataJSON();
+      checkoutKey = req.headers()['idempotency-key'] ?? '';
+      return json(route, 201, {
+        orderId: 101,
+        status: 'approved',
+        delivery: 'pickup',
+        method: 'card',
+        shipping: 0,
+        total: homeProducts[0].price,
+      });
     }
     if (pathname === '/api/demo/orders/101' && method === 'GET') {
       return createdOrder ? json(route, 200, createdOrder) : json(route, 404, { error: 'Missing' });
+    }
+    if (pathname === '/api/demo/orders/101/payment' && method === 'GET') {
+      return json(route, 200, {
+        orderId: 101,
+        status: 'approved',
+        delivery: 'pickup',
+        method: 'card',
+        shipping: 0,
+        total: homeProducts[0].price,
+      });
     }
     if (pathname === '/api/demo/orders/mine' && method === 'GET') {
       const orders = createdOrder ? [createdOrder] : [];
@@ -175,7 +199,9 @@ test('completes full Buyer demo flow over /api/demo/* with m3d_demo_csrf and cle
   const entryBtn = page.locator('[data-demo-entry]').first();
   await expect(entryBtn).toBeVisible();
   await Promise.all([
-    page.waitForResponse((r) => r.url().includes('/api/demo/session') && r.request().method() === 'POST'),
+    page.waitForResponse(
+      (r) => r.url().includes('/api/demo/session') && r.request().method() === 'POST',
+    ),
     entryBtn.click(),
   ]);
   await page.waitForLoadState('networkidle');
@@ -191,7 +217,9 @@ test('completes full Buyer demo flow over /api/demo/* with m3d_demo_csrf and cle
   const addBtn = page.getByRole('button', { name: /Agregar al carrito/i });
   await expect(addBtn).toBeVisible();
   await Promise.all([
-    page.waitForResponse((r) => r.url().includes('/api/demo/cart') && r.request().method() === 'PUT'),
+    page.waitForResponse(
+      (r) => r.url().includes('/api/demo/cart') && r.request().method() === 'PUT',
+    ),
     addBtn.click(),
   ]);
   await page.goto('/cart');
@@ -199,7 +227,22 @@ test('completes full Buyer demo flow over /api/demo/* with m3d_demo_csrf and cle
   const checkoutBtn = page.locator('.cart__btn-checkout');
   await expect(checkoutBtn).toBeVisible();
   await checkoutBtn.click();
+  await expect(page.getByRole('heading', { name: 'Revisá tu compra' })).toBeFocused();
+  await expect(page.getByRole('radio', { name: /Mercado Pago/ })).toBeHidden();
+  await page.getByRole('button', { name: /^Pagar / }).click();
+  await expect(page.getByRole('heading', { name: 'Pago aprobado' })).toBeFocused();
+  expect(checkoutBody).toEqual({
+    delivery: 'pickup',
+    method: 'card',
+    outcome: 'approved',
+    items: [{ productId: homeProducts[0].idProduct, quantity: 1 }],
+  });
+  expect(checkoutKey).not.toBe('');
+  await page.getByRole('link', { name: 'Seguir mi pedido' }).click();
   await expect(page).toHaveURL(/\/order\?id=101$/);
+  await expect(page.getByRole('heading', { name: 'Pago aprobado' })).toBeVisible();
+  await expect(page.locator('#order-payment')).toContainText('Retiro en el taller');
+  await expect(page.locator('#order-payment')).toContainText('Gratis');
 
   await page.goto('/orders');
   await expect(page.locator('main')).toContainText('#101');
@@ -278,7 +321,9 @@ test('handles 503 DEMO_SANDBOX_BUSY and 401 lease expiry honestly on mobile with
   await page.locator('[data-demo-entry]').first().click();
   await expect(page.locator('#demo-session-notice-wrap')).toBeVisible();
   await expect(page.locator('#demo-notice-title')).toContainText('ocupadas');
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth,
+  );
   expect(overflow).toBe(false);
 
   await Promise.all([

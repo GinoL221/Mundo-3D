@@ -70,7 +70,7 @@ Delivery priority: Buyer interaction first, public STAFF interaction second, and
 - Product administration with stock and images (`frontend/src/pages/admin/products/`), workshop order management (`frontend/src/pages/admin/orders.astro`: read-only for `STAFF`, plus payment confirmation and cancellation with automatic restock for `ADMIN`), category and franchise CRUD (`frontend/src/pages/admin/taxonomy.astro`, `ADMIN`-only), read-only user listing (`frontend/src/pages/admin/users.astro`, `ADMIN`-only, exposing no password hashes), and custom-commission request review (`frontend/src/pages/admin/commission-requests.astro`).
 - Visitor-isolated Demo Sandbox wired end-to-end in the repository (`backend/src/infrastructure/routes/api/demo.ts`, `DemoSessionBar.astro`) with per-slot MySQL schemas, 3 synthetic slot-scoped accounts (`Comprador` / `USER`, `Taller` / `STAFF`, `Admin` / `ADMIN`), pre-seeded catalogue, orders, and 2 active commission requests per slot (Demo Seed v5), CSRF/rate-limit/role guards, automatic slot reset verification, and an interactive `Comprador | Taller | Admin` role switcher. Public live availability and production isolation still require deployment-level verification separate from repository implementation.
 - Local cart with Nanostores, synchronised to the API for authenticated users.
-- Orders and order history (simulated checkout; no payment processing).
+- Orders and order history. Registered buyers keep the original simulated checkout. In an isolated **Comprador** demo session, add a piece to the cart and choose **Finalizar compra**. Review the total with free pickup or simulated shipping (ARS 3,500 to a fictional address). Cash requires pickup; transfers and cash start pending. Simulated cards let visitors try approval, rejection or a pending payment without entering card details. A rejected payment can be retried on the same order.
 - Informational pages: shopper help (`/ayuda`, redirected from `/faq`), project overview (`/proyecto`, redirected from `/step-by-step` and `/aboutUs`), and unified legal disclosures (`/legal`, redirected from `/terms` and `/privacy`).
 - Hybrid custom commission request intake (`/encargos`, redirected from `/help`): visitors can submit without an account (collecting name, email, optional phone, idea, and optional catalog-product association), while authenticated buyers (`USER`) automatically bind their server-verified account and can inspect their active submissions in `/my-commissions` (`Mis encargos`, backed by `GET /api/custom-commission-requests/mine` and `GET /api/demo/custom-commission-requests/mine`). Requests are available for `STAFF`/`ADMIN` review in `/admin/commission-requests` and expire after 30 days; physical purge runs hourly while the backend is active or at its next startup. No automated contact or transaction is implied.
 - Deployment stack and container configuration: self-managed VPS backend (Docker + Caddy), Cloudflare Pages `/api/*` reverse proxy (`frontend/functions/api/[[path]].ts`), R2/Cloudinary storage drivers (`STORAGE_DRIVER`), and operational runbooks (`docs/RUNBOOKS.md`).
@@ -88,7 +88,7 @@ Public live deployment and operational verification of the visitor-isolated demo
 **Scope boundaries and exclusions:**
 
 - **Custom commissions are part of the product.** The supported slice is request submission and staff review, not quoting, commission-order tracking, or payment. The catalogue contains pre-made franchise pieces and leads the home page; commissions follow as a secondary banner or featured section.
-- Orders demonstrate a simulated purchase flow. Payment processing is not implemented, and no real transaction occurs. Demo copy must make this explicit.
+- The simulator is the default. The optional Mercado Pago integration is restricted to test mode. Never request real payment or delivery details. Demo copy must make clear that no money changes hands and no goods ship.
 - Standard account registration currently supports email confirmation when `MAIL_DRIVER` is configured. The target public demo must not require real registration, send real email to visitors, or collect real personal data; `ADMIN` actions in the demo sandbox are strictly isolated to the visitor's slot database and never touch real users, external file storage, or real mail.
 - Real commercial operations, live payment capture, automated commission email, and new quoting or tracking workflows are outside the agreed demo scope. They require separate product decisions.
 - Operational verification of live public deployment and reset monitoring stays separate from repository implementation.
@@ -96,7 +96,7 @@ Public live deployment and operational verification of the visitor-isolated demo
 **Pending future initiatives (not implemented yet, in planned order):**
 
 1. **Profile editing (post-ADMIN):** Allow authenticated users to edit basic profile details/password (with appropriate demo safeguards).
-2. **Sandbox/test payment gateway integration (engineering depth):** Integrate a payment gateway strictly in sandbox/test mode (for example Mercado Pago Sandbox or Stripe Test Mode) to demonstrate real-world payment engineering — idempotent payment initiation, webhook signature verification, asynchronous payment state transitions, and failure/retry handling — without processing real money. Until built and verified, storefront copy must continue stating clearly that checkout is simulated and no payment occurs.
+2. **External sandbox validation:** Verify the optional Mercado Pago test integration against the provider before enabling it for visitors. Local simulated payments and mocked notifications do not prove external delivery or return from hosted checkout.
 
 ## Brand Commitments
 
@@ -114,7 +114,7 @@ Public live deployment and operational verification of the visitor-isolated demo
 - A verifiable engineering trail: `odd/tasks/` (current per-feature requirements, decisions, and verification evidence), the frozen `openspec/` archive (specifications and closed change cycles through September 2026; some describe the earlier visual identity), and tests across unit, real-database, and Playwright tiers. Current execution results belong in verification records, not in a fixed test-count claim here.
 - `README.md` documents setup, architecture, and testing strategy; `docs/RUNBOOKS.md` documents the VPS deployment stack, Render fallback, and operational checks.
 
-**Absences that must not be fabricated:** no customers, no testimonials, no sales figures, no press, no case studies, no pricing tiers, no delivery guarantees, no payment processing. Prices exist on catalogue items as seed data only.
+**Absences that must not be fabricated:** no customers, no testimonials, no sales figures, no press, no case studies, no pricing tiers, no delivery guarantees, no real payment processing. Prices exist on catalogue items as seed data only.
 
 ## Roles and responsibilities
 

@@ -1,0 +1,259 @@
+import { expect, test, type Page, type Route } from '@playwright/test';
+import { homeProducts } from '../fixtures/homeProducts.js';
+
+test('shows shipping before paying and never follows an untrusted payment link on mobile', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const product = homeProducts[0];
+  let submitted: unknown = null;
+
+  await page.route('**/api/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
+
+    if (pathname === '/api/demo/status') return json({ enabled: true });
+    if (pathname === '/api/demo/session') {
+      return json({
+        active: true,
+        role: 'USER',
+        user: { idUser: 1, firstName: 'Demo', lastName: 'Buyer', email: '' },
+        lease: {},
+      });
+    }
+    if (pathname === '/api/demo/cart') {
+      return json({
+        items: [{ idProduct: product.idProduct, quantity: 1, unitPrice: product.price, product }],
+        total: product.price,
+      });
+    }
+    if (pathname === '/api/demo/orders/checkout/options') return json({ mercadoPago: true });
+    if (pathname === '/api/demo/orders/checkout') {
+      submitted = route.request().postDataJSON();
+      return json(
+        {
+          orderId: 102,
+          status: 'pending',
+          delivery: 'shipping',
+          address: 'norte',
+          method: 'mercadopago',
+          shipping: 3500,
+          total: product.price + 3500,
+          redirectUrl: 'https://www.mercadopago.com.ar.example.invalid/pay',
+        },
+        201,
+      );
+    }
+    return route.continue();
+  });
+
+  await page.goto('/');
+  await page
+    .context()
+    .addCookies([{ name: 'm3d_demo_csrf', value: 'demo.sig', url: new URL(page.url()).origin }]);
+  await page.goto('/cart');
+  await page.locator('.cart__btn-checkout').click();
+  await expect(page.locator('#demo-lines')).toContainText(`1 × ${product.nameProduct}`);
+
+  await page.getByRole('radio', { name: /Efectivo al retirar/ }).check();
+  await page.getByRole('radio', { name: /Envío simulado/ }).check();
+  await expect(page.getByRole('radio', { name: /Efectivo al retirar/ })).toBeDisabled();
+  await expect(page.getByRole('radio', { name: /Tarjeta/ })).toBeChecked();
+  await expect(page.locator('#demo-shipping')).toContainText('3.500');
+  await page.getByRole('radio', { name: /Norte/ }).check();
+  await page.getByRole('radio', { name: /Mercado Pago/ }).check();
+  await page.getByRole('button', { name: 'Continuar a Mercado Pago' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Pago pendiente' })).toBeVisible();
+  await expect(page.locator('#demo-result-text')).toContainText('no lo abrimos');
+  await expect(page).toHaveURL(/\/cart$/);
+  await expect(page.getByRole('link', { name: 'Seguir mi pedido' })).toHaveAttribute(
+    'href',
+    '/order?id=102',
+  );
+  expect(submitted).toEqual({
+    delivery: 'shipping',
+    address: 'norte',
+    method: 'mercadopago',
+    items: [{ productId: product.idProduct, quantity: 1 }],
+  });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(
+    false,
+  );
+});
+
+const ORDER = {
+  idOrder: 102,
+  status: 'AWAITING_PAYMENT',
+  // Includes shipping; the single piece is 5000.
+  totalAmount: 8500,
+  createdAt: '2026-12-26T12:00:00.000Z',
+  // The backend records simulated shipping as an order line without a product.
+  items: [
+    { idProduct: 1, productName: 'Pieza demo', quantity: 1, unitPrice: 5000, subtotal: 5000 },
+    { idProduct: null, productName: 'Envío', quantity: 1, unitPrice: 3500, subtotal: 3500 },
+  ],
+};
+// Seeded orders have neither a shipping line nor a payment record.
+const SEEDED_ORDER = { ...ORDER, totalAmount: 5000, items: [ORDER.items[0]] };
+
+const PAYMENT = {
+  orderId: 102,
+  status: 'rejected',
+  delivery: 'shipping',
+  address: 'norte',
+  method: 'card',
+  shipping: 3500,
+  total: 8500,
+};
+
+async function mockDemoOrder(page: Page, answer: (route: Route, pathname: string) => unknown) {
+  await page.route('**/api/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
+    if (pathname === '/api/demo/status') return json({ enabled: true });
+    if (pathname === '/api/demo/session') {
+      return json({
+        active: true,
+        role: 'USER',
+        user: { idUser: 1, firstName: 'Demo', lastName: 'Buyer', email: '' },
+        lease: {},
+      });
+    }
+    if (pathname === '/api/demo/cart') return json({ items: [], total: 0 });
+    return answer(route, pathname);
+  });
+  await page.goto('/');
+  await page
+    .context()
+    .addCookies([{ name: 'm3d_demo_csrf', value: 'demo.sig', url: new URL(page.url()).origin }]);
+}
+
+const overflows = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+
+test('retries a rejected payment on the same order until it is approved', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  let payment: Record<string, unknown> = PAYMENT;
+  let status = 'AWAITING_PAYMENT';
+  const retries: { idempotency: string; csrf: string; body: unknown }[] = [];
+  const posts: string[] = [];
+
+  await mockDemoOrder(page, (route, pathname) => {
+    const request = route.request();
+    if (request.method() === 'POST') posts.push(pathname);
+    if (pathname === '/api/demo/orders/102') return route.fulfill({ json: { ...ORDER, status } });
+    if (pathname === '/api/demo/orders/mine') {
+      return route.fulfill({
+        json: { orders: [{ ...ORDER, status }], total: 1, page: 1, pageSize: 10, totalPages: 1 },
+      });
+    }
+    if (pathname === '/api/demo/orders/102/payment') return route.fulfill({ json: payment });
+    if (pathname === '/api/demo/orders/102/payment/retry') {
+      const headers = request.headers();
+      retries.push({
+        idempotency: headers['idempotency-key'] ?? '',
+        csrf: headers['x-csrf-token'] ?? '',
+        body: request.postDataJSON(),
+      });
+      if (retries.length === 1) return route.fulfill({ status: 500, json: {} });
+      payment = { ...PAYMENT, status: 'approved' };
+      status = 'PAID';
+      return route.fulfill({ json: payment });
+    }
+    return route.continue();
+  });
+
+  await page.goto('/orders');
+  await expect(page.locator('.order-row-total')).toContainText('8.500');
+  await page.getByRole('link', { name: 'Ver detalle' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Pago rechazado' })).toBeVisible();
+  await expect(page.locator('#order-payment')).toContainText('Envío simulado a Norte');
+  await expect(page.locator('#order-subtotal')).toContainText('5.000');
+  await expect(page.locator('#order-shipping')).toContainText('3.500');
+  await expect(page.locator('#order-total')).toHaveText(/^\$\s8\.500/);
+  expect(await overflows(page)).toBe(false);
+
+  const retry = page.getByRole('button', { name: /Reintentar pago/ });
+  await retry.click();
+  await expect(page.locator('#order-payment-error')).toContainText('No pudimos confirmar');
+  await expect(page.getByRole('radio', { name: 'Pago aprobado' })).toBeDisabled();
+  await retry.click();
+
+  await expect(page.getByRole('heading', { name: 'Pago aprobado' })).toBeFocused();
+  await expect(page.locator('#order-status')).toHaveText('Confirmado (demo)');
+  await expect(retry).toBeHidden();
+  expect(retries).toHaveLength(2);
+  expect(retries[0]).toMatchObject({ csrf: 'demo.sig', body: { outcome: 'approved' } });
+  expect(retries[0].idempotency).not.toBe('');
+  expect(retries[1]).toEqual(retries[0]);
+  expect(posts.every((path) => path === '/api/demo/orders/102/payment/retry')).toBe(true);
+});
+
+test('refreshes a pending payment without trusting the URL or an unsafe link', async ({ page }) => {
+  let payment: Record<string, unknown> = {
+    ...PAYMENT,
+    status: 'pending',
+    method: 'mercadopago',
+    redirectUrl: 'https://www.mercadopago.com.ar.example.invalid/pay',
+  };
+  await mockDemoOrder(page, (route, pathname) => {
+    if (pathname === '/api/demo/orders/102') return route.fulfill({ json: ORDER });
+    if (pathname === '/api/demo/orders/102/payment') return route.fulfill({ json: payment });
+    return route.continue();
+  });
+
+  await page.goto('/order?id=102&status=approved&collection_status=approved');
+  await expect(page.getByRole('heading', { name: 'Pago pendiente' })).toBeVisible();
+  await expect(page.locator('#order-payment-text')).toContainText('no lo abrimos');
+  await expect(page.getByRole('link', { name: 'Ir a Mercado Pago' })).toBeHidden();
+  await expect(page.getByRole('button', { name: /Reintentar pago/ })).toBeHidden();
+
+  payment = { ...payment, redirectUrl: 'https://www.mercadopago.com.ar/pay' };
+  const refresh = page.getByRole('button', { name: 'Actualizar estado' });
+  await refresh.click();
+  await expect(page.getByRole('link', { name: 'Ir a Mercado Pago' })).toHaveAttribute(
+    'href',
+    'https://www.mercadopago.com.ar/pay',
+  );
+
+  payment = { ...PAYMENT, status: 'approved' };
+  await refresh.click();
+  await expect(page.getByRole('heading', { name: 'Pago aprobado' })).toBeVisible();
+  await expect(refresh).toBeHidden();
+});
+
+test('keeps a seeded order without payment record readable', async ({ page }) => {
+  await mockDemoOrder(page, (route, pathname) => {
+    if (pathname === '/api/demo/orders/102') {
+      return route.fulfill({ json: SEEDED_ORDER });
+    }
+    if (pathname === '/api/demo/orders/102/payment') {
+      return route.fulfill({ status: 404, json: { code: 'PAYMENT_NOT_FOUND' } });
+    }
+    return route.continue();
+  });
+
+  await page.goto('/order?id=102');
+  await expect(page.locator('#order-total')).toContainText('5.000');
+  await expect(page.locator('#order-payment')).toBeHidden();
+  await expect(page.locator('#order-error')).toBeHidden();
+});
+
+test('does not ask for demo payments outside the demo', async ({ page }) => {
+  const asked: string[] = [];
+  await page.route('**/api/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    asked.push(pathname);
+    if (pathname === '/api/orders/102') {
+      return route.fulfill({ json: SEEDED_ORDER });
+    }
+    return route.fulfill({ status: 404, json: {} });
+  });
+
+  await page.goto('/order?id=102');
+  await expect(page.locator('#order-total')).toContainText('5.000');
+  await expect(page.locator('#order-payment')).toBeHidden();
+  expect(asked.filter((path) => path.includes('payment'))).toEqual([]);
+});
