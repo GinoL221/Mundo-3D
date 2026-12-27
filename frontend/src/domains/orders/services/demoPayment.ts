@@ -37,7 +37,7 @@ export type DemoPaymentLookup =
 export type DemoRetryResult =
   | { ok: true; payment: DemoPayment }
   // `unresolved`: the attempt may have been applied, so only it may be repeated.
-  | { ok: false; unresolved: boolean; message: string };
+  | { ok: false; unresolved: boolean; message: string; recovery?: boolean };
 
 export type DemoReconcileResult =
   | { ok: true; payment: DemoPayment }
@@ -234,6 +234,16 @@ function rememberRetry(orderId: number, attempt: DemoRetryAttempt, identity: str
   }
 }
 
+export function legacyRetrySnapshot(orderId: number): string | null {
+  const stored = readStoredRetry(orderId);
+  if (stored) return !stored.identity ? JSON.stringify(stored) : null;
+  try {
+    return sessionStorage.getItem(storageKey(orderId));
+  } catch {
+    return null;
+  }
+}
+
 function unresolved(): DemoRetryResult {
   return {
     ok: false,
@@ -247,19 +257,84 @@ function unresolved(): DemoRetryResult {
 export async function retryDemoPayment(
   orderId: number,
   outcome?: DemoRetryOutcome,
+  fresh?: { binding: DemoLeaseBinding; stored: string | null },
 ): Promise<DemoRetryResult> {
   const binding = captureDemoPaymentLease();
   if (!binding) return { ok: false, unresolved: true, message: SESSION_EXPIRED };
-  // Older records have no lease. Neither replaying them in a different sandbox
-  // nor replacing a possibly committed operation with a new key is safe.
   const stored = readStoredRetry(orderId);
+  const legacySnapshot = legacyRetrySnapshot(orderId);
+  if (fresh && (!isDemoPaymentLeaseCurrent(fresh.binding) || fresh.stored !== legacySnapshot)) {
+    return { ok: false, unresolved: true, message: SESSION_EXPIRED };
+  }
+  if (legacySnapshot !== null && !stored) {
+    if (fresh && isDemoPaymentLeaseCurrent(fresh.binding) && fresh.stored === legacySnapshot) {
+      clearDemoRetry(orderId);
+    } else {
+      return {
+        ok: false,
+        unresolved: true,
+        recovery: true,
+        message:
+          'No pudimos verificar el reintento anterior. Revisá el estado actual del pedido antes de decidir iniciar un pago nuevo.',
+      };
+    }
+  }
   if (stored && !stored.identity) {
-    return {
-      ok: false,
-      unresolved: true,
-      message:
-        'Hay un reintento anterior sin confirmar. No podemos verificar su sesión y no enviamos otro pago. Revisá el estado en Mis pedidos.',
-    };
+    const snapshot = JSON.stringify(stored);
+    if (fresh && isDemoPaymentLeaseCurrent(fresh.binding) && fresh.stored === snapshot) {
+      clearDemoRetry(orderId);
+    } else {
+      const legacyKey = stored.key;
+      const validOutcome =
+        stored.outcome === undefined ||
+        ['approved', 'pending', 'rejected'].includes(stored.outcome);
+      let matched = false;
+      if (validOutcome) {
+        try {
+          const query = stored.outcome ? `?outcome=${encodeURIComponent(stored.outcome)}` : '';
+          const abort = new AbortController();
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const timeout = new Promise<null>((resolve) => {
+            timer = setTimeout(() => {
+              abort.abort();
+              resolve(null);
+            }, CHECK_TIMEOUT_MS);
+          });
+          const request = async (): Promise<unknown> => {
+            const res = await authFetch(`${paymentUrl(orderId)}/retry-verification${query}`, {
+              method: 'GET',
+              headers: { 'Idempotency-Key': legacyKey },
+              signal: abort.signal,
+            });
+            return res.ok ? res.json() : null;
+          };
+          let body: unknown;
+          try {
+            body = await Promise.race([request(), timeout]);
+          } finally {
+            clearTimeout(timer);
+          }
+          matched =
+            typeof body === 'object' &&
+            body !== null &&
+            (body as Record<string, unknown>).matched === true;
+        } catch {
+          matched = false;
+        }
+      }
+      if (!isDemoPaymentLeaseCurrent(binding))
+        return { ok: false, unresolved: true, message: SESSION_EXPIRED };
+      if (!matched || JSON.stringify(readStoredRetry(orderId)) !== snapshot) {
+        return {
+          ok: false,
+          unresolved: true,
+          recovery: true,
+          message:
+            'No pudimos verificar el reintento anterior. Revisá el estado actual del pedido antes de decidir iniciar un pago nuevo.',
+        };
+      }
+      rememberRetry(orderId, stored, binding.identity);
+    }
   }
   const attempt = getUnresolvedDemoRetry(orderId) ?? { key: crypto.randomUUID(), outcome };
   rememberRetry(orderId, attempt, binding.identity);

@@ -509,6 +509,78 @@ test('keeps a seeded order without payment record readable', async ({ page }) =>
   await expect(page.locator('#order-error')).toBeHidden();
 });
 
+test('withdraws the fresh retry choice when the payment becomes pending', async ({ page }) => {
+  const rejected = { ...PAYMENT, method: 'mercadopago' };
+  const posts: string[] = [];
+  await mockDemoOrder(page, (route, path) => {
+    if (route.request().method() === 'POST') posts.push(path);
+    if (path.endsWith('/retry-verification')) return route.fulfill({ json: { matched: false } });
+    if (path.endsWith('/reconcile'))
+      return route.fulfill({ json: { ...rejected, status: 'pending' } });
+    return route.fulfill({ json: path.endsWith('/payment') ? rejected : ORDER });
+  });
+  await page.evaluate(() =>
+    sessionStorage.setItem('m3d_demo_payment_retry_102', JSON.stringify({ key: 'old-key' })),
+  );
+  await page.goto('/order?id=102');
+  await page.locator('#order-payment-submit').click();
+  const fresh = page.locator('#order-payment-fresh');
+  await expect(fresh).toBeVisible();
+  await page.locator('#order-payment-check').click();
+  await expect(page.locator('#order-payment-title')).toHaveText('Pago pendiente');
+  await expect(fresh).toBeHidden();
+  expect(posts).toEqual(['/api/demo/orders/102/payment/reconcile']);
+});
+
+for (const matched of [true, false]) {
+  test(`recovers a legacy retry when verification is ${matched}`, async ({ page }) => {
+    const posts: { key: string; body: unknown }[] = [];
+    const checks: string[] = [];
+    await mockDemoOrder(page, (route, path) => {
+      if (path === '/api/demo/orders/102') return route.fulfill({ json: ORDER });
+      if (path.endsWith('/payment')) return route.fulfill({ json: PAYMENT });
+      if (path.endsWith('/retry-verification')) {
+        checks.push(route.request().url());
+        expect(route.request().headers()['idempotency-key']).toBe('legacy-key');
+        return route.fulfill({ json: { matched } });
+      }
+      if (path.endsWith('/payment/retry')) {
+        posts.push({
+          key: route.request().headers()['idempotency-key'],
+          body: route.request().postDataJSON(),
+        });
+        return route.fulfill({ json: { ...PAYMENT, status: 'approved' } });
+      }
+      return route.continue();
+    });
+    await page.evaluate(() =>
+      sessionStorage.setItem(
+        'm3d_demo_payment_retry_102',
+        JSON.stringify({ key: 'legacy-key', outcome: 'pending' }),
+      ),
+    );
+    await page.goto('/order?id=102');
+    await page.locator('#order-payment-submit').click();
+    if (!matched) {
+      await expect(page.locator('#order-payment-error')).toContainText('Revisá');
+      expect(posts).toHaveLength(0);
+      await page.reload();
+      await page.locator('#order-payment-submit').click();
+      await expect(page.locator('#order-payment-fresh')).toBeVisible();
+      expect(posts).toHaveLength(0);
+      await page.locator('#order-payment-fresh').evaluate((button: HTMLButtonElement) => {
+        button.click();
+        button.click();
+      });
+    }
+    await expect(page.locator('#order-payment-title')).toHaveText('Pago aprobado');
+    expect(checks[0]).toContain('outcome=pending');
+    expect(posts).toHaveLength(1);
+    if (matched) expect(posts[0]).toEqual({ key: 'legacy-key', body: { outcome: 'pending' } });
+    else expect(posts[0].key).not.toBe('legacy-key');
+  });
+}
+
 test('does not ask for demo payments outside the demo', async ({ page }) => {
   const asked: string[] = [];
   await page.route('**/api/**', (route) => {

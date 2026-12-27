@@ -117,6 +117,9 @@
           </fieldset>
           <button id="order-payment-submit" type="submit" class="ui-btn ui-btn--primary"></button>
         </form>
+        <button id="order-payment-fresh" type="button" class="ui-btn ui-btn--secondary" hidden>
+          Revisar pedido e iniciar un pago nuevo
+        </button>
         <button id="order-payment-gateway" type="button" class="ui-btn ui-btn--primary" hidden>
           Ir a Mercado Pago
         </button>
@@ -169,6 +172,7 @@
     isDemoPaymentLeaseCurrent,
     fetchDemoPayment,
     getUnresolvedDemoRetry,
+    legacyRetrySnapshot,
     presentDemoPayment,
     reconcileDemoPayment,
     retryDemoPayment,
@@ -216,8 +220,15 @@
   const submitBtn = byId<HTMLButtonElement>('order-payment-submit');
   const refreshBtn = byId<HTMLButtonElement>('order-payment-refresh');
   const checkBtn = byId<HTMLButtonElement>('order-payment-check');
+  const freshBtn = byId<HTMLButtonElement>('order-payment-fresh');
   let payment: DemoPayment | null = null;
   let paymentBusy = false;
+  let recoverySnapshot: string | null = null;
+
+  function setRecovery(snapshot: string | null): void {
+    recoverySnapshot = snapshot;
+    setHidden(freshBtn, snapshot === null);
+  }
   let reviewedLease: ReturnType<typeof captureDemoPaymentLease> = null;
 
   function requireReviewedLease(): boolean {
@@ -227,6 +238,7 @@
     setHidden(retryForm, true);
     setHidden(checkBtn, true);
     setHidden(refreshBtn, true);
+    setRecovery(null);
     setText('order-payment-status', '');
     showPaymentError('Tu sesión demo cambió o venció. Volvé a abrir el pedido para continuar.');
     return false;
@@ -251,6 +263,7 @@
   }
 
   function renderPayment(lookup: DemoPaymentLookup): void {
+    setRecovery(null);
     payment = lookup.kind === 'ok' ? lookup.payment : null;
     setHidden(byId('order-payment'), lookup.kind === 'none');
     setHidden(byId('order-payment-actions'), lookup.kind === 'none');
@@ -270,7 +283,7 @@
     if (view) setText('order-total', view.totalLabel);
 
     const status = payment?.status;
-    if (payment && status !== 'rejected') clearDemoRetry(payment.orderId);
+    if (payment && status !== 'rejected' && legacyRetrySnapshot(payment.orderId) === null) clearDemoRetry(payment.orderId);
     setHidden(retryForm, status !== 'rejected');
     if (payment && status === 'rejected') renderRetryControls(payment);
     setHidden(refreshBtn, status !== undefined && status !== 'pending');
@@ -485,6 +498,8 @@
     if (checkBtn) checkBtn.disabled = true;
     showPaymentError('');
     setText('order-payment-status', 'Procesando el pago…');
+    setRecovery(null);
+    const snapshot = legacyRetrySnapshot(current.orderId);
     const pending = retryDemoPayment(current.orderId, outcome);
     renderRetryControls(current);
     try {
@@ -498,9 +513,11 @@
           if (!requireReviewedLease()) return;
           renderPayment(lookup);
         }
+        if (result.recovery && snapshot === legacyRetrySnapshot(current.orderId)) setRecovery(snapshot);
         showPaymentError(result.message);
         return;
       }
+      setHidden(freshBtn, true);
       await refreshOrderStatus(current.orderId);
       if (!requireReviewedLease()) return;
       renderPayment({ kind: 'ok', payment: result.payment });
@@ -512,6 +529,45 @@
       if (checkBtn) checkBtn.disabled = false;
       if (payment?.status === 'rejected') renderRetryControls(payment);
       setText('order-payment-status', '');
+    }
+  });
+
+  freshBtn?.addEventListener('click', async () => {
+    if (payment?.status !== 'rejected' || paymentBusy || !requireReviewedLease()) return;
+    const current = payment;
+    const binding = reviewedLease;
+    const stored = recoverySnapshot;
+    if (!binding || stored === null || stored !== legacyRetrySnapshot(current.orderId)) {
+      setRecovery(null);
+      return;
+    }
+    paymentBusy = true;
+    freshBtn.disabled = true;
+    renderRetryControls(current);
+    try {
+      const [order, lookup] = await Promise.all([fetchOrder(current.orderId), fetchDemoPayment(current.orderId)]);
+      if (!requireReviewedLease()) return;
+      if (!order.ok || lookup.kind !== 'ok' || lookup.payment.status !== 'rejected') {
+        if (lookup.kind === 'ok') renderPayment(lookup);
+        showPaymentError('No iniciamos otro pago. Revisá el estado actual del pedido y volvé a intentarlo si corresponde.');
+        return;
+      }
+      const outcome = current.method === 'card'
+        ? retryForm?.querySelector<HTMLInputElement>('input[name="outcome"]:checked')?.value as DemoRetryOutcome
+        : undefined;
+      setRecovery(null);
+      const result = await retryDemoPayment(current.orderId, outcome, { binding, stored });
+      if (!requireReviewedLease()) return;
+      if (!result.ok) { showPaymentError(result.message); return; }
+      setHidden(freshBtn, true);
+      await refreshOrderStatus(current.orderId);
+      if (!requireReviewedLease()) return;
+      renderPayment({ kind: 'ok', payment: result.payment });
+      byId('order-payment-title')?.focus();
+    } finally {
+      paymentBusy = false;
+      freshBtn.disabled = false;
+      if (payment?.status === 'rejected') renderRetryControls(payment);
     }
   });
 

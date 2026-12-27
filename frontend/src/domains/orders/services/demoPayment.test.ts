@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveDemoSession } from '../../../config';
 import {
   fetchDemoPayment,
+  captureDemoPaymentLease,
+  legacyRetrySnapshot,
   clearDemoRetry,
   getUnresolvedDemoRetry,
   presentDemoPayment,
@@ -82,18 +84,85 @@ describe('demo payment service', () => {
       const key = 'm3d_demo_payment_retry_78';
       sessionStorage.setItem(key, JSON.stringify(legacy));
       expect(getUnresolvedDemoRetry(78)).toBeNull();
+      fetchMock.mockResolvedValue(respond(200, { matched: false }));
       for (const outcome of ['rejected', 'pending'] as const) {
-        expect(await retryDemoPayment(78, outcome)).toEqual({
+        expect(await retryDemoPayment(78, outcome)).toMatchObject({
           ok: false,
           unresolved: true,
-          message:
-            'Hay un reintento anterior sin confirmar. No podemos verificar su sesión y no enviamos otro pago. Revisá el estado en Mis pedidos.',
+          recovery: true,
         });
-        expect(fetchMock).not.toHaveBeenCalled();
+        expect(
+          fetchMock.mock.calls.every((call) => (call[1] as RequestInit).method === 'GET'),
+        ).toBe(true);
         expect(sessionStorage.getItem(key)).toBe(JSON.stringify(legacy));
       }
+      expect(sent(0)[0]).toContain('/payment/retry-verification');
+      expect(idempotencyOf(0)).toBe('legacy');
     },
   );
+
+  it.each([{ key: 'legacy-match', outcome: 'approved' }, { key: 'legacy-match' }])(
+    'verifies and replays the exact legacy attempt %j',
+    async (legacy) => {
+      sessionStorage.setItem('m3d_demo_payment_retry_79', JSON.stringify(legacy));
+      fetchMock
+        .mockResolvedValueOnce(respond(200, { matched: true }))
+        .mockResolvedValueOnce(respond(200, REJECTED));
+      expect(await retryDemoPayment(79, 'rejected')).toMatchObject({ ok: true });
+      expect(sent(0)[0]).toContain(legacy.outcome ? '?outcome=approved' : '/retry-verification');
+      expect(idempotencyOf(0)).toBe(legacy.key);
+      expect(idempotencyOf(1)).toBe(legacy.key);
+      expect(JSON.parse(sent(1)[1].body as string)).toEqual(
+        legacy.outcome ? { outcome: legacy.outcome } : {},
+      );
+    },
+  );
+
+  it.each([{}, { matched: 'true' }, { matched: false }])(
+    'never posts on an unconfirmed verification %j',
+    async (body) => {
+      sessionStorage.setItem('m3d_demo_payment_retry_80', JSON.stringify({ key: 'old' }));
+      fetchMock.mockResolvedValueOnce(respond(200, body));
+      expect(await retryDemoPayment(80)).toMatchObject({ ok: false, recovery: true });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(sent(0)[1].method).toBe('GET');
+    },
+  );
+
+  it('does not replay when the lease changes while verification is decoded', async () => {
+    sessionStorage.setItem('m3d_demo_payment_retry_82', JSON.stringify({ key: 'old' }));
+    let release!: (body: unknown) => void;
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    });
+    const pending = retryDemoPayment(82);
+    await vi.waitFor(() => expect(release).toBeDefined());
+    document.cookie = 'm3d_demo_csrf=replacement.sig';
+    release({ matched: true });
+    expect(await pending).toMatchObject({ ok: false });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem('m3d_demo_payment_retry_82')).toBe(
+      JSON.stringify({ key: 'old' }),
+    );
+  });
+
+  it('requires fresh authorization from the current lease and unchanged record', async () => {
+    sessionStorage.setItem('m3d_demo_payment_retry_81', JSON.stringify({ key: 'old' }));
+    const binding = captureDemoPaymentLease();
+    const stored = legacyRetrySnapshot(81);
+    expect(binding).not.toBeNull();
+    document.cookie = 'm3d_demo_csrf=replacement.sig';
+    expect(await retryDemoPayment(81, 'approved', { binding: binding!, stored })).toMatchObject({
+      ok: false,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(legacyRetrySnapshot(81)).toBe(stored);
+  });
 
   it('repeats the same request after an inconclusive retry', async () => {
     fetchMock.mockResolvedValueOnce(respond(500, {}));
