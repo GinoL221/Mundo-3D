@@ -34,6 +34,11 @@ let owner: CartIdentity | null = null;
 let serverRows: CartItem[] | null = null;
 let baseline = 0;
 let renewedFrom: number | null = null;
+let unavailableGeneration: number | null = null;
+
+export function renewalUnavailable(): boolean {
+  return unavailableGeneration === demoCredentialGeneration();
+}
 
 export function wasCartRenewed(generation: number): boolean {
   return renewedFrom === generation && isCartCurrent();
@@ -44,6 +49,7 @@ let verification: { generation: number; result: Promise<boolean> } | null = null
 export function claimCart(rows: CartItem[] | null = null): void {
   baseline++;
   renewedFrom = null;
+  unavailableGeneration = null;
   verification = null;
   serverRows = rows;
   cartGeneration = demoCredentialGeneration();
@@ -65,9 +71,13 @@ export function verifyCartRenewal(): Promise<boolean> {
   if (!owner || !isDemoSessionActive()) return Promise.resolve(false);
   if (verification?.generation === generation) return verification.result;
   const original = baseline;
-  const result = verifyCartIdentity(owner, generation).then((matches) => {
+  let unavailable = false;
+  const result = verifyCartIdentity(owner, generation, () => {
+    unavailable = true;
+  }).then((matches) => {
     if (original !== baseline || generation !== demoCredentialGeneration()) return false;
     verification = null;
+    unavailableGeneration = unavailable ? generation : null;
     if (matches) {
       renewedFrom = cartGeneration;
       cartGeneration = generation;

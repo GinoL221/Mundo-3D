@@ -159,7 +159,8 @@ export async function hydrateFromServer(options?: {
     // guarantee it has landed server-side — without this await, a burst
     // flushed here could still be in flight when the GET resolves, and its
     // (stale) response would overwrite the very state we just flushed.
-    await flushCartSync();
+    const flushed = await flushCartSync();
+    if (!flushed && hasPendingSync()) return superseded();
     if (demoCredentialGeneration() !== credentialGeneration) return superseded();
 
     let res: Response;

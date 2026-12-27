@@ -1,4 +1,4 @@
-import { getSessionUser, isDemoSessionActive } from '../../../config';
+import { demoCredentialGeneration, getSessionUser, isDemoSessionActive } from '../../../config';
 import {
   cartItems,
   cartTotal,
@@ -7,6 +7,7 @@ import {
   isCartCurrent,
   persistCart,
   recordCartEdit,
+  verifyCartRenewal,
   type APICartSyncPayload,
   type CartItem,
 } from './cartState';
@@ -57,7 +58,15 @@ export class CartService {
     product: { id: number; name: string; image: string; price: number },
     qty = 1,
   ): void {
-    if (!CartService.ensureCurrentCart() && !isCartCurrent()) return;
+    if (!CartService.ensureCurrentCart() && !isCartCurrent()) {
+      const generation = demoCredentialGeneration();
+      void verifyCartRenewal().then((verified) => {
+        if (verified && generation === demoCredentialGeneration() && isCartCurrent()) {
+          CartService.addToCart(product, qty);
+        }
+      });
+      return;
+    }
     const current = cartItems.get();
     const existing = current.find((i) => i.productId === product.id);
 

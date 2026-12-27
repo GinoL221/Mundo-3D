@@ -32,6 +32,7 @@ export function captureCartIdentity(): CartIdentity | null {
 export async function verifyCartIdentity(
   identity: CartIdentity,
   generation: number,
+  onUnavailable?: () => void,
 ): Promise<boolean> {
   if (generation !== demoCredentialGeneration()) return false;
   const controller = new AbortController();
@@ -39,6 +40,7 @@ export async function verifyCartIdentity(
   try {
     const deadline = new Promise<false>((resolve) => {
       timeout = setTimeout(() => {
+        onUnavailable?.();
         controller.abort();
         resolve(false);
       }, 10_000);
@@ -50,7 +52,10 @@ export async function verifyCartIdentity(
         cache: 'no-store',
         signal: controller.signal,
       });
-      if (!response.ok) return false;
+      if (!response.ok) {
+        if (response.status !== 401 && response.status !== 403) onUnavailable?.();
+        return false;
+      }
       const body: unknown = await response.json();
       if (generation !== demoCredentialGeneration() || !body || typeof body !== 'object')
         return false;
@@ -81,6 +86,7 @@ export async function verifyCartIdentity(
     };
     return await Promise.race([check(), deadline]);
   } catch {
+    onUnavailable?.();
     return false;
   } finally {
     clearTimeout(timeout);

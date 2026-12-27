@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cartItems, type CartItem } from './cartState';
 import { CartService } from './CartService';
 import * as cartSync from './cartSync';
+import * as continuity from './cartContinuity';
 import {
   clearCheckoutAttempt,
   getPendingCheckoutKey,
@@ -292,6 +293,91 @@ describe('demo checkout recovery', () => {
       );
     },
   );
+
+  describe('renewal in another tab', () => {
+    const expiry = '2030-01-01T00:00:00Z';
+    const session = jsonResponse(200, {
+      active: true,
+      role: 'USER',
+      user: { idUser: 1 },
+      lease: { absoluteExpiresAt: expiry },
+    });
+    const puts = () => fetchMock.mock.calls.filter(([, init]) => init.method === 'PUT');
+    const rotate = () => {
+      document.cookie = 'm3d_demo_csrf=rotated.sig';
+    };
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.spyOn(continuity, 'captureCartIdentity').mockReturnValue({
+        expiry,
+        userId: 1,
+        role: 'USER',
+      });
+      localStorage.setItem('m3d_demo_cart', JSON.stringify(CART));
+      CartService.loadCartFromStorage();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('keeps an unsent edit across an unavailable probe and hydration', async () => {
+      CartService.updateQuantity(1, 3);
+      rotate();
+      fetchMock.mockImplementation((url: string) =>
+        Promise.resolve(
+          url.endsWith('/session') ? jsonResponse(503, {}) : jsonResponse(200, { items: [] }),
+        ),
+      );
+      expect(await cartSync.flushCartSync()).toBe(false);
+      await CartService.hydrateFromServer();
+      expect(cartItems.get()).toEqual([{ ...CART[0], quantity: 3 }]);
+      expect(cartSync.hasPendingSync()).toBe(true);
+      expect(puts()).toHaveLength(0);
+    });
+
+    it('cannot confirm a failed probe until the quantity reaches the server', async () => {
+      CartService.updateQuantity(1, 3);
+      rotate();
+      fetchMock
+        .mockResolvedValueOnce(jsonResponse(503, {}))
+        .mockResolvedValueOnce(jsonResponse(503, {}));
+      expect(await cartSync.flushCartSync()).toBe(false);
+      expect(await cartSync.confirmCartSync()).toBe(false);
+      expect(puts()).toHaveLength(0);
+      fetchMock.mockResolvedValueOnce(session).mockResolvedValueOnce(jsonResponse(200, {}));
+      expect(await cartSync.confirmCartSync()).toBe(true);
+      expect(puts()).toHaveLength(1);
+      expect(JSON.parse(puts()[0][1].body).items).toEqual([{ productId: 1, quantity: 3 }]);
+    });
+
+    it('does not keep the old edit queued after a confirmed replacement', async () => {
+      CartService.updateQuantity(1, 3);
+      rotate();
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse(200, {
+          active: true,
+          role: 'USER',
+          user: { idUser: 1 },
+          lease: { absoluteExpiresAt: 'other' },
+        }),
+      );
+      expect(await cartSync.flushCartSync()).toBe(false);
+      expect(cartSync.hasPendingSync()).toBe(false);
+      expect(puts()).toHaveLength(0);
+    });
+
+    it('adds the first product after idle renewal only after verification', async () => {
+      rotate();
+      fetchMock.mockResolvedValueOnce(session).mockResolvedValueOnce(jsonResponse(200, {}));
+      CartService.addToCart({ id: 5, name: 'Nueva', image: 'n.jpg', price: 50 });
+      expect(cartItems.get()).toEqual(CART);
+      await vi.advanceTimersByTimeAsync(350);
+      expect(cartItems.get().map((i) => i.productId)).toEqual([1, 5]);
+      expect(puts()).toHaveLength(1);
+      expect(JSON.parse(puts()[0][1].body).items).toEqual([
+        { productId: 1, quantity: 2 },
+        { productId: 5, quantity: 1 },
+      ]);
+    });
+  });
 
   describe('when the demo ended without notice', () => {
     const own = [{ ...CART[0], productId: 9 }];

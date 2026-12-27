@@ -3,6 +3,7 @@ import {
   cartItems,
   isCartCurrent,
   rememberCartOwner,
+  renewalUnavailable,
   verifyCartRenewal,
   persistCart,
   type CartItem,
@@ -205,6 +206,18 @@ export function flushCartSync(): Promise<boolean> {
     const revision = burstRevision;
     const generation = demoCredentialGeneration();
     const pending = verifyCartRenewal().then((verified) => {
+      if (
+        !verified &&
+        revision === burstRevision &&
+        items === cartItems.get() &&
+        generation === demoCredentialGeneration() &&
+        renewalUnavailable()
+      ) {
+        // Keep the original generation and rollback baseline. A later explicit
+        // flush must prove continuity again; never loop on an unavailable probe.
+        pendingItems = items;
+        burstPreviousItems = previous;
+      }
       if (
         !verified ||
         revision !== burstRevision ||
