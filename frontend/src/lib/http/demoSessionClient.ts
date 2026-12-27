@@ -38,13 +38,11 @@ let demoRefreshInFlight: Promise<DemoRefreshResult> | null = null;
 let refreshGeneration = 0;
 let confirmedGeneration: number | undefined;
 
-export function pendingDemoRefresh(): Promise<boolean> | null {
+export function pendingDemoRefresh(): Promise<number> | null {
   const started = refreshGeneration;
-  return (
-    demoRefreshInFlight?.then(
-      (result) => result === 'refreshed' && started === demoCredentialGeneration(),
-    ) ?? null
-  );
+  // This is a first send, not a replay. A failed renewal alone says nothing
+  // about whether the unchanged credential can serve this request.
+  return demoRefreshInFlight?.then(() => started) ?? null;
 }
 
 let hydrationVersion = 0;
@@ -226,7 +224,16 @@ export async function switchDemoRole(role: DemoRole): Promise<SwitchDemoRoleResu
   const pendingRefresh = demoRefreshInFlight;
   let generation = pendingRefresh ? refreshGeneration : demoCredentialGeneration();
   if (pendingRefresh) {
-    await pendingRefresh;
+    const coldAtStart = !getDemoSession()?.lease?.absoluteExpiresAt;
+    const result = await pendingRefresh;
+    if (
+      coldAtStart &&
+      result === 'refreshed' &&
+      confirmedGeneration !== undefined &&
+      generation === refreshGeneration
+    ) {
+      generation = confirmedGeneration;
+    }
     if (generation !== demoCredentialGeneration()) return { ok: false, reason: 'expired' };
   }
   if (demoRefreshInFlight) return { ok: false, reason: 'error' };

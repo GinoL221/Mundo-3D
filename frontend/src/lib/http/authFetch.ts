@@ -130,8 +130,8 @@ async function demoAuthFetch(targetUrl: string, init?: RequestInit): Promise<Res
       route.pathname,
     );
   const renewal = pendingDemoRefresh();
-  if (renewal && !(await renewal)) return new Response(null, { status: 401 });
-  const generation = demoCredentialGeneration();
+  const generation = renewal ? await renewal : demoCredentialGeneration();
+  if (generation !== demoCredentialGeneration()) return new Response(null, { status: 401 });
   const leaseBefore = sensitivePayment ? getDemoSession()?.lease : undefined;
   const identityBefore = leaseBefore?.absoluteExpiresAt ?? leaseBefore?.allocatedAt;
   const sameSession = (): boolean => {

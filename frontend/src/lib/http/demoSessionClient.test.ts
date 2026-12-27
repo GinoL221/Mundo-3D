@@ -311,6 +311,70 @@ describe('demoSessionClient', () => {
     expect(cookies.get(DEMO_CSRF_COOKIE_NAME)).toBe('replacement.sig');
   });
 
+  it('sends a queued cart read after an unrelated 503 with unchanged credentials', async () => {
+    stubEnv(`${DEMO_CSRF_COOKIE_NAME}=original.sig`);
+    const { authFetch } = await import('./authFetch');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ items: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const refresh = ensureDemoRefreshed();
+    const read = authFetch('/api/demo/cart');
+    expect(await refresh).toBe(false);
+    expect((await read).status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/demo/cart',
+      expect.objectContaining({ headers: { 'X-CSRF-Token': 'original.sig' } }),
+    );
+  });
+
+  it('checks the credential at dispatch after the pending renewal settles', async () => {
+    stubEnv(`${DEMO_CSRF_COOKIE_NAME}=original.sig`);
+    const { authFetch } = await import('./authFetch');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ items: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const refresh = ensureDemoRefreshed();
+    const read = authFetch('/api/demo/cart');
+    await refresh;
+    document.cookie = `${DEMO_CSRF_COOKIE_NAME}=replacement.sig; path=/`;
+    expect((await read).status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('switches a cold tab with the verified cookie of an already running renewal', async () => {
+    stubEnv(`${DEMO_CSRF_COOKIE_NAME}=before.sig`);
+    let transition!: ReturnType<typeof switchDemoRole>;
+    const staff = { ...buyerSession, role: 'STAFF' };
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        document.cookie = `${DEMO_CSRF_COOKIE_NAME}=renewed.sig; path=/`;
+        return {
+          ok: true,
+          json: async () => {
+            transition = switchDemoRole('STAFF');
+            return buyerSession;
+          },
+        };
+      })
+      .mockResolvedValueOnce(Response.json(staff));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await ensureDemoRefreshed()).toBe(true);
+    expect(await transition).toEqual({ ok: true, session: staff });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      `${API_URL}/api/demo/session/role`,
+      expect.objectContaining({
+        headers: expect.objectContaining({ 'X-CSRF-Token': 'renewed.sig' }),
+      }),
+    );
+  });
+
   it('deduplicates concurrent demo refreshes via single-flight POST /api/demo/session/refresh', async () => {
     stubEnv(`${DEMO_CSRF_COOKIE_NAME}=demo.tok`);
     let resolveFetch!: (res: Response) => void;
