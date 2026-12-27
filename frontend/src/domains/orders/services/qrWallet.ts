@@ -8,6 +8,7 @@ export interface QrPreview {
   /** Decimal ARS. */
   amount: string;
   expiresAt: string;
+  serverNow?: string;
 }
 
 export type QrWalletState =
@@ -64,6 +65,7 @@ export function createQrWallet({
 }) {
   let state: QrWalletState = { phase: 'loading' };
   let expiry: ReturnType<typeof setTimeout> | undefined;
+  let deadline: number | null = null;
 
   const set = (next: QrWalletState): void => {
     state = next;
@@ -86,15 +88,17 @@ export function createQrWallet({
     return { status: res.status, ok: res.ok, json };
   };
 
-  const hasExpired = (preview: QrPreview): boolean => Date.parse(preview.expiresAt) <= Date.now();
+  const hasExpired = (): boolean => deadline !== null && performance.now() >= deadline;
 
   const offer = (preview: QrPreview, throttled?: boolean): void => {
-    if (hasExpired(preview)) return set({ phase: 'expired' });
+    if (hasExpired()) return set({ phase: 'expired' });
     clearTimeout(expiry);
-    expiry = setTimeout(
-      () => set({ phase: 'expired' }),
-      Date.parse(preview.expiresAt) - Date.now(),
-    );
+    if (deadline !== null) {
+      expiry = setTimeout(
+        () => offer(preview, throttled),
+        Math.min(deadline - performance.now(), 2_147_483_647),
+      );
+    }
     set(throttled ? { phase: 'ready', preview, throttled } : { phase: 'ready', preview });
   };
 
@@ -106,7 +110,14 @@ export function createQrWallet({
       try {
         const res = await post('preview', { token });
         if (isSpent(res.status)) return set({ phase: 'invalid' });
-        if (res.ok && isPreview(res.json)) return offer(res.json);
+        if (res.ok && isPreview(res.json)) {
+          const serverTime =
+            typeof res.json.serverNow === 'string' ? Date.parse(res.json.serverNow) : NaN;
+          deadline = Number.isFinite(serverTime)
+            ? performance.now() + Date.parse(res.json.expiresAt) - serverTime
+            : null;
+          return offer(res.json);
+        }
       } catch {
         // Reported below as unavailable.
       }
@@ -117,7 +128,7 @@ export function createQrWallet({
     async resolve(outcome: QrOutcome): Promise<void> {
       if (state.phase !== 'ready') return;
       const { preview } = state;
-      if (hasExpired(preview)) return set({ phase: 'expired' });
+      if (hasExpired()) return set({ phase: 'expired' });
       set({ phase: 'sending', preview });
       try {
         const res = await post('resolve', { token, outcome });

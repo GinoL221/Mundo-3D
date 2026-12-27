@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQrWallet, formatQrAmount, takeQrToken, type QrWalletState } from './qrWallet';
 
 const NOW = Date.parse('2026-12-27T12:00:00.000Z');
-const PREVIEW = { orderId: 41, amount: '8500.50', expiresAt: '2026-12-27T12:05:00.000Z' };
+const PREVIEW = {
+  orderId: 41,
+  amount: '8500.50',
+  expiresAt: '2026-12-27T12:05:00.000Z',
+  serverNow: '2026-12-27T12:00:00.000Z',
+};
 
 const respond = (status: number, body: unknown) => ({
   ok: status >= 200 && status < 300,
@@ -162,6 +167,21 @@ describe('QR wallet', () => {
     expect(last().phase).toBe('ready');
   });
 
+  it.each([undefined, '2026-12-27T12:00:00.000Z'])(
+    'keeps a fresh code actionable when the phone is six minutes fast (serverNow: %s)',
+    async (serverNow) => {
+      vi.setSystemTime(NOW + 360_000);
+      fetchMock.mockResolvedValueOnce(respond(200, { ...PREVIEW, serverNow }));
+      const instance = wallet();
+      await instance.load();
+      expect(last().phase).toBe('ready');
+      fetchMock.mockResolvedValueOnce(respond(200, { status: 'approved' }));
+      await instance.resolve('approved');
+      expect(last().phase).toBe('approved');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it('expires on time and refuses to send afterwards', async () => {
     const instance = await ready();
     await vi.advanceTimersByTimeAsync(299_999);
@@ -174,10 +194,35 @@ describe('QR wallet', () => {
 
   it('checks expiry at the tap when the timer was throttled', async () => {
     const instance = await ready();
-    vi.setSystemTime(NOW + 300_000);
+    vi.spyOn(performance, 'now').mockReturnValue(300_000);
     await instance.resolve('approved');
+    vi.restoreAllMocks();
     expect(last().phase).toBe('expired');
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([undefined, 'invalid'])(
+    'leaves expiry to the server without a valid server time: %s',
+    async (serverNow) => {
+      fetchMock.mockResolvedValueOnce(respond(200, { ...PREVIEW, serverNow }));
+      const instance = wallet();
+      await instance.load();
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(last().phase).toBe('ready');
+      fetchMock.mockResolvedValueOnce(respond(410, {}));
+      await instance.resolve('approved');
+      expect(last().phase).toBe('invalid');
+    },
+  );
+
+  it('retains the original server-relative deadline after a 429', async () => {
+    const instance = await ready();
+    await vi.advanceTimersByTimeAsync(240_000);
+    fetchMock.mockResolvedValueOnce(respond(429, {}));
+    await instance.resolve('approved');
+    expect(last().phase).toBe('ready');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(last().phase).toBe('expired');
   });
 
   it('formats pesos', () => {
