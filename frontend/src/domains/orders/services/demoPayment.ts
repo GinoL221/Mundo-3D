@@ -91,7 +91,7 @@ interface DemoLeaseBinding {
   generation: number;
 }
 interface StoredRetry extends DemoRetryAttempt {
-  identity: string;
+  identity?: string;
 }
 const memoryAttempts = new Map<number, StoredRetry>();
 
@@ -190,10 +190,7 @@ export async function reconcileDemoPayment(orderId: number): Promise<DemoReconci
   }
 }
 
-/** The retry whose answer never arrived, which the next one must repeat. */
-export function getUnresolvedDemoRetry(orderId: number): DemoRetryAttempt | null {
-  const binding = captureDemoPaymentLease();
-  if (!binding) return null;
+function readStoredRetry(orderId: number): StoredRetry | null {
   let stored: StoredRetry | null = memoryAttempts.get(orderId) ?? null;
   if (!stored) {
     try {
@@ -204,7 +201,15 @@ export function getUnresolvedDemoRetry(orderId: number): DemoRetryAttempt | null
       return null;
     }
   }
-  if (stored?.identity !== binding.identity || typeof stored.key !== 'string') return null;
+  return stored && typeof stored.key === 'string' ? stored : null;
+}
+
+/** Only a verified owner can replay the original key and outcome. */
+export function getUnresolvedDemoRetry(orderId: number): DemoRetryAttempt | null {
+  const binding = captureDemoPaymentLease();
+  if (!binding) return null;
+  const stored = readStoredRetry(orderId);
+  if (stored?.identity !== binding.identity) return null;
   if (stored.outcome !== undefined && !['approved', 'pending', 'rejected'].includes(stored.outcome))
     return null;
   return { key: stored.key, outcome: stored.outcome };
@@ -245,6 +250,17 @@ export async function retryDemoPayment(
 ): Promise<DemoRetryResult> {
   const binding = captureDemoPaymentLease();
   if (!binding) return { ok: false, unresolved: true, message: SESSION_EXPIRED };
+  // Older records have no lease. Neither replaying them in a different sandbox
+  // nor replacing a possibly committed operation with a new key is safe.
+  const stored = readStoredRetry(orderId);
+  if (stored && !stored.identity) {
+    return {
+      ok: false,
+      unresolved: true,
+      message:
+        'Hay un reintento anterior sin confirmar. No podemos verificar su sesión y no enviamos otro pago. Revisá el estado en Mis pedidos.',
+    };
+  }
   const attempt = getUnresolvedDemoRetry(orderId) ?? { key: crypto.randomUUID(), outcome };
   rememberRetry(orderId, attempt, binding.identity);
 

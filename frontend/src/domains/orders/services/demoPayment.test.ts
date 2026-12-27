@@ -76,6 +76,25 @@ describe('demo payment service', () => {
     expect(await fetchDemoPayment(1)).toEqual({ kind: 'unknown' });
   });
 
+  it.each([{ key: 'legacy', outcome: 'approved' }, { key: 'legacy' }])(
+    'never silently replaces or replays an unbound retry %j',
+    async (legacy) => {
+      const key = 'm3d_demo_payment_retry_78';
+      sessionStorage.setItem(key, JSON.stringify(legacy));
+      expect(getUnresolvedDemoRetry(78)).toBeNull();
+      for (const outcome of ['rejected', 'pending'] as const) {
+        expect(await retryDemoPayment(78, outcome)).toEqual({
+          ok: false,
+          unresolved: true,
+          message:
+            'Hay un reintento anterior sin confirmar. No podemos verificar su sesión y no enviamos otro pago. Revisá el estado en Mis pedidos.',
+        });
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(sessionStorage.getItem(key)).toBe(JSON.stringify(legacy));
+      }
+    },
+  );
+
   it('repeats the same request after an inconclusive retry', async () => {
     fetchMock.mockResolvedValueOnce(respond(500, {}));
     expect(await retryDemoPayment(41, 'approved')).toMatchObject({ ok: false, unresolved: true });
