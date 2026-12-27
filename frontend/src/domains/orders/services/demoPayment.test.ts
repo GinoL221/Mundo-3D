@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   fetchDemoPayment,
+  clearDemoRetry,
   getUnresolvedDemoRetry,
   presentDemoPayment,
+  reconcileDemoPayment,
   retryDemoPayment,
   safeMercadoPagoUrl,
   type DemoPayment,
@@ -105,5 +107,76 @@ describe('demo payment service', () => {
     expect(safeMercadoPagoUrl('https://www.mercadopago.com.ar.evil.invalid/x')).toBeNull();
     expect(safeMercadoPagoUrl('http://www.mercadopago.com.ar/x')).toBeNull();
     expect(safeMercadoPagoUrl('https://user@www.mercadopago.com.ar/x')).toBeNull();
+  });
+
+  const HOSTED = { ...REJECTED, method: 'mercadopago', status: 'pending' } as const;
+
+  it('checks the payment with a bare POST and returns the view, even if unchanged', async () => {
+    fetchMock.mockResolvedValue(respond(200, HOSTED));
+    expect(await reconcileDemoPayment(41)).toEqual({ ok: true, payment: HOSTED });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sent(0)[0]).toMatch(/\/api\/demo\/orders\/41\/payment\/reconcile$/);
+    expect(sent(0)[1].method).toBe('POST');
+    expect(sent(0)[1].body).toBeUndefined();
+    expect(new Headers(sent(0)[1].headers).has('Idempotency-Key')).toBe(false);
+  });
+
+  it('explains each failed check once, keeping the unresolved retry', async () => {
+    fetchMock.mockResolvedValueOnce(respond(500, {}));
+    await retryDemoPayment(41);
+    const attempt = getUnresolvedDemoRetry(41);
+    const cases: [number, RegExp][] = [
+      [429, /Esperá/],
+      [403, /Comprador/],
+      [404, /Mis pedidos/],
+      [503, /Probá de nuevo/],
+      [200, /Probá de nuevo/],
+    ];
+    for (const [status, message] of cases) {
+      fetchMock.mockResolvedValueOnce(respond(status, {}));
+      expect(await reconcileDemoPayment(41)).toEqual({
+        ok: false,
+        message: expect.stringMatching(message),
+      });
+    }
+    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    expect(await reconcileDemoPayment(41)).toMatchObject({ ok: false });
+    expect(fetchMock).toHaveBeenCalledTimes(cases.length + 2);
+    expect(getUnresolvedDemoRetry(41)).toEqual(attempt);
+    clearDemoRetry(41);
+  });
+
+  it('reports an expired demo session on a check', async () => {
+    fetchMock.mockResolvedValue(respond(401, {}));
+    expect(await reconcileDemoPayment(41)).toEqual({
+      ok: false,
+      message: expect.stringMatching(/sesión demo venció/),
+    });
+  });
+
+  it('gives up on a check after 10 seconds', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockReturnValue(new Promise(() => {}));
+    let settled: unknown;
+    void reconcileDemoPayment(41).then((result) => (settled = result));
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(settled).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toMatchObject({ ok: false, message: expect.stringMatching(/tardó/) });
+    expect(sent(0)[1].signal?.aborted).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it('offers the check only for open hosted payments and explains a missing link', () => {
+    const present = (payment: DemoPayment) => presentDemoPayment(payment, String);
+    expect(present(HOSTED).canCheck).toBe(true);
+    expect(present({ ...HOSTED, status: 'rejected' }).canCheck).toBe(true);
+    expect(present({ ...HOSTED, status: 'approved' }).canCheck).toBe(false);
+    expect(present({ ...HOSTED, status: 'cancelled' }).canCheck).toBe(false);
+    expect(present(REJECTED).canCheck).toBe(false);
+    expect(present(HOSTED).text).toMatch(/No tenemos un enlace.*Comprobar pago/);
+    const unsafe = present({ ...HOSTED, redirectUrl: 'https://evil.invalid/x' });
+    expect(unsafe.text).toMatch(/no lo abrimos.*Comprobar pago/);
+    expect(unsafe.gatewayUrl).toBeNull();
   });
 });

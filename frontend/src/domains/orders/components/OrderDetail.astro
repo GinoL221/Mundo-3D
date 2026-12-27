@@ -120,6 +120,9 @@
         <a id="order-payment-gateway" class="ui-btn ui-btn--primary" href="/orders" hidden>
           Ir a Mercado Pago
         </a>
+        <button id="order-payment-check" type="button" class="ui-btn ui-btn--secondary" hidden>
+          Comprobar pago con Mercado Pago
+        </button>
         <button id="order-payment-refresh" type="button" class="ui-btn ui-btn--secondary" hidden>
           Actualizar estado
         </button>
@@ -165,6 +168,7 @@
     fetchDemoPayment,
     getUnresolvedDemoRetry,
     presentDemoPayment,
+    reconcileDemoPayment,
     retryDemoPayment,
     type DemoPayment,
     type DemoPaymentLookup,
@@ -209,6 +213,7 @@
   const outcomeGroup = byId<HTMLFieldSetElement>('order-payment-outcome');
   const submitBtn = byId<HTMLButtonElement>('order-payment-submit');
   const refreshBtn = byId<HTMLButtonElement>('order-payment-refresh');
+  const checkBtn = byId<HTMLButtonElement>('order-payment-check');
   let payment: DemoPayment | null = null;
   let paymentBusy = false;
 
@@ -254,6 +259,7 @@
     setHidden(retryForm, status !== 'rejected');
     if (payment && status === 'rejected') renderRetryControls(payment);
     setHidden(refreshBtn, status !== undefined && status !== 'pending');
+    setHidden(checkBtn, !view?.canCheck);
 
     const gateway = byId<HTMLAnchorElement>('order-payment-gateway');
     if (gateway && view?.gatewayUrl) gateway.href = view.gatewayUrl;
@@ -388,10 +394,12 @@
     const idOrder = getOrderId();
     if (idOrder === null || paymentBusy) return;
     refreshBtn.disabled = true;
+    if (checkBtn) checkBtn.disabled = true;
     showPaymentError('');
     setText('order-payment-status', 'Consultando el estado del pago…');
     const lookup = await fetchDemoPayment(idOrder);
     refreshBtn.disabled = false;
+    if (checkBtn) checkBtn.disabled = false;
     if (lookup.kind !== 'ok') {
       setText('order-payment-status', '');
       showPaymentError('No pudimos actualizar el estado. Probá de nuevo en unos instantes.');
@@ -404,6 +412,41 @@
     await refreshOrderStatus(idOrder);
   });
 
+  checkBtn?.addEventListener('click', async () => {
+    if (!payment || paymentBusy) return;
+    const current = payment;
+    const setChecking = (checking: boolean): void => {
+      paymentBusy = checking;
+      checkBtn.disabled = checking;
+      checkBtn.textContent = checking ? 'Comprobando…' : 'Comprobar pago con Mercado Pago';
+      if (refreshBtn) refreshBtn.disabled = checking;
+      if (submitBtn) submitBtn.disabled = checking;
+    };
+    showPaymentError('');
+    setText('order-payment-status', 'Comprobando el pago con Mercado Pago…');
+    setChecking(true);
+    const result = await reconcileDemoPayment(current.orderId);
+    setChecking(false);
+    if (!result.ok) {
+      setText('order-payment-status', '');
+      showPaymentError(result.message);
+      checkBtn.focus();
+      return;
+    }
+    renderPayment({ kind: 'ok', payment: result.payment });
+    const { title } = presentDemoPayment(result.payment, formatPrice);
+    const changed = result.payment.status !== current.status;
+    setText(
+      'order-payment-status',
+      changed
+        ? `Comprobación lista: ${title}.`
+        : `Sin novedades: ${title}. Podés volver a comprobar más tarde.`,
+    );
+    if (changed) byId('order-payment-title')?.focus();
+    else checkBtn.focus();
+    await refreshOrderStatus(current.orderId);
+  });
+
   retryForm?.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!payment || paymentBusy) return;
@@ -414,18 +457,22 @@
             ?.value as DemoRetryOutcome)
         : undefined;
     paymentBusy = true;
+    if (checkBtn) checkBtn.disabled = true;
     showPaymentError('');
     setText('order-payment-status', 'Procesando el pago…');
     const pending = retryDemoPayment(current.orderId, outcome);
     renderRetryControls(current);
     const result = await pending;
     paymentBusy = false;
+    if (checkBtn) checkBtn.disabled = false;
     setText('order-payment-status', '');
 
     if (!result.ok) {
       // A definitive refusal usually means the state moved on: show the current one.
-      if (!result.unresolved) renderPayment(await fetchDemoPayment(current.orderId));
-      else renderRetryControls(current);
+      if (!result.unresolved) {
+        renderPayment(await fetchDemoPayment(current.orderId));
+        await refreshOrderStatus(current.orderId);
+      } else renderRetryControls(current);
       showPaymentError(result.message);
       return;
     }

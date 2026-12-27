@@ -30,6 +30,10 @@ export type DemoRetryResult =
   // `unresolved`: the attempt may have been applied, so only it may be repeated.
   | { ok: false; unresolved: boolean; message: string };
 
+export type DemoReconcileResult =
+  | { ok: true; payment: DemoPayment }
+  | { ok: false; message: string };
+
 export interface DemoRetryAttempt {
   key: string;
   outcome?: DemoRetryOutcome;
@@ -60,6 +64,18 @@ const ADDRESS_NAMES = { centro: 'Centro', norte: 'Norte' } as const;
 
 const INCONCLUSIVE_STATUSES: readonly number[] = [401, 403, 408, 425, 429];
 
+const CHECK_TIMEOUT_MS = 10_000;
+
+const SESSION_EXPIRED = 'Tu sesión demo venció. Iniciá una nueva demo para seguir probando.';
+const CHECK_FAILED =
+  'No pudimos comprobar el pago. Probá de nuevo en unos instantes, sin crear otro pedido.';
+const CHECK_ERRORS: Record<number, string> = {
+  401: SESSION_EXPIRED,
+  403: 'No pudimos comprobar el pago con esta cuenta. Volvé al rol Comprador y probá de nuevo.',
+  404: 'No encontramos el pago de este pedido. Revisalo desde Mis pedidos.',
+  429: 'Hiciste muchas comprobaciones seguidas. Esperá unos minutos y volvé a comprobar.',
+};
+
 // Fallback for when sessionStorage is unavailable.
 const memoryAttempts = new Map<number, DemoRetryAttempt>();
 
@@ -89,6 +105,41 @@ export async function fetchDemoPayment(orderId: number): Promise<DemoPaymentLook
     return isPayment(payment) ? { kind: 'ok', payment } : { kind: 'unknown' };
   } catch {
     return { kind: 'unknown' };
+  }
+}
+
+/** Asks the server to check a hosted payment with its provider. Never retried automatically. */
+export async function reconcileDemoPayment(orderId: number): Promise<DemoReconcileResult> {
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Raced as well as aborted: a session refresh inside authFetch ignores the signal.
+  const timedOut = new Promise<DemoReconcileResult>((resolve) => {
+    timer = setTimeout(() => {
+      abort.abort();
+      resolve({
+        ok: false,
+        message:
+          'La comprobación tardó demasiado. Esperá un momento y volvé a comprobar, sin crear otro pedido.',
+      });
+    }, CHECK_TIMEOUT_MS);
+  });
+  const request = async (): Promise<DemoReconcileResult> => {
+    try {
+      const res = await authFetch(`${paymentUrl(orderId)}/reconcile`, {
+        method: 'POST',
+        signal: abort.signal,
+      });
+      if (!res.ok) return { ok: false, message: CHECK_ERRORS[res.status] ?? CHECK_FAILED };
+      const payment: unknown = await res.json();
+      return isPayment(payment) ? { ok: true, payment } : { ok: false, message: CHECK_FAILED };
+    } catch {
+      return { ok: false, message: CHECK_FAILED };
+    }
+  };
+  try {
+    return await Promise.race([request(), timedOut]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -157,7 +208,7 @@ export async function retryDemoPayment(
     return {
       ok: false,
       unresolved: true,
-      message: 'Tu sesión demo venció. Iniciá una nueva demo para seguir probando.',
+      message: SESSION_EXPIRED,
     };
   }
   if (INCONCLUSIVE_STATUSES.includes(res.status)) return unresolved();
@@ -191,8 +242,11 @@ export function presentDemoPayment(payment: DemoPayment, formatAmount: AmountFor
 
   let text = STATUS_TEXTS[status];
   if (status === 'pending' && method === 'cash') text = 'Pagás en efectivo cuando lo retires.';
-  if (pendingUrl && !gatewayUrl) {
-    text = 'El enlace de pago no es de Mercado Pago y no lo abrimos.';
+  if (method === 'mercadopago' && status === 'pending' && !gatewayUrl) {
+    const problem = pendingUrl
+      ? 'El enlace de pago no es de Mercado Pago y no lo abrimos.'
+      : 'No tenemos un enlace para pagar.';
+    text = `${problem} Tocá «Comprobar pago con Mercado Pago»; si sigue pendiente, volvé más tarde sin crear otro pedido.`;
   }
 
   const address = payment.address ? ADDRESS_NAMES[payment.address] : undefined;
@@ -208,5 +262,6 @@ export function presentDemoPayment(payment: DemoPayment, formatAmount: AmountFor
     shippingLabel: payment.shipping ? formatAmount(payment.shipping) : 'Gratis',
     totalLabel: formatAmount(payment.total),
     gatewayUrl,
+    canCheck: method === 'mercadopago' && (status === 'pending' || status === 'rejected'),
   };
 }

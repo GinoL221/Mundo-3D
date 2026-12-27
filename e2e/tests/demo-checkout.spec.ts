@@ -224,6 +224,47 @@ test('refreshes a pending payment without trusting the URL or an unsafe link', a
   await expect(refresh).toBeHidden();
 });
 
+test('checks a hosted payment without a link and prevents overlapping actions', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const payment = { ...PAYMENT, method: 'mercadopago', status: 'pending' };
+  const path = '/api/demo/orders/102/payment/reconcile';
+  const posts: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await mockDemoOrder(page, async (route, pathname) => {
+    const request = route.request();
+    if (request.method() === 'POST') posts.push(pathname);
+    if (pathname === '/api/demo/orders/102') {
+      return route.fulfill({ json: posts.length === 2 ? { ...ORDER, status: 'PAID' } : ORDER });
+    }
+    if (pathname === '/api/demo/orders/102/payment') return route.fulfill({ json: payment });
+    if (pathname !== path) return route.continue();
+    expect(request.headers()['x-csrf-token']).toBe('demo.sig');
+    expect(request.headers()['idempotency-key']).toBeUndefined();
+    expect(request.postData()).toBeNull();
+    await gate;
+    if (posts.length === 1) return route.fulfill({ status: 429, json: {} });
+    return route.fulfill({ json: { ...payment, status: 'approved' } });
+  });
+  await page.goto('/order?id=102');
+  const check = page.locator('#order-payment-check');
+  await expect(check).toBeVisible();
+  await expect(page.locator('#order-payment-gateway')).toBeHidden();
+  expect(await overflows(page)).toBe(false);
+  await check.click();
+  await expect(check).toBeDisabled();
+  await expect(page.locator('#order-payment-refresh')).toBeDisabled();
+  release();
+  await expect(page.locator('#order-payment-error')).toBeVisible();
+  await check.click();
+  await expect(page.locator('#order-payment-title')).toHaveText('Pago aprobado');
+  await expect(page.locator('#order-status')).toHaveText('Confirmado (demo)');
+  await expect(check).toBeHidden();
+  expect(posts).toEqual([path, path]);
+});
+
 test('keeps a seeded order without payment record readable', async ({ page }) => {
   await mockDemoOrder(page, (route, pathname) => {
     if (pathname === '/api/demo/orders/102') {
@@ -235,7 +276,9 @@ test('keeps a seeded order without payment record readable', async ({ page }) =>
     return route.continue();
   });
 
+  const missing = page.waitForResponse('**/api/demo/orders/102/payment');
   await page.goto('/order?id=102');
+  expect((await missing).status()).toBe(404);
   await expect(page.locator('#order-total')).toContainText('5.000');
   await expect(page.locator('#order-payment')).toBeHidden();
   await expect(page.locator('#order-error')).toBeHidden();
