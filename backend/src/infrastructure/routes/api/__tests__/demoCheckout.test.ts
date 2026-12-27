@@ -500,6 +500,108 @@ describe('/api/demo checkout', () => {
   });
 });
 
+describe('/api/demo QR checkout', () => {
+  const qr = { delivery: 'pickup', method: 'qr' };
+
+  // Stands in for the wallet settlement, which has no route yet.
+  function resolveQr(world: ReturnType<typeof makeWorld>, status: 'approved' | 'rejected') {
+    const payment = world.payments.get(1)!;
+    const attempts = payment.attempts!.map((a) =>
+      a.attempt === payment.attempt ? { ...a, status } : a,
+    );
+    world.payments.set(1, { ...payment, status, attempts });
+  }
+
+  it('creates a pending shipped order once without any provider, and replays it', async () => {
+    const world = makeWorld();
+    const createCheckout = jest.fn();
+    setDemoCheckoutProvider({ isEnabled: () => true, createCheckout });
+    const body = { delivery: 'shipping', address: 'centro', method: 'qr' };
+    const first = await post('/checkout', body, 'k1');
+    expect(first.status).toBe(201);
+    expect(first.body).toEqual({
+      orderId: 1,
+      status: 'pending',
+      delivery: 'shipping',
+      address: 'centro',
+      method: 'qr',
+      shipping: 3500,
+      total: 8500,
+    });
+    expect((await post('/checkout', body, 'k1')).body).toEqual(first.body);
+    expect((await get('/1/payment')).body).toEqual(first.body);
+    expect((await get('/1/payment', creds(9))).status).toBe(404);
+    expect([world.orders.length, world.state.stock]).toEqual([1, 8]);
+    expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
+    expect(world.payments.get(1)).toMatchObject({ leaseId: 'lease-1', attempt: 1 });
+    expect(createCheckout).not.toHaveBeenCalled();
+    expect(world.extendCheckoutIdle).not.toHaveBeenCalled();
+  });
+
+  it.each(['approved', 'rejected'] as const)(
+    'replays the initial request after the first attempt is %s',
+    async (status) => {
+      const world = makeWorld();
+      await post('/checkout', qr, 'k1');
+      resolveQr(world, status);
+      const replay = await post('/checkout', qr, 'k1');
+      expect([replay.status, replay.body.status]).toEqual([201, status]);
+      const changed = await post('/checkout', { ...qr, method: 'transfer' }, 'k1');
+      expect([changed.status, changed.body.code]).toEqual([409, 'IDEMPOTENCY_KEY_CONFLICT']);
+      expect([world.orders.length, world.state.stock]).toEqual([1, 8]);
+    },
+  );
+
+  it('opens one fresh pending attempt after a rejection', async () => {
+    const world = makeWorld();
+    await post('/checkout', qr, 'k1');
+    const early = await post('/1/payment/retry', {}, 'r0');
+    expect([early.status, early.body.code]).toEqual([409, 'PAYMENT_NOT_RETRYABLE']);
+    resolveQr(world, 'rejected');
+    const [first, second] = await Promise.all([
+      post('/1/payment/retry', {}, 'r1'),
+      post('/1/payment/retry', {}, 'r1'),
+    ]);
+    expect([first.body.status, second.body.status]).toEqual(['pending', 'pending']);
+    expect(world.payments.get(1)).toMatchObject({
+      attempt: 2,
+      status: 'pending',
+      attempts: [
+        { attempt: 1, status: 'rejected' },
+        { attempt: 2, status: 'pending', retryKey: 'r1', requestedOutcome: null },
+      ],
+    });
+    expect((await post('/checkout', qr, 'k1')).body.status).toBe('pending');
+    expect([world.orders.length, world.state.stock]).toEqual([1, 8]);
+    expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
+  });
+
+  it('takes no simulator outcome and cannot be settled as a hosted payment', async () => {
+    const world = makeWorld();
+    const forced = { outcome: 'approved' };
+    const rejected = await post('/checkout', { ...qr, ...forced }, 'k1');
+    expect([rejected.status, rejected.body.code]).toEqual([400, 'INVALID_CHECKOUT']);
+    expect(world.orders).toHaveLength(0);
+    await post('/checkout', qr, 'k1');
+    resolveQr(world, 'rejected');
+    const retry = await post('/1/payment/retry', forced, 'r1');
+    expect([retry.status, retry.body.code]).toEqual([400, 'INVALID_CHECKOUT']);
+    expect(world.payments.get(1)!.attempt).toBe(1);
+    await expect(
+      settleDemoCheckoutPayment({
+        slotId: 'slot-1',
+        leaseId: 'lease-1',
+        orderId: 1,
+        attempt: 1,
+        status: 'approved',
+        amount: 5000,
+        currency: 'ARS',
+      }),
+    ).resolves.toBe('stale');
+    expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
+  });
+});
+
 describe('/api/demo retry verification', () => {
   it('confirms only a matching journaled retry in the current lease without side effects', async () => {
     const world = makeWorld();
