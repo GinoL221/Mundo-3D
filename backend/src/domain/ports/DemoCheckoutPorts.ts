@@ -65,7 +65,9 @@ export interface DemoCheckoutEntry {
 
 export function effectiveStatus({ orderStatus, payment }: DemoCheckoutEntry): DemoCheckoutStatus {
   if (orderStatus === OrderStatus.CANCELLED) return 'cancelled';
-  if (orderStatus === OrderStatus.PAID) return 'approved';
+  if (orderStatus === OrderStatus.PAID || payment.attempts?.some((a) => a.status === 'approved')) {
+    return 'approved';
+  }
   return payment.status === 'rejected' && hasEarlierPending(payment) ? 'pending' : payment.status;
 }
 

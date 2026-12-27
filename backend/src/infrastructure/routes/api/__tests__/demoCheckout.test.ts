@@ -927,6 +927,17 @@ describe('/api/demo checkout reconciliation', () => {
     }
   });
 
+  it('keeps a journaled approval when the order snapshot still says awaiting payment', async () => {
+    const { world, results } = await twoAttempts();
+    const staleOrder = world.orders[0]!;
+    results.set(1, [paid()]);
+    await post(path, {}).expect(200);
+    expect(world.orders[0]!.status).toBe(OrderStatus.PAID);
+    world.orders[0] = staleOrder;
+    const res = await get('/1/payment');
+    expect([res.body.status, res.body.redirectUrl]).toEqual(['approved', undefined]);
+  });
+
   it('records a late approval webhook on the older attempt', async () => {
     const { world, payment } = await twoAttempts();
     const late = { ...event, status: 'approved' as const, reference: 'pay-1' };
