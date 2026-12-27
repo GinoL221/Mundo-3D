@@ -1,9 +1,15 @@
 import {
   DemoCheckoutProviderRejection,
+  type DemoCheckoutOutcome,
   type DemoCheckoutProviderPort,
 } from '../../domain/ports/DemoCheckoutPorts';
 import type { DemoMercadoPagoConfig } from './mercadoPagoConfig';
-import { encodeReference } from './mercadoPagoReference';
+import {
+  amountInCents,
+  readMercadoPagoPayment,
+  type MercadoPagoPayment,
+} from './mercadoPagoPayment';
+import { encodeReference, type DemoLease } from './mercadoPagoReference';
 import { createSellerVerification } from './mercadoPagoSeller';
 
 const API = 'https://api.mercadopago.com';
@@ -11,16 +17,9 @@ const IDENTITY_URL = 'https://api.mercadolibre.com/users/me';
 const TIMEOUT_MS = 8000;
 // Client errors that may follow, or race with, an accepted request.
 const AMBIGUOUS_STATUSES = new Set([408, 409, 425, 429]);
-
-export interface MercadoPagoPayment {
-  id?: unknown;
-  live_mode?: unknown;
-  collector_id?: unknown;
-  status?: unknown;
-  currency_id?: unknown;
-  transaction_amount?: unknown;
-  external_reference?: unknown;
-}
+// A reference belongs to one attempt, so more results than this are not credible.
+const SEARCH_PAGE_SIZE = 50;
+const SEARCH_MAX_PAGES = 3;
 
 // Errors carry the status at most: provider bodies and credentials must not reach the logs.
 async function call<T>(
@@ -73,7 +72,85 @@ export function fetchMercadoPagoPayment(
   return call<MercadoPagoPayment>(config, `${API}/v1/payments/${encodeURIComponent(paymentId)}`);
 }
 
+type PaymentSearch = DemoLease & { orderId: number; attempt: number; amount: number };
+
+interface FoundPayment {
+  status: DemoCheckoutOutcome;
+  /** The provider's payment id. */
+  reference: string;
+}
+
+interface SearchPage {
+  paging?: { total?: unknown; limit?: unknown; offset?: unknown };
+  results?: unknown;
+}
+
+const isCount = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0;
+
+const untrustedSearch = (): never => {
+  throw new Error('Mercado Pago search returned an untrusted result');
+};
+
+// Either every payment of the reference, all of them trusted, or an error: never a partial list.
+async function searchByReference(
+  config: DemoMercadoPagoConfig,
+  input: PaymentSearch,
+): Promise<readonly FoundPayment[]> {
+  const reference = encodeReference(config.secret, input);
+  const expected = amountInCents(input.amount);
+  const found = new Map<string, FoundPayment>();
+  let total: number | undefined;
+
+  for (let requests = 0; requests < SEARCH_MAX_PAGES; requests += 1) {
+    const query = new URLSearchParams({
+      external_reference: reference,
+      limit: String(SEARCH_PAGE_SIZE),
+      offset: String(found.size),
+    });
+    const page = await call<SearchPage | null>(config, `${API}/v1/payments/search?${query}`);
+    const { paging, results } = page ?? {};
+    const { total: count, limit, offset } = paging ?? {};
+    if (
+      !isCount(count) ||
+      count > SEARCH_PAGE_SIZE * SEARCH_MAX_PAGES ||
+      count !== (total ?? count) ||
+      !isCount(limit) ||
+      limit < 1 ||
+      limit > SEARCH_PAGE_SIZE ||
+      offset !== found.size ||
+      !Array.isArray(results) ||
+      results.length !== Math.min(limit, count - found.size)
+    ) {
+      return untrustedSearch();
+    }
+    total = count;
+
+    for (const result of results as unknown[]) {
+      const payment = (result ?? {}) as MercadoPagoPayment;
+      const read = readMercadoPagoPayment(config, payment);
+      const id = typeof payment.id === 'number' ? String(payment.id) : payment.id;
+      if (
+        read.rejection !== null ||
+        read.cents !== expected ||
+        payment.external_reference !== reference ||
+        (typeof payment.id === 'number' && !Number.isSafeInteger(payment.id)) ||
+        typeof id !== 'string' ||
+        !/^\d{1,20}$/.test(id) ||
+        found.has(id)
+      ) {
+        return untrustedSearch();
+      }
+      found.set(id, { status: read.status, reference: id });
+    }
+    if (found.size === total) return [...found.values()];
+  }
+  return untrustedSearch();
+}
+
 export interface DemoMercadoPagoProvider extends DemoCheckoutProviderPort {
+  /** Rejects unless the provider's answer is complete and trusted; empty means no payments. */
+  searchPayments(input: PaymentSearch): Promise<readonly FoundPayment[]>;
   /** Resolves once the test seller check is known, starting it if needed. */
   verify(): Promise<boolean>;
 }
@@ -85,6 +162,10 @@ export function createDemoMercadoPagoProvider(
   return {
     isEnabled: () => seller.isVerified(),
     verify: () => seller.verify(),
+    async searchPayments(input) {
+      if (!(await seller.verify())) throw new Error('Mercado Pago test seller is not verified');
+      return searchByReference(config, input);
+    },
     async createCheckout(input) {
       if (!(await seller.verify())) {
         throw new DemoCheckoutProviderRejection('Mercado Pago test seller is not verified');

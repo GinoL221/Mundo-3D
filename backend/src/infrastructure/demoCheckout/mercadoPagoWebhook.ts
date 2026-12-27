@@ -1,29 +1,15 @@
 import type { Request, RequestHandler, Response } from 'express';
-import type { DemoCheckoutOutcome } from '../../domain/ports/DemoCheckoutPorts';
 import type { DemoSandboxSlotQueryPort } from '../../domain/ports/DemoSandboxSlotRepositoryPort';
-import {
-  fetchMercadoPagoPayment,
-  type DemoMercadoPagoProvider,
-  type MercadoPagoPayment,
-} from './mercadoPagoClient';
+import { fetchMercadoPagoPayment, type DemoMercadoPagoProvider } from './mercadoPagoClient';
 import type { DemoMercadoPagoConfig } from './mercadoPagoConfig';
-import { decodeReference, leaseTag } from './mercadoPagoReference';
+import { readMercadoPagoPayment, type MercadoPagoPayment } from './mercadoPagoPayment';
+import { leaseTag } from './mercadoPagoReference';
 import { isValidMercadoPagoSignature } from './mercadoPagoSignature';
 import { settleDemoCheckoutPayment } from './settle';
 import { PinoLogger } from '../logging/PinoLogger';
 import * as rtMod from '../maintenance/demoSandboxRuntime';
 
 const logger = new PinoLogger();
-
-// Refunds, chargebacks and unknown statuses are deliberately absent.
-const OUTCOMES = new Map<unknown, DemoCheckoutOutcome>([
-  ['approved', 'approved'],
-  ['rejected', 'rejected'],
-  ['cancelled', 'rejected'],
-  ['pending', 'pending'],
-  ['in_process', 'pending'],
-  ['authorized', 'pending'],
-]);
 
 // The reference carries only a tag, so the lease is recovered from the leased slots.
 async function findLease(secret: string, tag: string) {
@@ -38,33 +24,35 @@ async function findLease(secret: string, tag: string) {
   return null;
 }
 
+// Reasons are a fixed vocabulary: nothing from the provider or the buyer is logged.
+function ignored(reason: string): void {
+  logger.warn(
+    { event: 'demo_mercadopago_notification_ignored', reason },
+    'Demo Mercado Pago notification ignored',
+  );
+}
+
 async function apply(
-  { secret, sellerId }: DemoMercadoPagoConfig,
+  config: DemoMercadoPagoConfig,
   paymentId: string,
   payment: MercadoPagoPayment,
 ): Promise<void> {
-  const { transaction_amount: amount } = payment;
-  const status = OUTCOMES.get(payment.status);
-  const reference = decodeReference(secret, payment.external_reference);
-  const trusted =
-    String(payment.id) === paymentId &&
-    payment.live_mode === false &&
-    typeof payment.collector_id === 'number' &&
-    String(payment.collector_id) === sellerId &&
-    payment.currency_id === 'ARS' &&
-    typeof amount === 'number';
-  if (!trusted || !status || !reference) return;
-  const lease = await findLease(secret, reference.tag);
-  if (!lease) return;
+  if (String(payment.id) !== paymentId) return ignored('payment_id');
+  const read = readMercadoPagoPayment(config, payment);
+  if (read.rejection !== null) return ignored(read.rejection);
+  const { reference, status, cents } = read;
+  const lease = await findLease(config.secret, reference.tag);
+  if (!lease) return ignored('lease');
   const result = await settleDemoCheckoutPayment({
     ...lease,
     orderId: reference.orderId,
     attempt: reference.attempt,
     status,
-    amount,
+    amount: cents / 100,
     currency: 'ARS',
     reference: paymentId,
   });
+  if (result === 'stale') ignored('stale');
   if (result === 'amount_mismatch') {
     logger.warn(
       { event: 'demo_mercadopago_amount_mismatch', orderId: reference.orderId },
@@ -92,6 +80,7 @@ export function demoMercadoPagoWebhook(
     if (!signed) return void res.sendStatus(401);
     const paymentId = String(dataId);
     if (req.query.type !== 'payment' || !/^\d{1,20}$/.test(paymentId)) {
+      ignored('topic');
       return void res.sendStatus(200);
     }
     // Awaited so a notification arriving during warm-up is not lost.

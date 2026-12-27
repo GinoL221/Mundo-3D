@@ -14,6 +14,7 @@ import {
   setDemoCheckoutProvider,
 } from '../../../demoCheckout/provider';
 import { encodeReference } from '../../../demoCheckout/mercadoPagoReference';
+import { PinoLogger } from '../../../logging/PinoLogger';
 import * as rtMod from '../../../maintenance/demoSandboxRuntime';
 import errorHandler from '../../../middlewares/errorHandler';
 import { createDemoRouter } from '../demo';
@@ -175,24 +176,64 @@ describe('/api/demo/webhooks/mercadopago', () => {
     expect(world.payment.status).toBe('rejected');
   });
 
+  it.each(['5000', '5000.00'])('settles the text amount %s', async (transaction_amount) => {
+    const world = makeWorld();
+    provider({ transaction_amount });
+    expect((await notify()).status).toBe(200);
+    expect(world.payment.status).toBe('approved');
+  });
+
+  const ignored = (reason: string) => [
+    { event: 'demo_mercadopago_notification_ignored', reason },
+    'Demo Mercado Pago notification ignored',
+  ];
+
   it.each([
-    ['live mode', { live_mode: true }],
-    ['missing live_mode', { live_mode: undefined }],
-    ['another currency', { currency_id: 'USD' }],
-    ['another amount', { transaction_amount: 1 }],
-    ['text amount', { transaction_amount: '5000' }],
-    ['another payment id', { id: 456 }],
-    ['another collector', { collector_id: 4243 }],
-    ['missing collector', { collector_id: undefined }],
-    ['text collector', { collector_id: '4242' }],
-    ['refund', { status: 'refunded' }],
-    ['forged reference', { external_reference: 'slot-1' }],
-  ])('ignores a payment with %s', async (_name, over) => {
+    ['live mode', { live_mode: true }, 'live_mode'],
+    ['missing live_mode', { live_mode: undefined }, 'live_mode'],
+    ['another currency', { currency_id: 'USD' }, 'currency'],
+    ['an imprecise amount', { transaction_amount: '5000.001' }, 'amount'],
+    ['another payment id', { id: 456 }, 'payment_id'],
+    ['another collector', { collector_id: 4243 }, 'collector'],
+    ['missing collector', { collector_id: undefined }, 'collector'],
+    ['text collector', { collector_id: '4242' }, 'collector'],
+    ['refund', { status: 'refunded' }, 'status'],
+    ['forged reference', { external_reference: 'slot-1' }, 'reference'],
+  ])('ignores a payment with %s', async (_name, over, reason) => {
+    const warn = jest.spyOn(PinoLogger.prototype, 'warn').mockImplementation(() => undefined);
     const world = makeWorld();
     provider(over);
     expect((await notify()).status).toBe(200);
     expect(world.store.save).not.toHaveBeenCalled();
     expect(world.state.orderStatus).toBe(OrderStatus.AWAITING_PAYMENT);
+    expect(warn.mock.calls).toEqual([ignored(reason)]);
+  });
+
+  it('leaves another amount to settlement', async () => {
+    const warn = jest.spyOn(PinoLogger.prototype, 'warn').mockImplementation(() => undefined);
+    const world = makeWorld();
+    provider({ transaction_amount: 1 });
+    expect((await notify()).status).toBe(200);
+    expect(world.store.save).not.toHaveBeenCalled();
+    expect(warn.mock.calls).toEqual([
+      [
+        { event: 'demo_mercadopago_amount_mismatch', orderId: 1 },
+        'Demo Mercado Pago payment amount does not match the order',
+      ],
+    ]);
+  });
+
+  it('reports why a trusted or unrelated notification had no effect', async () => {
+    const warn = jest.spyOn(PinoLogger.prototype, 'warn').mockImplementation(() => undefined);
+    const world = makeWorld();
+    provider();
+    await notify(ENV, { query: 'data.id=123&type=merchant_order' });
+    world.state.leaseId = 'lease-2';
+    await notify();
+    world.state.leaseId = 'lease-1';
+    world.payment.attempt = 2;
+    await notify();
+    expect(warn.mock.calls).toEqual([ignored('topic'), ignored('lease'), ignored('stale')]);
   });
 
   it.each(['TEST-fake-token', 'APP_USR-fake-token'])(
