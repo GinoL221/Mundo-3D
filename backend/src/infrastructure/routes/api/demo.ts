@@ -172,6 +172,16 @@ export function createDemoRouter(o: DemoRouterOptions = {}): Router {
   router.post('/orders', ...write, buyerOnly, ordVal, hOrd);
   router.get('/orders/checkout/options', auth, buyerOnly, checkout.options);
   router.post('/orders/checkout', ...write, buyerOnly, checkout.create);
+  router.get(
+    '/orders/:id/payment/retry-verification',
+    (_req, res, next) => {
+      res.setHeader('Cache-Control', 'no-store');
+      next();
+    },
+    auth,
+    buyerOnly,
+    checkout.verifyRetry,
+  );
   router.get('/orders/:id/payment', auth, buyerOnly, checkout.show);
   router.post('/orders/:id/payment/retry', ...write, buyerOnly, checkout.retry);
   router.post('/orders/:id/payment/reconcile', ...write, buyerOnly, recLim, checkout.reconcile);

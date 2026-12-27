@@ -90,6 +90,27 @@ call, is the boundary after which an attempt counts as submitted.
 | Process stopped after the window was saved, even if the call never left      | Same as above.                                                |
 | Stopped before the window was saved                                          | A later replay takes over once the 30 seconds pass.           |
 
+## Retry verification
+
+`GET /api/demo/orders/:id/payment/retry-verification` checks the payment history
+for the authenticated demo buyer who owns the payment. Send the same required
+`Idempotency-Key` header as the retry and optionally `?outcome=approved|pending|rejected`.
+Omit `outcome` only when it was omitted from the retry. Invalid or repeated outcomes
+and invalid keys return `400`; a missing or foreign payment returns `404`.
+Responses are `Cache-Control: no-store` and a successful response contains only
+`{ "matched": boolean }`, never the key.
+
+`true` requires the exact retry key and matching requested outcome in the payment's
+actual journal for the current lease. An unknown key, different outcome, old lease,
+or missing legacy journal gives `false`: this does not prove that no operation occurred.
+The lookup neither locks nor modifies the order or payment. It does not retry, create a
+preference or contact the provider. As with other authenticated demo requests, session
+middleware can lock the control slot and update its heartbeat and idle expiry. The
+lookup cannot recover operations outside the current lease or determine the provider's
+payment status.
+If verification cannot confirm a retry, inform the buyer and let them decide before
+starting a new attempt.
+
 ## Reconciliation
 
 `POST /api/demo/orders/:id/payment/reconcile` asks Mercado Pago about every submitted

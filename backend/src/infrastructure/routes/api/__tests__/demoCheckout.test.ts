@@ -201,6 +201,7 @@ function makeWorld() {
     slot,
     slotRepository,
     extendCheckoutIdle,
+    store,
   };
 }
 
@@ -496,6 +497,82 @@ describe('/api/demo checkout', () => {
     const res = await post('/checkout', { delivery: 'pickup', method: 'mercadopago' }, 'k1');
     expect([res.status, res.body.status]).toEqual([201, 'rejected']);
     expect(world.orders).toHaveLength(1);
+  });
+});
+
+describe('/api/demo retry verification', () => {
+  it('confirms only a matching journaled retry in the current lease without side effects', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('rejected'), 'initial');
+    await post('/1/payment/retry', { outcome: 'rejected' }, 'retry-explicit');
+    await post('/1/payment/retry', {}, 'retry-omitted');
+    const lock = jest.spyOn(world.store, 'lock');
+    const save = jest.spyOn(world.store, 'save');
+    const tx = jest.spyOn(world.uow, 'runInTransaction');
+    const extend = world.extendCheckoutIdle;
+    extend.mockClear();
+    const createCheckout = jest.fn();
+    const searchPayments = jest.fn();
+    const isEnabled = jest.fn(() => true);
+    setDemoCheckoutProvider({ isEnabled, createCheckout, searchPayments });
+    const before = structuredClone([world.orders, [...world.payments], world.state]);
+    const verify = (key: string, query = '') =>
+      get(`/1/payment/retry-verification${query}`).set('Idempotency-Key', key);
+    for (const [key, query, matched] of [
+      ['retry-explicit', '?outcome=rejected', true],
+      ['retry-explicit', '', false],
+      ['retry-explicit', '?outcome=approved', false],
+      ['retry-omitted', '', true],
+      ['retry-omitted', '?outcome=approved', false],
+      ['initial', '', false],
+      ['unknown', '', false],
+    ] as const) {
+      const res = await verify(key, query);
+      expect([res.status, res.body, res.headers['cache-control']]).toEqual([
+        200,
+        { matched },
+        'no-store',
+      ]);
+    }
+    expect([world.orders, [...world.payments], world.state]).toEqual(before);
+    expect(isEnabled).not.toHaveBeenCalled();
+    expect(createCheckout).not.toHaveBeenCalled();
+    expect(searchPayments).not.toHaveBeenCalled();
+    const payment = world.payments.get(1)!;
+    const attempts = payment.attempts;
+    payment.attempts = undefined;
+    expect((await verify('retry-explicit', '?outcome=rejected')).body).toEqual({ matched: false });
+    payment.attempts = attempts;
+    payment.leaseId = 'previous-lease';
+    expect((await verify('retry-explicit', '?outcome=rejected')).body).toEqual({ matched: false });
+    expect(lock).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(tx).not.toHaveBeenCalled();
+    expect(extend).not.toHaveBeenCalled();
+  });
+
+  it('enforces session, buyer ownership, key and query validation', async () => {
+    makeWorld();
+    await post('/checkout', card('rejected'), 'initial');
+    const path = '/1/payment/retry-verification';
+    expect((await get(path)).status).toBe(400);
+    expect((await get(path).set('Idempotency-Key', 'x'.repeat(65))).status).toBe(400);
+    for (const query of [
+      '?outcome=bad',
+      '?outcome=',
+      '?outcome=approved?bad',
+      '?outcome=approved&outcome=rejected',
+    ]) {
+      expect((await get(path + query).set('Idempotency-Key', 'key')).status).toBe(400);
+    }
+    expect((await get(path, creds(9)).set('Idempotency-Key', 'key')).status).toBe(404);
+    expect((await get('/99/payment/retry-verification').set('Idempotency-Key', 'key')).status).toBe(
+      404,
+    );
+    expect((await get(path, creds(2, Role.ADMIN)).set('Idempotency-Key', 'key')).status).toBe(403);
+    expect((await request(app).get(`${BASE}${path}`).set('Idempotency-Key', 'key')).status).toBe(
+      401,
+    );
   });
 });
 

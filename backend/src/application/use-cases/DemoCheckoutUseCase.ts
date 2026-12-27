@@ -186,6 +186,24 @@ export class DemoCheckoutUseCase {
     };
   }
 
+  async verifyRetry(
+    userId: number,
+    orderId: number,
+    idempotencyKey: string,
+    outcome: DemoCheckoutOutcome | undefined,
+  ): Promise<boolean> {
+    const { payment } = this.owned(userId, await this.store.find(orderId));
+    return (
+      payment.leaseId === this.lease.leaseId &&
+      payment.retryKeys.includes(idempotencyKey) &&
+      (payment.attempts?.some(
+        (attempt) =>
+          attempt.retryKey === idempotencyKey && attempt.requestedOutcome === (outcome ?? null),
+      ) ??
+        false)
+    );
+  }
+
   async retry(
     userId: number,
     orderId: number,

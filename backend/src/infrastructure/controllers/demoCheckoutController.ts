@@ -150,6 +150,20 @@ export const demoCheckoutController = {
     res.json(await useCase.get(req.user!.userId, orderIdOf(req)));
   }),
 
+  verifyRetry: route(async (req, res, useCase) => {
+    const key = idempotencyKey(req, res);
+    if (key === null) return;
+    const separator = req.originalUrl.indexOf('?');
+    const query = separator < 0 ? '' : req.originalUrl.slice(separator + 1);
+    const outcomes = new URLSearchParams(query).getAll('outcome');
+    if (outcomes.length > 1 || (outcomes.length === 1 && !oneOf(OUTCOMES, outcomes[0]))) {
+      return invalid(res, 'El resultado solicitado no es válido', 'INVALID_CHECKOUT');
+    }
+    const outcome = outcomes[0] as DemoCheckoutInput['outcome'];
+    const matched = await useCase.verifyRetry(req.user!.userId, orderIdOf(req), key, outcome);
+    res.status(200).json({ matched });
+  }),
+
   reconcile: route(async (req, res, useCase, fence, { reconciliation, stillLeased }) => {
     const orderId = orderIdOf(req);
     const snapshot = await fence();
