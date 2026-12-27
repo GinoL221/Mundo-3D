@@ -560,13 +560,21 @@ for (const matched of [true, false]) {
       ),
     );
     await page.goto('/order?id=102');
-    await page.locator('#order-payment-submit').click();
+    const submit = page.locator('#order-payment-submit');
+    const approved = page.locator('input[name="outcome"][value="approved"]');
+    await expect(approved).toBeDisabled();
+    await expect(approved).toBeHidden();
+    await expect(submit).toHaveText('Recuperar el pago anterior');
+    await submit.click();
     if (!matched) {
       await expect(page.locator('#order-payment-error')).toContainText('Revisá');
       expect(posts).toHaveLength(0);
       await page.reload();
       await page.locator('#order-payment-submit').click();
       await expect(page.locator('#order-payment-fresh')).toBeVisible();
+      await expect(submit).toBeHidden();
+      await expect(approved).toBeEnabled();
+      await page.locator('input[name="outcome"][value="rejected"]').check();
       expect(posts).toHaveLength(0);
       await page.locator('#order-payment-fresh').evaluate((button: HTMLButtonElement) => {
         button.click();
@@ -574,12 +582,48 @@ for (const matched of [true, false]) {
       });
     }
     await expect(page.locator('#order-payment-title')).toHaveText('Pago aprobado');
+    await expect(page.locator('#order-payment-error')).toBeHidden();
     expect(checks[0]).toContain('outcome=pending');
     expect(posts).toHaveLength(1);
     if (matched) expect(posts[0]).toEqual({ key: 'legacy-key', body: { outcome: 'pending' } });
-    else expect(posts[0].key).not.toBe('legacy-key');
+    else {
+      expect(posts[0].key).not.toBe('legacy-key');
+      expect(posts[0].body).toEqual({ outcome: 'rejected' });
+    }
   });
 }
+
+test('restores the ordinary retry when the saved attempt changes before a fresh payment', async ({
+  page,
+}) => {
+  const posts: string[] = [];
+  await mockDemoOrder(page, (route, pathname) => {
+    if (route.request().method() === 'POST') posts.push(pathname);
+    if (pathname === '/api/demo/orders/102') return route.fulfill({ json: ORDER });
+    if (pathname === '/api/demo/orders/102/payment') return route.fulfill({ json: PAYMENT });
+    if (pathname.endsWith('/retry-verification'))
+      return route.fulfill({ json: { matched: false } });
+    return route.continue();
+  });
+  await page.evaluate(() =>
+    sessionStorage.setItem('m3d_demo_payment_retry_102', JSON.stringify({ key: 'legacy-key' })),
+  );
+  await page.goto('/order?id=102');
+  const submit = page.locator('#order-payment-submit');
+  const fresh = page.locator('#order-payment-fresh');
+  await submit.click();
+  await expect(fresh).toBeVisible();
+  await expect(page.locator('input[name="outcome"][value="approved"]')).toBeFocused();
+
+  await page.evaluate(() => sessionStorage.removeItem('m3d_demo_payment_retry_102'));
+  await fresh.click();
+  await expect(fresh).toBeHidden();
+  await expect(submit).toBeEnabled();
+  await expect(submit).toContainText('Reintentar pago');
+  await expect(submit).toBeFocused();
+  await expect(page.locator('#order-payment-error')).toContainText('cambió');
+  expect(posts).toEqual([]);
+});
 
 test('does not ask for demo payments outside the demo', async ({ page }) => {
   const asked: string[] = [];

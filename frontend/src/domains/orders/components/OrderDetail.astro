@@ -246,19 +246,25 @@
 
   function renderRetryControls(current: DemoPayment): void {
     const attempt = getUnresolvedDemoRetry(current.orderId);
+    // A recovery repeats the saved outcome, so choosing one belongs only to a new payment.
+    const choosingFresh = recoverySnapshot !== null;
+    const recovering = !choosingFresh && legacyRetrySnapshot(current.orderId) !== null;
     if (attempt?.outcome) {
       const input = retryForm?.querySelector<HTMLInputElement>(`input[value="${attempt.outcome}"]`);
       if (input) input.checked = true;
     }
     if (outcomeGroup) {
-      outcomeGroup.hidden = current.method !== 'card';
-      outcomeGroup.disabled = paymentBusy || attempt !== null;
+      outcomeGroup.hidden = current.method !== 'card' || recovering;
+      outcomeGroup.disabled = paymentBusy || attempt !== null || recovering;
     }
     if (submitBtn) {
-      submitBtn.disabled = paymentBusy;
+      submitBtn.hidden = choosingFresh;
+      submitBtn.disabled = paymentBusy || choosingFresh;
       submitBtn.textContent = paymentBusy
         ? 'Procesando…'
-        : `Reintentar pago de ${formatPrice(current.total)}`;
+        : recovering
+          ? 'Recuperar el pago anterior'
+          : `Reintentar pago de ${formatPrice(current.total)}`;
     }
   }
 
@@ -457,7 +463,7 @@
       checkBtn.disabled = checking;
       checkBtn.textContent = checking ? 'Comprobando…' : 'Comprobar pago con Mercado Pago';
       if (refreshBtn) refreshBtn.disabled = checking;
-      if (submitBtn) submitBtn.disabled = checking;
+      if (submitBtn) submitBtn.disabled = checking || recoverySnapshot !== null;
     };
     showPaymentError('');
     setText('order-payment-status', 'Comprobando el pago con Mercado Pago…');
@@ -513,7 +519,9 @@
           if (!requireReviewedLease()) return;
           renderPayment(lookup);
         }
-        if (result.recovery && snapshot === legacyRetrySnapshot(current.orderId)) setRecovery(snapshot);
+        if (result.recovery && snapshot === legacyRetrySnapshot(current.orderId)) {
+          setRecovery(snapshot);
+        }
         showPaymentError(result.message);
         return;
       }
@@ -529,6 +537,14 @@
       if (checkBtn) checkBtn.disabled = false;
       if (payment?.status === 'rejected') renderRetryControls(payment);
       setText('order-payment-status', '');
+      // Submit just disappeared; the outcome comes before the button that uses it.
+      if (recoverySnapshot !== null) {
+        const chosen =
+          payment?.method === 'card'
+            ? retryForm.querySelector<HTMLInputElement>('input[name="outcome"]:checked')
+            : null;
+        (chosen ?? freshBtn)?.focus();
+      }
     }
   });
 
@@ -539,10 +555,15 @@
     const stored = recoverySnapshot;
     if (!binding || stored === null || stored !== legacyRetrySnapshot(current.orderId)) {
       setRecovery(null);
+      renderRetryControls(current);
+      showPaymentError('El reintento guardado cambió. Revisá el estado del pedido antes de volver a pagar.');
+      submitBtn?.focus();
       return;
     }
     paymentBusy = true;
     freshBtn.disabled = true;
+    showPaymentError('');
+    setText('order-payment-status', 'Procesando el pago…');
     renderRetryControls(current);
     try {
       const [order, lookup] = await Promise.all([fetchOrder(current.orderId), fetchDemoPayment(current.orderId)]);
@@ -567,6 +588,7 @@
     } finally {
       paymentBusy = false;
       freshBtn.disabled = false;
+      setText('order-payment-status', '');
       if (payment?.status === 'rejected') renderRetryControls(payment);
     }
   });
