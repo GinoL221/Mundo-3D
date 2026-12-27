@@ -181,6 +181,8 @@ La tabla `DemoCheckoutPayment` guarda el pago simulado, la entrega y los reinten
 
 La tabla `DemoCheckoutGrace` (`lease_id` como clave, `deadline DATETIME(3)`) reserva una sola prórroga de checkout por sesión demo: el primer plazo confirmado no cambia con reintentos ni con otros pedidos. No tiene claves foráneas; el reinicio la vacía y verifica. El flujo de checkout todavía no la usa.
 
+La columna `DemoCheckoutPayment.attempts` contiene un historial JSON de hasta 21 intentos por pedido (el primero y hasta 20 reintentos). Admite `NULL` para registros anteriores. Se elimina junto con el pago al reiniciar el slot.
+
 Para actualizar slots existentes, seguí el [procedimiento de actualización](docs/RUNBOOKS.md#6-upgrade-existing-slots-for-demo-checkout-vps).
 
 En [`backend/src/database/models/`](backend/src/database/models/) existen además los modelos TypeScript aislados `DemoSandboxFence`, `DemoSandboxResetReceipt`, `DemoSandboxReleaseOperation` y `DemoSandboxReleaseSession`. Estas tablas no se registran en `registerModels.js` ni se migran en la base principal mediante `backend/src/database/migrations/`, sino que se migran en cada base de datos de sandbox por slot a través de [`backend/src/database/slot-migrations/`](backend/src/database/slot-migrations/).

@@ -318,7 +318,7 @@ Set the `sync: false` keys declared in `render.yaml` in the Render dashboard **b
 
 ### 6. Upgrade existing slots for demo checkout (VPS)
 
-Existing slots need `20261226000000-demo-checkout-payment` and `20261227000000-demo-checkout-grace` **before** the new backend serves the demo: its reset deletes from and counts `DemoCheckoutPayment` and `DemoCheckoutGrace`, so a reset fails on an unmigrated slot. These are slot migrations only; the control database needs none (`db:migrate` does not discover it).
+Existing slots need `20261226000000-demo-checkout-payment`, `20261227000000-demo-checkout-grace` and `20261227000001-demo-checkout-attempts` **before** the new backend serves the demo: the payment store reads `attempts` and reset deletes from and counts `DemoCheckoutPayment` and `DemoCheckoutGrace`, so a reset fails on an unmigrated slot. These are slot migrations only; the control database needs none (`db:migrate` does not discover them). Reverting the attempts migration drops that history.
 
 > **Destructive for demo data:** `db:sandbox:bootstrap` wipes and reseeds **every** slot in `DEMO_SANDBOX_SLOTS_JSON`. Get approval first, and confirm the host and that each listed schema is a disposable sandbox slot.
 

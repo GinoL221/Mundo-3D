@@ -1,11 +1,12 @@
 import type { Sequelize, Transaction } from 'sequelize';
+import type { DemoCheckoutAttempt } from '../../../domain/ports/DemoCheckoutPorts';
 import type { TransactionContext } from '../../../domain/ports/UnitOfWorkPort';
 import { ScopedSequelizeUnitOfWork } from '../ScopedSequelizeUnitOfWork';
 import { SequelizeDemoCheckoutStore } from '../SequelizeDemoCheckoutStore';
 
 function makeStore() {
   const fence = { generation: 1, resetAttemptId: null as string | null };
-  const payment = {
+  const payment: Record<string, unknown> = {
     orderId: 7,
     leaseId: 'lease-1',
     retryKeys: '["a"]',
@@ -31,8 +32,23 @@ function makeStore() {
   const store = new SequelizeDemoCheckoutStore(connection, 'slot-1', { Order, OrderItem } as never);
   const inTx = <T>(work: (t: TransactionContext) => Promise<T>) =>
     new ScopedSequelizeUnitOfWork(connection).runInTransaction(work);
-  return { store, inTx, tx, fence, fenceModel, paymentModel, Order, OrderItem };
+  return { store, inTx, tx, fence, fenceModel, payment, paymentModel, Order, OrderItem };
 }
+
+const attempt = (number: number): DemoCheckoutAttempt => ({
+  attempt: number,
+  retryKey: number === 1 ? null : `key-${number}`,
+  requestedOutcome: null,
+  status: 'pending',
+  preferenceId: 'pref-1',
+  paymentId: null,
+  redirectUrl: 'https://sandbox.example/checkout',
+  preferenceStartsAt: '2026-12-26T10:00:00.000Z',
+  preferenceExpiresAt: '2026-12-26T10:30:00.000Z',
+  claimToken: 'claim-1',
+  claimExpiresAt: '2026-12-26T10:01:00.000Z',
+});
+const journalOf = (length: number) => Array.from({ length }, (_, i) => attempt(i + 1));
 
 describe('SequelizeDemoCheckoutStore', () => {
   it('holds a shared fence lock and rejects any reset since the snapshot', async () => {
@@ -87,5 +103,90 @@ describe('SequelizeDemoCheckoutStore', () => {
   it('refuses locked access outside a transaction of its own connection', async () => {
     const { store } = makeStore();
     await expect(async () => store.lock(7, {} as TransactionContext)).rejects.toThrow('not active');
+  });
+
+  it('leaves the journal absent for legacy rows and never erases it on save', async () => {
+    const { store, inTx, payment, paymentModel } = makeStore();
+    for (const stored of [null, undefined]) {
+      payment.attempts = stored;
+      const entry = await store.find(7);
+      expect(entry!.payment).not.toHaveProperty('attempts');
+      await inTx((t) => store.save(entry!.payment, t));
+      expect(paymentModel.update.mock.lastCall![0]).not.toHaveProperty('attempts');
+    }
+  });
+
+  it('round-trips a full journal of 21 attempts, as text or driver-parsed JSON', async () => {
+    const { store, inTx, payment, paymentModel } = makeStore();
+    const attempts = journalOf(21);
+    for (const stored of [JSON.stringify(attempts), attempts]) {
+      payment.attempts = stored;
+      const entry = await store.find(7);
+      expect(entry!.payment.attempts).toEqual(attempts);
+      await inTx((t) => store.save(entry!.payment, t));
+      expect(paymentModel.update.mock.lastCall![0]).toMatchObject({
+        attempts: JSON.stringify(attempts),
+      });
+      await inTx((t) => store.create(entry!.payment, t));
+      expect(paymentModel.create.mock.lastCall![0]).toMatchObject({
+        attempts: JSON.stringify(attempts),
+      });
+    }
+  });
+
+  const invalidJournals: [string, unknown][] = [
+    ['broken JSON', '['],
+    ['a JSON null', 'null'],
+    ['a non-array', {}],
+    ['an empty journal', []],
+    ['22 entries', journalOf(22)],
+    ['a non-object entry', [null]],
+    ['a missing field', [{ ...attempt(1), claimToken: undefined }]],
+    ['an unknown field', [{ ...attempt(1), extra: true }]],
+    ['an out of range number', [attempt(22)]],
+    ['unordered numbers', [attempt(2), attempt(1)]],
+    ['a repeated retry key', [attempt(2), { ...attempt(3), retryKey: 'key-2' }]],
+    ['an unknown status', [{ ...attempt(1), status: 'cancelled' }]],
+    ['an unknown outcome', [{ ...attempt(1), requestedOutcome: 'paid' }]],
+    ['an empty identifier', [{ ...attempt(1), paymentId: '' }]],
+    ['an oversized URL', [{ ...attempt(1), redirectUrl: 'x'.repeat(2049) }]],
+    ['a non-canonical date', [{ ...attempt(1), claimExpiresAt: '2026-12-26' }]],
+    ['half a claim', [{ ...attempt(1), claimToken: null }]],
+    ['half a preference window', [{ ...attempt(1), preferenceExpiresAt: null }]],
+    [
+      'an inverted preference window',
+      [{ ...attempt(1), preferenceExpiresAt: '2026-12-26T09:00:00.000Z' }],
+    ],
+  ];
+
+  it.each(invalidJournals)('fails closed reading %s', async (_name, stored) => {
+    const { store, payment } = makeStore();
+    payment.attempts = stored;
+    await expect(store.find(7)).rejects.toThrow('Invalid demo checkout attempt journal');
+  });
+
+  it('refuses to write an unbounded or malformed journal', async () => {
+    const { store, inTx, paymentModel } = makeStore();
+    const entry = await store.find(7);
+    for (const attempts of [journalOf(22), []]) {
+      const invalid = { ...entry!.payment, attempts };
+      await expect(inTx((t) => store.save(invalid, t))).rejects.toThrow('attempt journal');
+      await expect(inTx((t) => store.create(invalid, t))).rejects.toThrow('attempt journal');
+    }
+    expect(paymentModel.update).not.toHaveBeenCalled();
+    expect(paymentModel.create).not.toHaveBeenCalled();
+  });
+
+  it('adds only a nullable JSON column and can drop it again', async () => {
+    const migration = jest.requireActual(
+      '../../../database/slot-migrations/20261227000001-demo-checkout-attempts.js',
+    );
+    const query = jest.fn();
+    await migration.up({ context: { sequelize: { query } } });
+    await migration.down({ context: { sequelize: { query } } });
+    expect(query.mock.calls).toEqual([
+      ['ALTER TABLE `DemoCheckoutPayment` ADD COLUMN `attempts` JSON NULL'],
+      ['ALTER TABLE `DemoCheckoutPayment` DROP COLUMN `attempts`'],
+    ]);
   });
 });

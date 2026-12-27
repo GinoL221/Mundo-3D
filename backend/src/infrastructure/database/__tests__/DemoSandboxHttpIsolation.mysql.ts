@@ -54,6 +54,7 @@ const SLOT_MIGRATIONS: readonly Mig[] = [
   require('../../../database/slot-migrations/20261103000000-demo-sandbox-reset-receipt'),
   require('../../../database/slot-migrations/20261226000000-demo-checkout-payment'),
   require('../../../database/slot-migrations/20261227000000-demo-checkout-grace'),
+  require('../../../database/slot-migrations/20261227000001-demo-checkout-attempts'),
 ];
 const CONTROL_MIGRATION: Mig = require('../../../database/migrations/20261026000000-demo-sandbox-slots');
 // Allowlisted DDL: schema and account names are literals that must match the names derived above.

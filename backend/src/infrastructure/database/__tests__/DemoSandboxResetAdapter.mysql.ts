@@ -49,6 +49,7 @@ const SLOT_CONTROL_MIGRATIONS: readonly MigrationModule[] = [
   require('../../../database/slot-migrations/20261103000000-demo-sandbox-reset-receipt'),
   require('../../../database/slot-migrations/20261226000000-demo-checkout-payment'),
   require('../../../database/slot-migrations/20261227000000-demo-checkout-grace'),
+  require('../../../database/slot-migrations/20261227000001-demo-checkout-attempts'),
 ];
 
 const opened: Sequelize[] = [];
