@@ -1,5 +1,12 @@
-import { API_URL, authFetch, getSessionUser } from '../../../config';
-import { cartItems, persistCart, type CartItem } from './cartState';
+import { API_URL, authFetch, demoCredentialGeneration, getSessionUser } from '../../../config';
+import {
+  cartItems,
+  isCartCurrent,
+  rememberCartOwner,
+  verifyCartRenewal,
+  persistCart,
+  type CartItem,
+} from './cartState';
 import { invalidateCheckoutAttempt } from './checkoutAttempt';
 
 // Monotonic sequence guard: syncToBackend calls are fire-and-forget with no
@@ -49,6 +56,10 @@ async function sendCart(
   previousItems: CartItem[],
   mySeq: number,
 ): Promise<boolean> {
+  // These rows belong to the demo session that sent them. Once it ends or is
+  // replaced, rolling back would save them into somebody else's cart.
+  const generation = demoCredentialGeneration();
+  const superseded = () => demoCredentialGeneration() !== generation;
   try {
     const payload = items.map((i) => ({ productId: i.productId, quantity: i.quantity }));
     const res = await authFetch(`${API_URL}/api/cart`, {
@@ -69,6 +80,7 @@ async function sendCart(
       signal: AbortSignal.timeout(SYNC_TIMEOUT_MS),
     });
 
+    if (superseded()) return false;
     if (!res.ok) {
       // The backend saw the request and explicitly rejected this cart
       // state (validation error, auth issue, etc). That is a real failure —
@@ -99,6 +111,7 @@ async function sendCart(
     // would silently corrupt state the user already saw applied (e.g. a
     // checkout that reported success). The server cart is marked uncertain,
     // so checkout sends the cart again before it creates an order.
+    if (superseded()) return false;
     window.dispatchEvent(
       new CustomEvent('cart-sync-error', {
         detail: { message: 'No se pudo sincronizar el carrito con el servidor.' },
@@ -125,6 +138,10 @@ let pendingItems: CartItem[] | null = null;
 // `.length` or `debounceTimer !== null` (the cap timer can fire and leave
 // the debounce handle stale for one tick).
 let burstPreviousItems: CartItem[] | null = null;
+// Credential generation the open burst was made under.
+let burstGeneration = 0;
+let burstRevision = 0;
+let renewing: Promise<boolean> | null = null;
 
 export function scheduleSync(items: CartItem[], previousItems: CartItem[]): void {
   // A changed cart is a new purchase, never a retry of the previous one.
@@ -132,12 +149,15 @@ export function scheduleSync(items: CartItem[], previousItems: CartItem[]): void
 
   if (!getSessionUser()) return; // Guest carts never arm a timer.
 
+  burstRevision++;
   pendingItems = items; // Latest snapshot wins.
 
   if (burstPreviousItems === null) {
     // First mutation of this burst: capture the rollback baseline once and
     // arm the ceiling timer once — never re-armed for the rest of the burst.
     burstPreviousItems = previousItems;
+    burstGeneration = demoCredentialGeneration();
+    rememberCartOwner();
     maxWaitTimer = setTimeout(() => void flushCartSync(), SYNC_MAX_WAIT_MS);
   }
 
@@ -151,6 +171,7 @@ export function scheduleSync(items: CartItem[], previousItems: CartItem[]): void
 // any open burst. Also the test-suite reset hook — module state here is a
 // singleton shared across a whole test file.
 export function discardPendingSync(): void {
+  burstRevision++;
   if (debounceTimer !== null) clearTimeout(debounceTimer);
   if (maxWaitTimer !== null) clearTimeout(maxWaitTimer);
   debounceTimer = null;
@@ -175,11 +196,31 @@ export function hasPendingSync(): boolean {
 export function flushCartSync(): Promise<boolean> {
   const items = pendingItems;
   const previous = burstPreviousItems;
+  if (items === null || previous === null) return renewing ?? Promise.resolve(true);
   // Reset BEFORE issuing the request, so a mutation arriving during the
   // in-flight PUT opens a genuinely new burst instead of being folded into
   // the one that is already in flight.
   discardPendingSync();
-  if (items === null || previous === null) return Promise.resolve(true);
+  if (burstGeneration !== demoCredentialGeneration()) {
+    const revision = burstRevision;
+    const generation = demoCredentialGeneration();
+    const pending = verifyCartRenewal().then((verified) => {
+      if (
+        !verified ||
+        revision !== burstRevision ||
+        generation !== demoCredentialGeneration() ||
+        !isCartCurrent() ||
+        items !== cartItems.get()
+      )
+        return false;
+      return syncToBackend(items, previous);
+    });
+    renewing = pending;
+    void pending.finally(() => {
+      if (renewing === pending) renewing = null;
+    });
+    return pending;
+  }
   return syncToBackend(items, previous);
 }
 
@@ -189,6 +230,7 @@ export function flushCartSync(): Promise<boolean> {
  * visible cart back, and the buyer has to see that before ordering.
  */
 export async function confirmCartSync(): Promise<boolean> {
+  if (renewing && !(await renewing)) return false;
   while (hasPendingSync() || inFlightSyncs.size > 0 || serverCartUncertain) {
     const earlier = [...inFlightSyncs];
     if (hasPendingSync() || earlier.length > 0) {
@@ -196,6 +238,7 @@ export async function confirmCartSync(): Promise<boolean> {
       if (results.includes(false)) return false;
     } else {
       // The buyer can change the cart during this request, so check again after it.
+      if (!isCartCurrent()) return false;
       const items = cartItems.get();
       if (!(await syncToBackend(items, items))) return false;
     }

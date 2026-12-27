@@ -5,7 +5,7 @@ import {
   getSessionUser,
   isOperationalRole,
 } from '../../../config';
-import { cartItems, persistCart, type CartItem } from './cartState';
+import { cartItems, claimCart, persistCart, type CartItem } from './cartState';
 import { flushCartSync, hasPendingSync, scheduleSync } from './cartSync';
 import { invalidateCheckoutAttempt, getUnresolvedCheckoutKey } from './checkoutAttempt';
 
@@ -231,12 +231,14 @@ export async function hydrateFromServer(options?: {
       if (server.length > 0) invalidateCheckoutAttempt();
 
       const priceDrifts = detectPriceDrift(initialLocal, server);
+      claimCart(server);
       cartItems.set(server);
       persistCart(server);
       return { ok: true, items: server, priceDrifts, syncScheduled: false };
     }
 
     const merged = mergeCartItems(initialLocal, server);
+    claimCart();
     cartItems.set(merged);
     persistCart(merged);
     // Never call syncToBackend() directly — scheduleSync + flushCartSync is

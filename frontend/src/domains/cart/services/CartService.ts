@@ -1,9 +1,12 @@
-import { getSessionUser } from '../../../config';
+import { getSessionUser, isDemoSessionActive } from '../../../config';
 import {
   cartItems,
   cartTotal,
+  claimCart,
   getCartStorageKey,
+  isCartCurrent,
   persistCart,
+  recordCartEdit,
   type APICartSyncPayload,
   type CartItem,
 } from './cartState';
@@ -22,6 +25,7 @@ export type { CheckoutErrorCode, CheckoutResult, StockShortage };
 
 export class CartService {
   static loadCartFromStorage(): void {
+    claimCart();
     try {
       const raw = localStorage.getItem(getCartStorageKey());
       if (raw) {
@@ -41,10 +45,19 @@ export class CartService {
     cartItems.set([]);
   }
 
+  // Never apply an edit from an old view, even if both carts look identical.
+  // All demos share a storage key, so only the server can identify a new demo's rows.
+  private static ensureCurrentCart(): boolean {
+    if (isCartCurrent()) return true;
+    if (!isDemoSessionActive()) CartService.loadCartFromStorage();
+    return false;
+  }
+
   static addToCart(
     product: { id: number; name: string; image: string; price: number },
     qty = 1,
   ): void {
+    if (!CartService.ensureCurrentCart() && !isCartCurrent()) return;
     const current = cartItems.get();
     const existing = current.find((i) => i.productId === product.id);
 
@@ -71,6 +84,7 @@ export class CartService {
 
   static updateQuantity(productId: number, quantity: number): boolean {
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) return false;
+    if (!CartService.ensureCurrentCart()) return false;
     const current = cartItems.get();
     if (!current.some((item) => item.productId === productId)) return false;
     const updated = current.map((item) =>
@@ -81,6 +95,7 @@ export class CartService {
   }
 
   static removeFromCart(productId: number): void {
+    if (!CartService.ensureCurrentCart()) return;
     const current = cartItems.get();
     CartService.applyMutation(
       current.filter((item) => item.productId !== productId),
@@ -89,12 +104,14 @@ export class CartService {
   }
 
   private static applyMutation(updated: CartItem[], previous: CartItem[]): void {
+    recordCartEdit();
     cartItems.set(updated);
     persistCart(updated);
     scheduleSync(updated, previous);
   }
 
   static clearCart(): void {
+    recordCartEdit();
     const current = cartItems.get();
     cartItems.set([]);
     persistCart([]);
@@ -109,6 +126,8 @@ export class CartService {
   // GET /api/cart (cart-hydration spec: "Hydration Entry Point and
   // Triggers"). Thin delegating static — all logic lives in cartHydration.ts.
   static hydrateFromServer(options?: { mergeLocal?: boolean }): Promise<HydrationResult> {
+    // Login merges the guest snapshot, never rows left by an expired demo.
+    if (options?.mergeLocal && !isCartCurrent()) CartService.loadCartFromStorage();
     return hydrateFromServer(options);
   }
 

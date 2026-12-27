@@ -8,7 +8,7 @@ import {
   hasLiveDemoLease,
   safeMercadoPagoUrl,
 } from '../../../config';
-import { cartItems, persistCart } from './cartState';
+import { cartItems, demoCartEdit, persistCart } from './cartState';
 import { hydrateFromServer } from './cartHydration';
 import { confirmCartSync, discardPendingSync } from './cartSync';
 import {
@@ -67,6 +67,7 @@ interface StoredRequest {
   key: string;
   choices: DemoCheckoutChoices;
   items: CartLines;
+  edit?: string;
   // Demo lease that received it: it must never be replayed into another one.
   lease?: string;
 }
@@ -385,7 +386,7 @@ export async function demoCheckout(
   const choices = pending?.choices ?? toRequestBody(selected);
   // Taken before any await: these are the lines the buyer reviewed.
   const items = pending?.items ?? cartLines();
-  const submittedCart = cartItems.get();
+  const edit = pending ? (pending.edit ?? '') : demoCartEdit();
   if (choices.method === 'cash' && choices.delivery === 'shipping') {
     return failure('El efectivo solo está disponible si retirás el pedido.');
   }
@@ -407,7 +408,7 @@ export async function demoCheckout(
     key = startCheckoutAttempt();
   }
   rememberRequest(
-    { key, choices, items, lease: getDemoSession()?.lease?.absoluteExpiresAt },
+    { key, choices, items, edit, lease: getDemoSession()?.lease?.absoluteExpiresAt },
     lease,
   );
 
@@ -445,8 +446,8 @@ export async function demoCheckout(
   if (!isOrder(order)) return unresolved();
 
   clearCheckoutAttempt();
-  // Do not erase a cart that replaced the reviewed rows while the request was in flight.
-  if (cartItems.get() === submittedCart && sameLines(items, cartLines())) {
+  // A second cart can contain the same pieces. Only clear the original purchase.
+  if (edit === demoCartEdit() && sameLines(items, cartLines())) {
     cartItems.set([]);
     persistCart([]);
     discardPendingSync();

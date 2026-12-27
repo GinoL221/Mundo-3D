@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cartItems, type CartItem } from './cartState';
+import { CartService } from './CartService';
 import * as cartSync from './cartSync';
 import {
   clearCheckoutAttempt,
@@ -237,6 +238,112 @@ describe('demo checkout recovery', () => {
     });
     expect(await demoCheckout(CHOICES)).toMatchObject({ ok: true });
     expect(cartItems.get()).toEqual(replacement);
+  });
+
+  it.each(['local', 'other tab'])(
+    'keeps identical lines after a new buyer edit (%s)',
+    async (source) => {
+      localStorage.setItem('m3d_demo_cart', JSON.stringify(CART));
+      CartService.loadCartFromStorage();
+      fetchMock.mockImplementationOnce(() => {
+        if (source === 'local') {
+          CartService.removeFromCart(1);
+          CartService.addToCart({ id: 1, name: 'X', image: 'a.jpg', price: 100 }, 2);
+        } else {
+          localStorage.setItem('m3d_demo_cart_edit', 'another-tab-edit');
+          CartService.loadCartFromStorage();
+        }
+        return Promise.resolve(jsonResponse(201, ORDER));
+      });
+      expect(await demoCheckout(CHOICES)).toMatchObject({ ok: true });
+      expect(cartItems.get()).toEqual(CART);
+      expect(JSON.parse(localStorage.getItem('m3d_demo_cart') ?? '[]')).toEqual(CART);
+      expect(cartSync.hasPendingSync()).toBe(source === 'local');
+    },
+  );
+
+  it('clears the ordered rows even when the same cart was republished mid-request', async () => {
+    const discard = vi.spyOn(cartSync, 'discardPendingSync');
+    fetchMock.mockImplementationOnce(() => {
+      cartItems.set(CART.map((item) => ({ ...item })));
+      return Promise.resolve(jsonResponse(201, ORDER));
+    });
+    expect(await demoCheckout(CHOICES)).toMatchObject({ ok: true });
+    expect(cartItems.get()).toEqual([]);
+    expect(discard).toHaveBeenCalled();
+  });
+
+  it.each(['rejected', 'interrupted'] as const)(
+    'does not restore demo rows into the cart that follows after a %s sync',
+    async (failure) => {
+      const own = [{ ...CART[0], productId: 9 }];
+      fetchMock.mockImplementationOnce(() => {
+        document.cookie = 'm3d_user=x';
+        cartItems.set(own);
+        return failure === 'rejected'
+          ? Promise.resolve(jsonResponse(400, {}))
+          : Promise.reject(new Error('down'));
+      });
+      expect(await cartSync.syncToBackend([{ ...CART[0], quantity: 3 }], CART)).toBe(false);
+      expect(cartItems.get()).toEqual(own);
+      expect(localStorage.getItem('cart')).toBeNull();
+      expect(window.dispatchEvent).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'cart-sync-error' }),
+      );
+    },
+  );
+
+  describe('when the demo ended without notice', () => {
+    const own = [{ ...CART[0], productId: 9 }];
+    const added = { id: 5, name: 'Nueva', image: 'n.jpg', price: 50 };
+    const savedIds = () =>
+      (JSON.parse(localStorage.getItem('cart') ?? '[]') as CartItem[]).map((i) => i.productId);
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      fetchMock.mockResolvedValue(jsonResponse(200, {}));
+      localStorage.setItem('m3d_demo_cart', JSON.stringify(CART));
+      localStorage.setItem('cart', JSON.stringify(own));
+      CartService.loadCartFromStorage();
+      document.cookie = `m3d_user=${encodeURIComponent('{"idRole":2}')}`;
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('merges only the guest cart on login after silent demo expiry', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { items: [] }));
+      const result = await CartService.hydrateFromServer({ mergeLocal: true });
+      expect(result.items).toEqual(own);
+      expect(savedIds()).toEqual([9]);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const [url, init] = fetchMock.mock.calls[1];
+      expect(String(url)).toMatch(/\/api\/cart$/);
+      expect(init.method).toBe('PUT');
+      expect(JSON.parse(init.body).items).toEqual([{ productId: 9, quantity: 2 }]);
+    });
+
+    it('adds a product to the regular cart without the demo rows', async () => {
+      CartService.addToCart(added);
+      expect(savedIds()).toEqual([9, 5]);
+      await cartSync.flushCartSync();
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(String(url)).toMatch(/\/api\/cart$/);
+      expect(JSON.parse(init.body).items.map((i: CartItem) => i.productId)).toEqual([9, 5]);
+    });
+
+    it('shows the regular cart instead of applying an edit made on demo rows', () => {
+      CartService.removeFromCart(1);
+      expect(CartService.updateQuantity(1, 3)).toBe(false);
+      expect(cartItems.get()).toEqual(own);
+      expect(savedIds()).toEqual([9]);
+    });
+  });
+
+  it('does not send a pending demo edit to the session that follows', async () => {
+    CartService.loadCartFromStorage();
+    CartService.addToCart({ id: 5, name: 'Nueva', image: 'n.jpg', price: 50 });
+    document.cookie = `m3d_user=${encodeURIComponent('{"idRole":2}')}`;
+    expect(await cartSync.flushCartSync()).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('does not clear a replacement cart after a reset response', async () => {
