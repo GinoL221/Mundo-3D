@@ -44,6 +44,8 @@ export {
   demoRoleToId,
   getDemoSession,
   isDemoSessionActive,
+  demoCredentialGeneration,
+  hasLiveDemoLease,
   saveDemoSession,
 } from './lib/http/demoSessionState';
 export type {

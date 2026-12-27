@@ -1,10 +1,12 @@
 import { API_URL } from './apiBase';
 import { expireClientReadableSessionCookies, getSessionUser, withCredentials } from './credentials';
-import { ensureDemoRefreshed } from './demoSessionClient';
+import { ensureDemoRefreshed, pendingDemoRefresh } from './demoSessionClient';
 import {
   clearDemoSession,
+  getDemoSession,
   isDemoApiUrl,
   isDemoSessionActive,
+  demoCredentialGeneration,
   rewriteDemoApiUrl,
   withDemoCredentials,
 } from './demoSessionState';
@@ -102,21 +104,58 @@ function endSessionAndRedirect(): void {
  * can exit silently without showing error banners or firing duplicate
  * redirects. Guests (`!hadSession`) are never logged out or redirected.
  */
-async function demoAuthFetch(url: string, init?: RequestInit): Promise<Response> {
-  const targetUrl = rewriteDemoApiUrl(url);
-  const first = await fetch(targetUrl, withDemoCredentials(init));
+async function demoAuthFetch(targetUrl: string, init?: RequestInit): Promise<Response> {
+  // Rebuild from the two allowed bases after URL normalization, including on retry.
+  const relative = targetUrl.startsWith('/api/demo/');
+  const base = relative ? 'https://relative.invalid' : API_URL;
+  let route: URL;
+  try {
+    route = new URL(targetUrl, base);
+    if (route.origin !== new URL(base).origin || !route.pathname.startsWith('/api/demo/')) {
+      throw new TypeError('Invalid demo API route');
+    }
+  } catch {
+    throw new TypeError('Invalid demo API route');
+  }
+  const send = () =>
+    relative
+      ? fetch(
+          `/api/demo/${route.pathname.slice('/api/demo/'.length)}${route.search}`,
+          withDemoCredentials(init),
+        )
+      : fetch(`${API_URL}${route.pathname}${route.search}`, withDemoCredentials(init));
+  const sensitivePayment =
+    init?.method?.toUpperCase() === 'POST' &&
+    /^\/api\/demo\/orders\/(?:checkout|\d+\/payment\/(?:retry|reconcile))\/?$/i.test(
+      route.pathname,
+    );
+  const renewal = pendingDemoRefresh();
+  if (renewal && !(await renewal)) return new Response(null, { status: 401 });
+  const generation = demoCredentialGeneration();
+  const leaseBefore = sensitivePayment ? getDemoSession()?.lease : undefined;
+  const identityBefore = leaseBefore?.absoluteExpiresAt ?? leaseBefore?.allocatedAt;
+  const sameSession = (): boolean => {
+    if (generation !== demoCredentialGeneration()) return false;
+    if (!sensitivePayment) return true;
+    const currentLease = getDemoSession()?.lease;
+    const identityAfter = currentLease?.absoluteExpiresAt ?? currentLease?.allocatedAt;
+    return identityBefore === identityAfter;
+  };
+  const first = await send();
 
   if (first.status !== 401) return first;
 
   const hadDemo = isDemoSessionActive();
-  const refreshed = await ensureDemoRefreshed();
+  const refreshed = await ensureDemoRefreshed(sameSession);
   if (!refreshed) {
-    if (hadDemo) clearDemoSession('expired');
+    if (hadDemo && sameSession()) clearDemoSession('expired');
     return first;
   }
 
-  const retried = await fetch(targetUrl, withDemoCredentials(init));
-  if (retried.status === 401 && hadDemo) {
+  // Never replay a purchase under a replacement browser credential.
+  if (!sameSession()) return first;
+  const retried = await send();
+  if (retried.status === 401 && hadDemo && sameSession()) {
     clearDemoSession('expired');
   }
   return retried;

@@ -287,6 +287,30 @@ describe('demoSessionClient', () => {
     },
   );
 
+  it('does not switch another demo when an earlier refresh discovers a replacement', async () => {
+    const { cookies } = stubEnv(`${DEMO_CSRF_COOKIE_NAME}=before.sig`);
+    let transition!: ReturnType<typeof switchDemoRole>;
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        document.cookie = `${DEMO_CSRF_COOKIE_NAME}=renewed.sig; path=/`;
+        return {
+          ok: true,
+          json: async () => {
+            transition = switchDemoRole('STAFF');
+            document.cookie = `${DEMO_CSRF_COOKIE_NAME}=replacement.sig; path=/`;
+            return buyerSession;
+          },
+        };
+      })
+      .mockResolvedValueOnce(Response.json(buyerSession));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await ensureDemoRefreshed()).toBe(false);
+    expect(await transition).toEqual({ ok: false, reason: 'expired' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(cookies.get(DEMO_CSRF_COOKIE_NAME)).toBe('replacement.sig');
+  });
+
   it('deduplicates concurrent demo refreshes via single-flight POST /api/demo/session/refresh', async () => {
     stubEnv(`${DEMO_CSRF_COOKIE_NAME}=demo.tok`);
     let resolveFetch!: (res: Response) => void;

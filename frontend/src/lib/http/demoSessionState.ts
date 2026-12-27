@@ -82,6 +82,49 @@ export function readDemoCsrfToken(): string | null {
   return readRawCookie(DEMO_CSRF_COOKIE_NAME);
 }
 
+// A cookie observed outside a confirmed refresh starts a new browser session boundary.
+let observedCookie: string | null = null;
+let generation = 0;
+let liveExpiry: string | undefined;
+
+export function demoCredentialGeneration(): number {
+  const cookie = readDemoCsrfToken();
+  if (cookie !== observedCookie) {
+    observedCookie = cookie;
+    generation++;
+    liveExpiry = undefined;
+  }
+  return generation;
+}
+
+export function hasLiveDemoLease(): boolean {
+  demoCredentialGeneration();
+  return !!liveExpiry && liveExpiry === getDemoSession()?.lease?.absoluteExpiresAt;
+}
+
+export function recordDemoRefresh(
+  before: number,
+  previous: DemoSessionState | null,
+  next: DemoSessionState,
+): void {
+  const cookie = readDemoCsrfToken();
+  const expiry = next.lease?.absoluteExpiresAt;
+  if (
+    cookie &&
+    observedCookie &&
+    generation === before &&
+    expiry &&
+    previous?.lease?.absoluteExpiresAt === expiry &&
+    previous.user.idUser === next.user.idUser &&
+    previous.role === next.role
+  ) {
+    observedCookie = cookie;
+    liveExpiry = expiry;
+  } else {
+    demoCredentialGeneration();
+  }
+}
+
 export function isDemoSessionActive(): boolean {
   return readDemoCsrfToken() !== null;
 }
@@ -163,6 +206,8 @@ export function saveDemoSession(
   reason: DemoChangeReason = 'updated',
   options?: { broadcast?: boolean },
 ): void {
+  demoCredentialGeneration();
+  liveExpiry = session.lease?.absoluteExpiresAt;
   persistDemoSession(session);
   notifyDemoSessionChanged(reason, options);
 }
