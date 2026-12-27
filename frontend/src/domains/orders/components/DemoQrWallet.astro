@@ -1,0 +1,51 @@
+---
+// Markup of the standalone QR wallet; the page mounts its behaviour.
+---
+
+<main class="qr-wallet" data-qr-wallet data-phase="loading">
+  <picture>
+    <source
+      srcset="/img/brand/Mundo3D_Isologotipo_Inverso.svg"
+      media="(prefers-color-scheme: dark)"
+    />
+    <img
+      class="qr-wallet__logo"
+      src="/img/brand/Mundo3D_Isologotipo.svg"
+      alt="Mundo 3D"
+      width="1550"
+      height="357"
+    />
+  </picture>
+
+  <p class="qr-wallet__disclosure">
+    <strong>Billetera de demostración.</strong> Es una simulación: no se cobra dinero real ni se piden
+    datos de pago.
+  </p>
+
+  <h1 data-qr="title" tabindex="-1">Cargando el pago</h1>
+  <p data-qr="message" role="status" aria-atomic="true">Estamos comprobando el código.</p>
+  <noscript><p>Para usar esta billetera de demostración necesitás activar JavaScript.</p></noscript>
+
+  <dl class="qr-wallet__ticket" data-qr="ticket" hidden>
+    <div class="qr-wallet__total">
+      <dt>Monto simulado</dt>
+      <dd data-qr="amount"></dd>
+    </div>
+    <div>
+      <dt>Pedido</dt>
+      <dd data-qr="order"></dd>
+    </div>
+    <div data-qr="expiry-row">
+      <dt>El código vence a las</dt>
+      <dd><time data-qr="expiry"></time></dd>
+    </div>
+  </dl>
+
+  <div class="qr-wallet__actions" data-qr="actions" hidden>
+    <button type="button" class="qr-wallet__button qr-wallet__button--primary" value="approved">
+      Confirmar pago simulado
+    </button>
+    <button type="button" class="qr-wallet__button" value="rejected">Rechazar pago</button>
+  </div>
+  <button type="button" class="qr-wallet__button" data-qr="reload" hidden>Volver a intentar</button>
+</main>
