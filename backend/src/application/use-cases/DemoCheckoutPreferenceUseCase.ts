@@ -2,6 +2,7 @@ import {
   currentAttempt,
   DemoCheckoutProviderRejection,
   effectiveStatus,
+  hasEarlierPending,
   isCurrentHostedAttempt,
   withCurrentAttempt,
   type DemoCheckoutEntry,
@@ -170,6 +171,8 @@ export class DemoCheckoutPreferenceUseCase implements DemoCheckoutPreferencePort
     return (
       isCurrentHostedAttempt(entry.payment, this.lease.leaseId, entry.payment.attempt) &&
       effectiveStatus(entry) === 'pending' &&
+      entry.payment.status === 'pending' &&
+      !hasEarlierPending(entry.payment) &&
       !entry.payment.redirectUrl
     );
   }

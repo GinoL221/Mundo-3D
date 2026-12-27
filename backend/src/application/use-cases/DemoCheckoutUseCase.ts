@@ -1,12 +1,15 @@
-import { OrderStatus, type Order } from '../../domain/entities/Order';
+import type { Order } from '../../domain/entities/Order';
 import { DemoCheckoutException } from '../../domain/exceptions/DemoCheckoutException';
-import { IllegalOrderTransitionException } from '../../domain/exceptions/IllegalOrderTransitionException';
 import {
   currentAttempt,
   effectiveStatus,
-  isCurrentHostedAttempt,
+  findAttempt,
+  hasEarlierPending,
+  isStalePending,
+  markOrderPaid,
   newAttempt,
-  withCurrentAttempt,
+  withAttemptResult,
+  type DemoCheckoutAttempt,
   type DemoCheckoutAddress,
   type DemoCheckoutDelivery,
   type DemoCheckoutEntry,
@@ -57,6 +60,18 @@ export interface DemoCheckoutSettlement {
 export type DemoCheckoutSettlementResult = 'applied' | 'unchanged' | 'stale' | 'amount_mismatch';
 
 const cents = (value: number): number => Math.round(value * 100);
+
+// Notifications arrive out of order. Approved beats pending beats rejected, and only
+// the payment known to be pending may reject its attempt.
+function supersedes(event: DemoCheckoutSettlement, target: DemoCheckoutAttempt): boolean {
+  if (target.status === 'approved') return false;
+  if (event.status === 'approved') return true;
+  if (isStalePending(target, event.status, event.reference)) return false;
+  if (event.status === 'pending') {
+    return target.status === 'rejected' || (!target.paymentId && !!event.reference);
+  }
+  return target.status === 'pending' && (!target.paymentId || target.paymentId === event.reference);
+}
 
 // The simulator approves cards immediately; transfer and cash wait for a manual confirmation.
 function initialStatus(
@@ -141,7 +156,7 @@ export class DemoCheckoutUseCase {
         );
         // `order` predates this line, so the payment total above counts shipping once.
         if (shipping > 0) await this.store.addShippingLine(order.idOrder, shipping, tx);
-        if (status === 'approved') await this.markPaid(order.idOrder, tx);
+        if (status === 'approved') await markOrderPaid(this.orders, order.idOrder, tx);
       },
     });
     await this.assertSameRequest(orderId, input);
@@ -164,6 +179,8 @@ export class DemoCheckoutUseCase {
       shipping: payment.shipping,
       total: payment.total,
       ...(status === 'pending' &&
+        payment.status === 'pending' &&
+        !hasEarlierPending(payment) &&
         !expired &&
         payment.redirectUrl && { redirectUrl: payment.redirectUrl }),
     };
@@ -207,7 +224,7 @@ export class DemoCheckoutUseCase {
         },
         tx,
       );
-      if (status === 'approved') await this.markPaid(orderId, tx);
+      if (status === 'approved') await markOrderPaid(this.orders, orderId, tx);
     });
     await this.preference.execute(orderId, fence);
     return this.get(userId, orderId);
@@ -220,31 +237,31 @@ export class DemoCheckoutUseCase {
   ): Promise<DemoCheckoutSettlementResult> {
     return this.fenced(fence, async (tx) => {
       const entry = await this.store.lock(event.orderId, tx);
-      if (!entry || !isCurrentHostedAttempt(entry.payment, this.lease.leaseId, event.attempt)) {
+      const payment = entry?.payment;
+      const target = payment && findAttempt(payment, event.attempt);
+      if (
+        !payment ||
+        !target ||
+        payment.method !== 'mercadopago' ||
+        payment.leaseId !== this.lease.leaseId
+      ) {
         return 'stale';
       }
-      const { payment } = entry;
       if (event.currency !== 'ARS' || cents(event.amount) !== cents(payment.total)) {
         return 'amount_mismatch';
       }
       const current = effectiveStatus(entry);
       if (current === 'cancelled') return 'stale';
-      // Notifications arrive out of order: never downgrade to pending or leave approved.
-      if (current === 'approved' || current === event.status || event.status === 'pending') {
-        return 'unchanged';
-      }
+      if (current === 'approved' || !supersedes(event, target)) return 'unchanged';
       await this.store.save(
-        withCurrentAttempt(
-          { ...payment, status: event.status, reference: event.reference ?? payment.reference },
-          {
-            status: event.status,
-            paymentId: event.reference ?? currentAttempt(payment).paymentId,
-          },
-        ),
+        withAttemptResult(payment, event.attempt, {
+          status: event.status,
+          paymentId: event.reference ?? null,
+        }),
         tx,
       );
-      if (event.status === 'approved') await this.markPaid(event.orderId, tx);
-      return 'applied';
+      if (event.status === 'approved') await markOrderPaid(this.orders, event.orderId, tx);
+      return event.status === target.status ? 'unchanged' : 'applied';
     });
   }
 
@@ -271,16 +288,6 @@ export class DemoCheckoutUseCase {
       await this.store.assertFence(fence, tx);
       return work(tx);
     });
-  }
-
-  private async markPaid(orderId: number, tx: TransactionContext): Promise<void> {
-    const paid = await this.orders.transitionStatus(
-      orderId,
-      OrderStatus.AWAITING_PAYMENT,
-      OrderStatus.PAID,
-      tx,
-    );
-    if (!paid) throw new IllegalOrderTransitionException();
   }
 
   private requireProvider(method: DemoCheckoutMethod): void {

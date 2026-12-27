@@ -1,4 +1,6 @@
 import { OrderStatus } from '../entities/Order';
+import { IllegalOrderTransitionException } from '../exceptions/IllegalOrderTransitionException';
+import type { OrderRepositoryPort } from './OrderRepositoryPort';
 import type { TransactionContext } from './UnitOfWorkPort';
 
 export type DemoCheckoutDelivery = 'pickup' | 'shipping';
@@ -63,7 +65,23 @@ export interface DemoCheckoutEntry {
 
 export function effectiveStatus({ orderStatus, payment }: DemoCheckoutEntry): DemoCheckoutStatus {
   if (orderStatus === OrderStatus.CANCELLED) return 'cancelled';
-  return orderStatus === OrderStatus.PAID ? 'approved' : payment.status;
+  if (orderStatus === OrderStatus.PAID) return 'approved';
+  return payment.status === 'rejected' && hasEarlierPending(payment) ? 'pending' : payment.status;
+}
+
+/** A superseded attempt may still be paid: it outranks a rejection of the current one. */
+export function hasEarlierPending({ attempt, attempts }: DemoCheckoutPayment): boolean {
+  return !!attempts?.some((entry) => entry.attempt !== attempt && entry.status === 'pending');
+}
+
+/** The journal entry of an attempt; superseded ones must have been journaled. */
+export function findAttempt(
+  payment: DemoCheckoutPayment,
+  attempt: number,
+): DemoCheckoutAttempt | undefined {
+  return attempt === payment.attempt
+    ? currentAttempt(payment)
+    : payment.attempts?.find((entry) => entry.attempt === attempt);
 }
 
 export function isCurrentHostedAttempt(
@@ -114,6 +132,54 @@ export function withCurrentAttempt(
 ): DemoCheckoutPayment {
   const earlier = (payment.attempts ?? []).filter((entry) => entry.attempt !== payment.attempt);
   return { ...payment, attempts: [...earlier, { ...currentAttempt(payment), ...patch }] };
+}
+
+/** A rejected payment is final: a pending report of that same id is out of date. */
+export function isStalePending(
+  entry: DemoCheckoutAttempt,
+  status: DemoCheckoutOutcome,
+  paymentId: string | undefined,
+): boolean {
+  return status === 'pending' && entry.status === 'rejected' && entry.paymentId === paymentId;
+}
+
+/**
+ * Records a provider result on one journaled attempt, keeping the journal order.
+ * The top-level fields follow only the current attempt.
+ */
+export function withAttemptResult(
+  payment: DemoCheckoutPayment,
+  attempt: number,
+  result: { status: DemoCheckoutOutcome; paymentId: string | null },
+): DemoCheckoutPayment {
+  const { status, paymentId } = result;
+  // An expired, never confirmed submission also releases its claim.
+  const released = status === 'rejected' && { claimToken: null, claimExpiresAt: null };
+  const patch = { status, ...(paymentId && { paymentId }), ...released };
+  if (attempt === payment.attempt) {
+    const reference = paymentId ?? payment.reference;
+    return withCurrentAttempt({ ...payment, status, reference }, patch);
+  }
+  return {
+    ...payment,
+    attempts: payment.attempts?.map((entry) =>
+      entry.attempt === attempt ? { ...entry, ...patch } : entry,
+    ),
+  };
+}
+
+export async function markOrderPaid(
+  orders: Pick<OrderRepositoryPort, 'transitionStatus'>,
+  orderId: number,
+  tx: TransactionContext,
+): Promise<void> {
+  const paid = await orders.transitionStatus(
+    orderId,
+    OrderStatus.AWAITING_PAYMENT,
+    OrderStatus.PAID,
+    tx,
+  );
+  if (!paid) throw new IllegalOrderTransitionException();
 }
 
 /** Identity of the slot fence; any reset changes at least one field. */
@@ -168,6 +234,23 @@ export interface DemoCheckoutProviderPort {
     startsAt: string;
     expiresAt: string;
   }): Promise<{ reference: string; redirectUrl: string }>;
+  /**
+   * Every payment of one attempt, found by its exact external reference. Results are
+   * trusted; a partial or mismatching search throws instead.
+   */
+  searchPayments?(input: {
+    slotId: string;
+    leaseId: string;
+    orderId: number;
+    attempt: number;
+    amount: number;
+  }): Promise<readonly DemoCheckoutFoundPayment[]>;
+}
+
+export interface DemoCheckoutFoundPayment {
+  readonly status: DemoCheckoutOutcome;
+  /** Provider payment id. */
+  readonly reference: string;
 }
 
 export interface DemoCheckoutPreferencePort {

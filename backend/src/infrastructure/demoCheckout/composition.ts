@@ -1,5 +1,6 @@
 import { CreateOrderUseCase } from '../../application/use-cases/CreateOrderUseCase';
 import { DemoCheckoutPreferenceUseCase } from '../../application/use-cases/DemoCheckoutPreferenceUseCase';
+import { DemoCheckoutReconcileUseCase } from '../../application/use-cases/DemoCheckoutReconcileUseCase';
 import { DemoCheckoutUseCase } from '../../application/use-cases/DemoCheckoutUseCase';
 import type {
   DemoCheckoutGracePort,
@@ -107,5 +108,13 @@ export function createDemoCheckout(
       logger,
     ),
   );
-  return { store, useCase };
+  const reconciliation = new DemoCheckoutReconcileUseCase(
+    { slotId, leaseId },
+    store,
+    uow,
+    repositories.getOrderRepository(slotId),
+    provider,
+    logger,
+  );
+  return { store, useCase, reconciliation };
 }

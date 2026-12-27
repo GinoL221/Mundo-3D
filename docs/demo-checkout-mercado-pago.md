@@ -60,7 +60,8 @@ A failure logs `demo_mercadopago_seller_unverified` with `identity_mismatch` or
 - The webhook checks `x-signature`, then reads the payment from Mercado Pago. It only
   applies test payments (`live_mode: false`) collected by the verified seller
   (`collector_id`), in ARS, for the exact order total.
-- Notifications for an expired lease, a reset slot or a superseded attempt are ignored.
+- Notifications for an expired lease, a reset slot or an unjournaled attempt are ignored.
+  A superseded attempt still counts: see [Reconciliation](#reconciliation).
 - Refunds and chargebacks are ignored.
 - Responses: `401` bad or stale signature (15 minute window), `502` payment lookup
   failed, `500` settlement failed, `503` seller not verified, `200` otherwise.
@@ -79,14 +80,41 @@ Changing the webhook secret also invalidates the references of open payments.
 
 What happens when issuing fails:
 
-| Failure                                                                                       | Result                                              |
-| --------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Provider refused (HTTP 4xx except 408, 409, 425, 429) or seller not verified                  | `rejected`; the buyer can retry.                    |
-| Timeout, network, 5xx, 408/409/425/429, unusable response, or process stopped during the call | `pending`; never submitted again.                   |
-| Stopped before the call                                                                       | A later replay takes over once the 30 seconds pass. |
+The validity window is saved **before** the provider is called. That save, not the
+call, is the boundary after which an attempt counts as submitted.
 
-**Known limit:** nothing resolves an ambiguous `pending` attempt yet. It lasts until a
-webhook arrives or the sandbox resets; provider lookup is pending work.
+| Failure                                                                      | Result                                                        |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Provider refused (HTTP 4xx except 408, 409, 425, 429) or seller not verified | `rejected`; the buyer can retry.                              |
+| Timeout, network, 5xx, 408/409/425/429, unusable response                    | `pending`; never submitted again. Reconciliation resolves it. |
+| Process stopped after the window was saved, even if the call never left      | Same as above.                                                |
+| Stopped before the window was saved                                          | A later replay takes over once the 30 seconds pass.           |
+
+## Reconciliation
+
+`POST /api/demo/orders/:id/payment/reconcile` asks Mercado Pago about every submitted
+attempt of the order and answers like `GET /api/demo/orders/:id/payment`. It never
+creates a preference. No body or `Idempotency-Key` is needed.
+
+| Requirement or limit | Value                                                               |
+| -------------------- | ------------------------------------------------------------------- |
+| Caller               | Demo buyer who owns the order, with the CSRF header                 |
+| Rate limit           | 30 requests per 15 minutes per IP (`429`)                           |
+| Time budget          | 10 seconds for all lookups, 4 at a time, outside database locks     |
+| No lookup needed     | Simulator, paid, cancelled and never submitted payments             |
+| `409`                | `PROVIDER_UNAVAILABLE`, or `SANDBOX_RESET` (reset or expired lease) |
+
+How results are applied, to lookups and webhooks alike:
+
+- **Approved beats pending beats rejected.** An approval is never downgraded.
+- A late `pending` report of the payment already recorded as rejected is ignored.
+  Another pending or approved payment still applies.
+- A late approval of an older attempt pays the order once and hides every link.
+  A cancelled order is never revived.
+- A pending payment on an older attempt keeps the order `pending`, without a link or retry.
+- A failed or timed out lookup changes nothing for that attempt; the response stays `200`.
+- A current attempt with no payments becomes `rejected` (retryable) only after its
+  window expired **and** every lookup succeeded. While the window is open it stays `pending`.
 
 ## Not yet verified
 

@@ -97,6 +97,10 @@ type Action = (
   res: Response,
   useCase: DemoCheckoutUseCase,
   fence: () => Promise<DemoCheckoutFenceSnapshot | null>,
+  lookup: {
+    reconciliation: ReturnType<typeof createDemoCheckout>['reconciliation'];
+    stillLeased: () => Promise<boolean>;
+  },
 ) => Promise<void>;
 
 function route(action: Action): RequestHandler {
@@ -105,15 +109,16 @@ function route(action: Action): RequestHandler {
     const lease = req.sandbox;
     if (!runtime || !lease) return void res.status(404).json({ message: 'Not found' });
     try {
-      const { store, useCase } = createDemoCheckout(runtime, lease);
+      const { store, useCase, reconciliation } = createDemoCheckout(runtime, lease);
+      const stillLeased = async () => !!(await validateActiveSandboxLease(runtime, lease));
       // Capture before re-checking the lease, so a reset between the two is detected.
       const fence = async () => {
         const snapshot = await store.captureFence();
-        if (await validateActiveSandboxLease(runtime, lease)) return snapshot;
+        if (await stillLeased()) return snapshot;
         res.status(401).json({ error: 'Demo sandbox lease invalid or expired' });
         return null;
       };
-      await action(req, res, useCase, fence);
+      await action(req, res, useCase, fence, { reconciliation, stillLeased });
     } catch (error) {
       if (!handled(error, res)) next(error);
     }
@@ -143,6 +148,14 @@ export const demoCheckoutController = {
 
   show: route(async (req, res, useCase) => {
     res.json(await useCase.get(req.user!.userId, orderIdOf(req)));
+  }),
+
+  reconcile: route(async (req, res, useCase, fence, { reconciliation, stillLeased }) => {
+    const orderId = orderIdOf(req);
+    const snapshot = await fence();
+    if (!snapshot) return;
+    await reconciliation.execute(req.user!.userId, orderId, snapshot, stillLeased);
+    res.json(await useCase.get(req.user!.userId, orderId));
   }),
 
   retry: route(async (req, res, useCase, fence) => {

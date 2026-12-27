@@ -22,6 +22,7 @@ import {
   disabledDemoCheckoutProvider,
   setDemoCheckoutProvider,
 } from '../../../demoCheckout/provider';
+import { PinoLogger } from '../../../logging/PinoLogger';
 import { settleDemoCheckoutPayment } from '../../../demoCheckout/settle';
 import * as rtMod from '../../../maintenance/demoSandboxRuntime';
 import * as ses from '../../../middlewares/demoSandboxSession';
@@ -190,7 +191,17 @@ function makeWorld() {
     jwtSecret: SEC,
     leasePolicy: { idleTimeoutMs: 6e4, maxLifetimeMs: 3e5 },
   } as unknown as rtMod.DemoSandboxRuntimeHandle);
-  return { orders, payments, state, orderRepo, productRepo, uow, slot, extendCheckoutIdle };
+  return {
+    orders,
+    payments,
+    state,
+    orderRepo,
+    productRepo,
+    uow,
+    slot,
+    slotRepository,
+    extendCheckoutIdle,
+  };
 }
 
 const creds = (userId: number, role = Role.USER) => {
@@ -203,7 +214,7 @@ const creds = (userId: number, role = Role.USER) => {
   };
 };
 const app = express().use(express.json(), cookieParser());
-app.use('/api/demo', createDemoRouter()).use(errorHandler);
+app.use('/api/demo', createDemoRouter({ reconcileLimiterMax: 1000 })).use(errorHandler);
 const buyer = creds(1);
 const get = (path: string, who = buyer) =>
   request(app).get(`${BASE}${path}`).set('Cookie', who.cookies);
@@ -442,7 +453,9 @@ describe('/api/demo checkout', () => {
     );
     const retried = await post('/1/payment/retry', {}, 'r1');
     expect(retried.body.redirectUrl).toBe('https://sandbox.example/2');
-    await expect(settleDemoCheckoutPayment(event)).resolves.toBe('stale');
+    await expect(settleDemoCheckoutPayment({ ...event, status: 'rejected' })).resolves.toBe(
+      'unchanged',
+    );
     await expect(settleDemoCheckoutPayment({ ...event, attempt: 2 })).resolves.toBe('applied');
     await expect(
       settleDemoCheckoutPayment({ ...event, attempt: 2, status: 'rejected' }),
@@ -716,5 +729,371 @@ describe('/api/demo hosted checkout lifecycle', () => {
     const res = await post('/checkout', body, 'k1');
     expect([res.body.status, res.body.redirectUrl]).toEqual(['rejected', undefined]);
     expect(world.payments.get(1)!.redirectUrl).toBeNull();
+  });
+});
+
+describe('/api/demo checkout reconciliation', () => {
+  const NOW = Date.parse('2026-12-26T12:00:00.000Z');
+  const MINUTE = 60_000;
+  const body = { delivery: 'pickup', method: 'mercadopago' };
+  const path = '/1/payment/reconcile';
+  type Search = NonNullable<DemoCheckoutProviderPort['searchPayments']>;
+  type Found = Awaited<ReturnType<Search>>;
+  const paid = (reference = 'pay-1') => ({ status: 'approved' as const, reference });
+  const waiting = (reference = 'pay-2') => ({ status: 'pending' as const, reference });
+  const refused = (reference = 'pay-3') => ({ status: 'rejected' as const, reference });
+  const event = {
+    slotId: 'slot-1',
+    leaseId: 'lease-1',
+    orderId: 1,
+    attempt: 1,
+    status: 'rejected' as 'approved' | 'pending' | 'rejected',
+    amount: 5000,
+    currency: 'ARS',
+  };
+
+  function setup() {
+    jest.useFakeTimers({
+      now: NOW,
+      doNotFake: [
+        'nextTick',
+        'setImmediate',
+        'clearImmediate',
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+        'queueMicrotask',
+        'hrtime',
+        'performance',
+      ],
+    });
+    const world = makeWorld();
+    Object.assign(world.slot, {
+      idleExpiresAt: new Date(NOW + 4 * MINUTE),
+      absoluteExpiresAt: new Date(NOW + 45 * MINUTE),
+    });
+    const createCheckout = jest.fn<
+      ReturnType<DemoCheckoutProviderPort['createCheckout']>,
+      Parameters<DemoCheckoutProviderPort['createCheckout']>
+    >(async ({ attempt }) => ({
+      reference: `pref-${attempt}`,
+      redirectUrl: `https://sandbox.example/${attempt}`,
+    }));
+    const results = new Map<number, Found>();
+    const searchPayments = jest.fn<ReturnType<Search>, Parameters<Search>>(async ({ attempt }) => {
+      expect(world.state.openTx).toBe(0);
+      return results.get(attempt) ?? [];
+    });
+    setDemoCheckoutProvider({ isEnabled: () => true, createCheckout, searchPayments });
+    const payment = () => world.payments.get(1)!;
+    const expire = () => jest.setSystemTime(NOW + 10 * MINUTE);
+    return { world, createCheckout, searchPayments, results, payment, expire };
+  }
+  // Attempt 1 rejected by the provider, attempt 2 issued and pending.
+  async function twoAttempts() {
+    const context = setup();
+    await post('/checkout', body, 'k1');
+    await settleDemoCheckoutPayment(event);
+    await post('/1/payment/retry', {}, 'r1');
+    return context;
+  }
+  const ambiguous = async () => {
+    const context = setup();
+    context.createCheckout.mockRejectedValueOnce(new Error('timeout'));
+    await post('/checkout', body, 'k1');
+    return context;
+  };
+  const gate = () => {
+    let open!: () => void;
+    const closed = new Promise<void>((resolve) => (open = resolve));
+    return { open, closed };
+  };
+  // Holds the lookup so the world can change before it answers.
+  const during = (search: jest.Mock, found: Found, change: () => unknown) =>
+    search.mockImplementationOnce(async () => {
+      await change();
+      return found;
+    });
+
+  it('requires the buyer role, CSRF, ownership and a bounded rate', async () => {
+    const { searchPayments } = await ambiguous();
+    expect((await post(path, {}, undefined, creds(2, Role.ADMIN))).status).toBe(403);
+    expect((await post(path, {}, undefined, { ...buyer, csrf: 'no' })).status).toBe(403);
+    expect((await post(path, {}, undefined, creds(9))).status).toBe(404);
+    expect((await post('/abc/payment/reconcile', {})).status).toBe(404);
+    expect(searchPayments).not.toHaveBeenCalled();
+
+    const limited = express().use(express.json(), cookieParser());
+    limited.use('/api/demo', createDemoRouter({ reconcileLimiterMax: 1 })).use(errorHandler);
+    const call = () =>
+      request(limited)
+        .post(`${BASE}${path}`)
+        .set('Cookie', buyer.cookies)
+        .set('x-csrf-token', buyer.csrf);
+    expect((await call()).status).toBe(200);
+    expect((await call()).status).toBe(429);
+    expect(searchPayments).toHaveBeenCalledTimes(1);
+  });
+
+  it('settles an ambiguous attempt without a preference id from the lookup', async () => {
+    const { world, createCheckout, searchPayments, results, payment } = await ambiguous();
+    results.set(1, [refused(), paid()]);
+    const res = await post(path, {});
+    expect([res.status, res.body]).toEqual([200, (await get('/1/payment')).body]);
+    expect(res.body.status).toBe('approved');
+    expect(searchPayments).toHaveBeenCalledWith({
+      slotId: 'slot-1',
+      leaseId: 'lease-1',
+      orderId: 1,
+      attempt: 1,
+      amount: 5000,
+    });
+    expect(payment().attempts![0]).toMatchObject({ status: 'approved', paymentId: 'pay-1' });
+    expect(world.orders[0]!.status).toBe(OrderStatus.PAID);
+    await post(path, {});
+    expect(searchPayments).toHaveBeenCalledTimes(1);
+    expect(createCheckout).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an empty or failed lookup pending while the window is active', async () => {
+    const { searchPayments } = await ambiguous();
+    jest.setSystemTime(NOW + 10 * MINUTE - 1);
+    expect((await post(path, {})).body.status).toBe('pending');
+    searchPayments.mockRejectedValueOnce(new Error('partial results'));
+    jest.setSystemTime(NOW + 10 * MINUTE);
+    const failed = await post(path, {});
+    expect([failed.status, failed.body.status]).toEqual([200, 'pending']);
+    expect((await post('/1/payment/retry', {}, 'r1')).body.code).toBe('PAYMENT_NOT_RETRYABLE');
+  });
+
+  it('logs only a fixed code when a lookup throws anything', async () => {
+    const { searchPayments } = await ambiguous();
+    const warn = jest.spyOn(PinoLogger.prototype, 'warn');
+    for (const thrown of [new Error('secret-token'), 'secret-token', undefined]) {
+      warn.mockClear();
+      searchPayments.mockImplementationOnce(() => Promise.reject(thrown));
+      const res = await post(path, {});
+      expect([res.status, res.body.status]).toEqual([200, 'pending']);
+      expect(warn.mock.calls).toEqual([
+        [
+          { event: 'demo_checkout_lookup_failed', orderId: 1, code: 'PROVIDER_LOOKUP_FAILED' },
+          'Demo checkout provider lookup failed',
+        ],
+      ]);
+    }
+    warn.mockRestore();
+  });
+
+  it('allows a retry once an expired window shows no payments', async () => {
+    const { world, createCheckout, payment, expire } = await ambiguous();
+    expire();
+    // Buyer activity keeps the lease alive past the window.
+    Object.assign(world.slot, { idleExpiresAt: new Date(NOW + 20 * MINUTE) });
+    expect((await post(path, {})).body.status).toBe('rejected');
+    expect(payment().attempts![0]).toMatchObject({ status: 'rejected', claimToken: null });
+    expect(createCheckout).toHaveBeenCalledTimes(1);
+    expect((await post('/1/payment/retry', {}, 'r1')).status).toBe(200);
+    expect(createCheckout).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves a never submitted attempt to the replay that takes over', async () => {
+    const { world, createCheckout, searchPayments, expire } = setup();
+    world.extendCheckoutIdle.mockRejectedValueOnce(new Error('control db down'));
+    await post('/checkout', body, 'k1');
+    expire();
+    Object.assign(world.slot, { idleExpiresAt: new Date(NOW + 20 * MINUTE) });
+    expect((await post(path, {})).body.status).toBe('pending');
+    expect([searchPayments.mock.calls.length, createCheckout.mock.calls.length]).toEqual([0, 0]);
+    await post('/checkout', body, 'k1');
+    expect(createCheckout).toHaveBeenCalledTimes(1);
+  });
+
+  it('pays once from a late approval of an older attempt and hides every link', async () => {
+    const { world, searchPayments, results, payment } = await twoAttempts();
+    results.set(1, [paid()]);
+    const res = await post(path, {});
+    expect([res.body.status, res.body.redirectUrl]).toEqual(['approved', undefined]);
+    expect(searchPayments.mock.calls.map(([input]) => input.attempt)).toEqual([1, 2]);
+    expect(payment().attempts!.map((a) => [a.attempt, a.status, a.paymentId])).toEqual([
+      [1, 'approved', 'pay-1'],
+      [2, 'pending', null],
+    ]);
+    expect(world.orders[0]!.status).toBe(OrderStatus.PAID);
+    for (const status of ['approved', 'rejected', 'pending'] as const) {
+      await expect(settleDemoCheckoutPayment({ ...event, attempt: 2, status })).resolves.toBe(
+        'unchanged',
+      );
+    }
+  });
+
+  it('records a late approval webhook on the older attempt', async () => {
+    const { world, payment } = await twoAttempts();
+    const late = { ...event, status: 'approved' as const, reference: 'pay-1' };
+    await expect(settleDemoCheckoutPayment(late)).resolves.toBe('applied');
+    await expect(settleDemoCheckoutPayment(late)).resolves.toBe('unchanged');
+    expect(payment().attempts![0]).toMatchObject({ status: 'approved', paymentId: 'pay-1' });
+    expect(world.orders[0]!.status).toBe(OrderStatus.PAID);
+    expect((await get('/1/payment')).body.redirectUrl).toBeUndefined();
+  });
+
+  it('blocks retries and links while an older attempt has a pending payment', async () => {
+    const { results, payment } = await twoAttempts();
+    results.set(1, [refused(), waiting()]);
+    results.set(2, [refused('pay-4')]);
+    const res = await post(path, {});
+    expect([res.body.status, res.body.redirectUrl]).toEqual(['pending', undefined]);
+    expect(payment().status).toBe('rejected');
+    expect((await post('/1/payment/retry', {}, 'r2')).body.code).toBe('PAYMENT_NOT_RETRYABLE');
+    results.set(1, [refused(), refused('pay-2')]);
+    expect((await post(path, {})).body.status).toBe('rejected');
+  });
+
+  it('prefers pending over rejection and ignores the rejection of another payment', async () => {
+    const { results, payment } = await ambiguous();
+    results.set(1, [refused(), waiting()]);
+    expect((await post(path, {})).body.status).toBe('pending');
+    await expect(settleDemoCheckoutPayment({ ...event, reference: 'pay-3' })).resolves.toBe(
+      'unchanged',
+    );
+    results.set(1, [refused()]);
+    expect((await post(path, {})).body.status).toBe('pending');
+    results.set(1, [refused(), refused('pay-2')]);
+    expect((await post(path, {})).body.status).toBe('rejected');
+    expect(payment().attempts![0]!.status).toBe('rejected');
+  });
+
+  const stale = { ...event, status: 'pending' as const, reference: 'pay-1' };
+  const pendingThenRejected = async () => {
+    await settleDemoCheckoutPayment(stale);
+    await settleDemoCheckoutPayment({ ...event, reference: 'pay-1' });
+  };
+  const expectRetryLink = async () => {
+    const res = await post('/1/payment/retry', {}, 'r1');
+    expect([res.status, res.body.redirectUrl]).toEqual([200, 'https://sandbox.example/2']);
+  };
+
+  it('ignores a stale pending webhook of a rejected payment and keeps the retry link', async () => {
+    const { payment } = setup();
+    await post('/checkout', body, 'k1');
+    await pendingThenRejected();
+    await expect(settleDemoCheckoutPayment(stale)).resolves.toBe('unchanged');
+    expect((await get('/1/payment')).body.status).toBe('rejected');
+    await expectRetryLink();
+    await expect(settleDemoCheckoutPayment(stale)).resolves.toBe('unchanged');
+    expect((await get('/1/payment')).body.redirectUrl).toBe('https://sandbox.example/2');
+    expect(payment().attempts![0]).toMatchObject({ status: 'rejected', paymentId: 'pay-1' });
+  });
+
+  it('ignores a stale pending lookup of a payment rejected during it', async () => {
+    const { world, searchPayments } = setup();
+    await post('/checkout', body, 'k1');
+    Object.assign(world.slot, { idleExpiresAt: new Date(NOW + 20 * MINUTE) });
+    during(searchPayments, [waiting('pay-1')], pendingThenRejected);
+    expect((await post(path, {})).body.status).toBe('rejected');
+    await expectRetryLink();
+  });
+
+  it('still applies other pending payments and approvals listed after a stale one', async () => {
+    const { results, payment } = await ambiguous();
+    await pendingThenRejected();
+    results.set(1, [waiting('pay-1'), waiting('pay-2')]);
+    expect((await post(path, {})).body.status).toBe('pending');
+    expect(payment().attempts![0]).toMatchObject({ status: 'pending', paymentId: 'pay-2' });
+    results.set(1, [waiting('pay-1'), paid('pay-4')]);
+    expect((await post(path, {})).body.status).toBe('approved');
+  });
+
+  it('keeps the known payment id when a lookup rejects it among others', async () => {
+    const { payment } = await ambiguous().then(async (context) => {
+      await settleDemoCheckoutPayment(stale);
+      context.results.set(1, [refused(), refused('pay-1')]);
+      return context;
+    });
+    expect((await post(path, {})).body.status).toBe('rejected');
+    await expect(settleDemoCheckoutPayment(stale)).resolves.toBe('unchanged');
+    expect(payment().attempts![0]).toMatchObject({ status: 'rejected', paymentId: 'pay-1' });
+  });
+
+  it('does not overwrite a result that arrived during the lookup', async () => {
+    const { searchPayments, payment } = await ambiguous();
+    during(searchPayments, [refused()], () =>
+      settleDemoCheckoutPayment({ ...event, status: 'pending', reference: 'pay-2' }),
+    );
+    expect((await post(path, {})).body.status).toBe('pending');
+    expect(payment().attempts![0]).toMatchObject({ status: 'pending', paymentId: 'pay-2' });
+  });
+
+  it('pays once when the webhook wins the race against the lookup', async () => {
+    const { world, searchPayments, payment } = await ambiguous();
+    const transition = jest.spyOn(world.orderRepo, 'transitionStatus');
+    during(searchPayments, [paid()], () =>
+      settleDemoCheckoutPayment({ ...event, status: 'approved', reference: 'pay-1' }),
+    );
+    expect((await post(path, {})).body.status).toBe('approved');
+    expect(transition).toHaveBeenCalledTimes(1);
+    expect(payment().attempts![0]!.status).toBe('approved');
+  });
+
+  it('never revives an order cancelled during the lookup, nor looks it up again', async () => {
+    const { world, searchPayments } = await ambiguous();
+    during(searchPayments, [paid()], () =>
+      world.orderRepo.transitionStatus(1, OrderStatus.AWAITING_PAYMENT, OrderStatus.CANCELLED),
+    );
+    expect((await post(path, {})).body.status).toBe('cancelled');
+    expect((await post(path, {})).body.status).toBe('cancelled');
+    expect(searchPayments).toHaveBeenCalledTimes(1);
+    expect(world.orders[0]!.status).toBe(OrderStatus.CANCELLED);
+  });
+
+  it('saves nothing when the slot resets or the lease expires during the lookup', async () => {
+    for (const change of ['reset', 'expiry']) {
+      const { world, searchPayments, payment } = await ambiguous();
+      during(searchPayments, [paid()], () => {
+        if (change === 'reset') world.state.fence += 1;
+        else world.slotRepository.recordLeaseActivity = async () => null as never;
+      });
+      const res = await post(path, {});
+      expect([res.status, res.body.code]).toEqual([409, 'SANDBOX_RESET']);
+      expect(payment().status).toBe('pending');
+      expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
+    }
+  });
+
+  it('rejects a wrong webhook amount for an older attempt', async () => {
+    const { world } = await twoAttempts();
+    await expect(
+      settleDemoCheckoutPayment({ ...event, status: 'approved', amount: 1 }),
+    ).resolves.toBe('amount_mismatch');
+    expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
+  });
+
+  it('bounds the whole lookup and keeps the attempt pending', async () => {
+    const { searchPayments, expire } = await ambiguous();
+    expire();
+    const started = gate();
+    searchPayments.mockImplementationOnce(() => {
+      started.open();
+      return new Promise<Found>(() => undefined);
+    });
+    jest.useFakeTimers({
+      now: Date.now(),
+      doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask', 'hrtime', 'performance'],
+    });
+    const pending = post(path, {}).then((res) => res);
+    await started.closed;
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect((await pending).body.status).toBe('pending');
+  });
+
+  it('needs a lookup capable provider only for submitted hosted attempts', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('rejected'), 'k1');
+    expect((await post(path, {})).body.status).toBe('rejected');
+    const context = await ambiguous();
+    setDemoCheckoutProvider({ isEnabled: () => true, createCheckout: context.createCheckout });
+    const res = await post(path, {});
+    expect([res.status, res.body.code]).toEqual([409, 'PROVIDER_UNAVAILABLE']);
+    expect(world.orders).toHaveLength(1);
   });
 });
