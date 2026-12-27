@@ -40,6 +40,7 @@ import { SequelizeSandboxResetFence } from './SequelizeSandboxResetFence';
 export interface SandboxSlotModelGraph {
   readonly models: ReturnType<typeof initializeModelsForConnection> & {
     readonly DemoCheckoutPayment: ModelStatic<Model>;
+    readonly DemoCheckoutGrace: ModelStatic<Model>;
   };
   readonly fenceModel: ModelStatic<DemoSandboxFenceRecord>;
   readonly receiptModel: ModelStatic<DemoSandboxResetReceiptRecord>;
@@ -57,11 +58,20 @@ function defineCheckoutPaymentResetModel(connection: Sequelize): ModelStatic<Mod
   );
 }
 
+function defineCheckoutGraceResetModel(connection: Sequelize): ModelStatic<Model> {
+  return connection.define(
+    'DemoCheckoutGraceReset',
+    { leaseId: { field: 'lease_id', type: DataTypes.STRING(64), primaryKey: true } },
+    { tableName: 'DemoCheckoutGrace', timestamps: false, freezeTableName: true },
+  );
+}
+
 function defaultGraphFactory(connection: Sequelize): SandboxSlotModelGraph {
   return {
     models: {
       ...initializeModelsForConnection(connection),
       DemoCheckoutPayment: defineCheckoutPaymentResetModel(connection),
+      DemoCheckoutGrace: defineCheckoutGraceResetModel(connection),
     },
     fenceModel: createDemoSandboxFenceModel(connection),
     receiptModel: createDemoSandboxResetReceiptModel(connection),
@@ -195,6 +205,7 @@ export class SequelizeDemoSandboxResetAdapter implements DemoSandboxResetPort {
 
     // Child-to-parent FK order using transactional DELETE (never TRUNCATE/DDL).
     await models.DemoCheckoutPayment.destroy({ where: {}, transaction });
+    await models.DemoCheckoutGrace.destroy({ where: {}, transaction });
     await models.OrderItem.destroy({ where: {}, transaction });
     await models.Order.destroy({ where: {}, transaction });
     await models.ShoppingCart.destroy({ where: {}, transaction });
@@ -223,6 +234,7 @@ export class SequelizeDemoSandboxResetAdapter implements DemoSandboxResetPort {
     const opts = transaction ? { transaction } : {};
     const residualCounts = await Promise.all([
       models.DemoCheckoutPayment.count(opts),
+      models.DemoCheckoutGrace.count(opts),
       models.ShoppingCart.count(opts),
       models.EmailConfirmationToken.count(opts),
       models.RememberToken.count(opts),

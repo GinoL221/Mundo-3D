@@ -318,7 +318,7 @@ Set the `sync: false` keys declared in `render.yaml` in the Render dashboard **b
 
 ### 6. Upgrade existing slots for demo checkout (VPS)
 
-Existing slots need `20261226000000-demo-checkout-payment` **before** the new backend serves the demo: its reset deletes from and counts `DemoCheckoutPayment`, so a reset fails on an unmigrated slot. This is a slot migration only; the control database needs none (`db:migrate` does not discover it).
+Existing slots need `20261226000000-demo-checkout-payment` and `20261227000000-demo-checkout-grace` **before** the new backend serves the demo: its reset deletes from and counts `DemoCheckoutPayment` and `DemoCheckoutGrace`, so a reset fails on an unmigrated slot. These are slot migrations only; the control database needs none (`db:migrate` does not discover it).
 
 > **Destructive for demo data:** `db:sandbox:bootstrap` wipes and reseeds **every** slot in `DEMO_SANDBOX_SLOTS_JSON`. Get approval first, and confirm the host and that each listed schema is a disposable sandbox slot.
 
@@ -327,12 +327,12 @@ Existing slots need `20261226000000-demo-checkout-payment` **before** the new ba
    SMOKE_TEST_BASE_URL=https://mundo3d-api.ginolencina.com.ar SMOKE_EXPECT_DEMO_ENABLED=false pnpm --filter backend deploy:smoke-test
    ```
 2. **Quiesce.** Confirm no other host runs the sandbox scheduler against these slots (including the Render fallback) and no other bootstrap is running. Wait 45 minutes, the maximum demo session lifetime, so no earlier session can return to a reseeded slot.
-3. **Bootstrap.** From a clean checkout of the merged commit with dependencies installed, export the variables listed in [section 2](#2-bootstrap-slots-with-dbsandboxbootstrap) for the current slots, then check that the dry-run lists the expected slots and the new migration before applying:
+3. **Bootstrap.** From a clean checkout of the merged commit with dependencies installed, export the variables listed in [section 2](#2-bootstrap-slots-with-dbsandboxbootstrap) for the current slots, then check that the dry-run lists the expected slots and both new migrations before applying:
    ```sh
    pnpm --filter backend db:sandbox:bootstrap --dry-run
    pnpm --filter backend db:sandbox:bootstrap
    ```
-4. **Verify.** Require `DML user verified & seed clean` for every slot and the final `Completed bootstrap` line. On any failure, keep the demo disabled, fix the cause and check which slots already applied the migration before rerunning. MySQL/TiDB DDL is not rolled back, and the migration has no `down`.
+4. **Verify.** Require `DML user verified & seed clean` for every slot and the final `Completed bootstrap` line. On any failure, keep the demo disabled, fix the cause and check which slots already applied each migration before rerunning. MySQL/TiDB DDL is not rolled back, and neither migration has a `down`.
 5. **Deploy and re-enable.** Deploy the new image by digest with the demo still disabled ([`deploy/vps/README.md`](../deploy/vps/README.md)). Then set `DEMO_SANDBOX_ENABLED=true`, run `docker compose up -d`, repeat the smoke test with `SMOKE_EXPECT_DEMO_ENABLED=true`, and check one simulated demo purchase.
 
-The existing database-wide `SELECT, INSERT, UPDATE, DELETE` slot grants cover the new table. Do not add privileges. Rolling the image back can leave the table in place: its `Order` foreign key cascades deletes.
+The existing database-wide `SELECT, INSERT, UPDATE, DELETE` slot grants cover the new tables. Do not add privileges. Rolling the image back can leave both tables in place: the payment table's `Order` foreign key cascades deletes, and the grace table has no references (an older reset does not empty it).

@@ -26,6 +26,7 @@ function makeMockSlotGraph(slotId: string) {
 
   const models = {
     DemoCheckoutPayment: makeTable('DemoCheckoutPayment', 0),
+    DemoCheckoutGrace: makeTable('DemoCheckoutGrace', 0),
     OrderItem: makeTable('OrderItem', DEMO_SANDBOX_EXPECTED_COUNTS.orderItems),
     Order: {
       ...makeTable('Order', DEMO_SANDBOX_EXPECTED_COUNTS.orders),
@@ -149,6 +150,7 @@ describe('SequelizeDemoSandboxResetAdapter', () => {
 
     expect(graph.callOrder).toEqual([
       'destroy:DemoCheckoutPayment',
+      'destroy:DemoCheckoutGrace',
       'destroy:OrderItem',
       'destroy:Order',
       'destroy:ShoppingCart',
@@ -226,6 +228,21 @@ describe('SequelizeDemoSandboxResetAdapter', () => {
       transaction: graph.tx,
     });
     expect(graph.models.DemoCheckoutPayment.count).toHaveBeenCalledWith({ transaction: graph.tx });
+    expect(graph.receiptModel.create).not.toHaveBeenCalled();
+  });
+
+  it('fails closed without a receipt when a checkout grace reservation survives the wipe', async () => {
+    const graph = makeMockSlotGraph(slotId);
+    graph.models.DemoCheckoutGrace.count.mockResolvedValueOnce(1);
+
+    await expect(createAdapter(graph).reset(slotId, 1, attemptId)).rejects.toThrow(
+      'verification failed',
+    );
+    expect(graph.models.DemoCheckoutGrace.destroy).toHaveBeenCalledWith({
+      where: {},
+      transaction: graph.tx,
+    });
+    expect(graph.models.DemoCheckoutGrace.count).toHaveBeenCalledWith({ transaction: graph.tx });
     expect(graph.receiptModel.create).not.toHaveBeenCalled();
   });
 
