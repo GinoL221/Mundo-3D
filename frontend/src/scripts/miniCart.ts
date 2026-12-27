@@ -1,4 +1,5 @@
 import { cartItems, CartService, type CartItem } from '../domains/cart/services/CartService';
+import { isCartCurrent } from '../domains/cart/services/cartState';
 import { isPlaceholderImage } from '../domains/products/adapters/product.adapter';
 import { resolveImageUrl } from '../lib/imageUrl';
 
@@ -165,7 +166,7 @@ export function initializeMiniCart(document: Document): Cleanup {
   };
 
   const render = () => {
-    const items = cartItems.get();
+    const items = isCartCurrent() ? cartItems.get() : [];
     const isEmpty = items.length === 0;
     const focusedInsideList =
       typeof listEl?.contains === 'function' && listEl.contains(document.activeElement ?? null);
@@ -202,6 +203,7 @@ export function initializeMiniCart(document: Document): Cleanup {
   };
 
   const handleTriggerClick = () => {
+    if (!isOpen) render();
     setOpen(!isOpen);
   };
 
@@ -235,6 +237,7 @@ export function initializeMiniCart(document: Document): Cleanup {
   render();
 
   const unsubscribe = cartItems.subscribe(render);
+  document.defaultView?.addEventListener('focus', render);
   trigger.addEventListener('click', handleTriggerClick);
   document.addEventListener('keydown', handleKeydown);
   document.addEventListener('click', handleDocumentClick);
@@ -245,6 +248,7 @@ export function initializeMiniCart(document: Document): Cleanup {
     if (!active) return;
     active = false;
     unsubscribe();
+    document.defaultView?.removeEventListener('focus', render);
     trigger.removeEventListener('click', handleTriggerClick);
     document.removeEventListener('keydown', handleKeydown);
     document.removeEventListener('click', handleDocumentClick);

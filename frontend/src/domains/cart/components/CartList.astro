@@ -130,11 +130,85 @@
   } from '../services/cartDisplay';
   import { resolveImageUrl } from '../../../lib/imageUrl';
   import { formatPrice } from '../../../lib/format/price';
-  import { getSessionUser, isDemoSessionActive, isOperationalRole } from '../../../config';
+  import { DEMO_SESSION_EVENT, getSessionUser, isDemoSessionActive, isOperationalRole } from '../../../config';
+  import { createInterruptedCartGuard, getDemoLease, isSameDemoLease, type DemoLease } from '../services/demoCheckout';
 
   const setHidden = (element: HTMLElement | null, hidden: boolean): void => {
     if (element) element.hidden = hidden;
   };
+
+  import { isServerCart, isCartCurrent, rememberCartOwner, verifyCartRenewal, wasCartRenewed } from '../services/cartState';
+
+  let cartOwner = getDemoLease();
+  let ownerItems = cartItems.get();
+  let invalidatedItems: typeof ownerItems | null = null;
+  const interruptedCart = createInterruptedCartGuard();
+
+  function hideStaleCart(): boolean {
+    if (interruptedCart.isInterrupted() || invalidatedItems === cartItems.get() || (cartOwner && !isSameDemoLease(cartOwner))) {
+      invalidatedItems = cartItems.get();
+      setHidden(document.getElementById('cart-container'), true);
+      return true;
+    }
+    return false;
+  }
+
+  // The page moved between the regular cart and a demo, or its demo was never
+  // verified and got new credentials. Load that session's cart instead of
+  // trusting the rows in memory. A known demo replaced by another stays hidden.
+  function adoptSessionCart(): boolean {
+    const unverified = cartOwner?.identity === '' && !isSameDemoLease(cartOwner);
+    if (!unverified && Boolean(cartOwner) === isDemoSessionActive()) return false;
+    cartOwner = getDemoLease();
+    invalidatedItems = null;
+    // While the demo step is open it owns the page and restores the cart on closing.
+    if (document.getElementById('demo-checkout')?.hidden !== false) {
+      setHidden(document.getElementById('cart-container'), false);
+    }
+    startCart();
+    return true;
+  }
+
+  // True when the rows on screen no longer belong to the current session.
+  function leaveStaleCart(): boolean {
+    if (adoptSessionCart()) return true;
+    rememberCartOwner();
+    if (cartOwner && wasCartRenewed(cartOwner.generation) && !interruptedCart.isInterrupted()) {
+      cartOwner = getDemoLease();
+    }
+    if (cartOwner && !isSameDemoLease(cartOwner) && !isCartCurrent()) {
+      const previous = cartOwner;
+      const rows = cartItems.get();
+      document.getElementById('cart-items-container')?.replaceChildren();
+      void verifyCartRenewal().then((verified) => {
+        if (!verified || cartOwner !== previous || rows !== cartItems.get() ||
+            !isCartCurrent() || interruptedCart.isInterrupted()) return;
+        cartOwner = getDemoLease();
+        invalidatedItems = null;
+        if (document.getElementById('demo-checkout')?.hidden !== false) {
+          setHidden(document.getElementById('cart-container'), false);
+        }
+        renderCart();
+      });
+    }
+    return hideStaleCart();
+  }
+
+  window.addEventListener('demo-checkout-interrupted', (event: Event) => {
+    if (adoptSessionCart()) return;
+    if (isOperationalRole(getSessionUser())) {
+      setHidden(document.getElementById('cart-container'), true);
+      return;
+    }
+    const { lease, items } = (event as CustomEvent<{ lease: DemoLease | null; items: typeof ownerItems }>).detail;
+    if (items !== cartItems.get() && !(isSameDemoLease(lease) && isSameDemoLease(cartOwner))) return;
+    invalidatedItems = cartItems.get();
+    interruptedCart.interrupt(lease);
+    setHidden(document.getElementById('cart-container'), true);
+  });
+  window.addEventListener(DEMO_SESSION_EVENT, leaveStaleCart);
+  window.addEventListener('session-changed', leaveStaleCart);
+  window.addEventListener('focus', leaveStaleCart);
 
   function createCalloutLine(text: string): HTMLParagraphElement {
     const line = document.createElement('p');
@@ -166,6 +240,7 @@
   }
 
   function updateQuantity(item: CartItem, quantity: number): void {
+    if (leaveStaleCart()) return;
     CartService.updateQuantity(item.productId, quantity);
   }
 
@@ -184,6 +259,17 @@
     container.replaceChildren();
     container.setAttribute('aria-busy', 'false');
     const items = cartItems.get();
+    if (items !== ownerItems) {
+      ownerItems = items;
+      if (invalidatedItems && isServerCart(items) && !interruptedCart.isInterrupted()) {
+        invalidatedItems = null;
+        cartOwner = getDemoLease();
+        setHidden(document.getElementById('cart-container'), false);
+      } else if (!cartOwner || isSameDemoLease(cartOwner)) {
+        cartOwner = getDemoLease();
+      }
+    }
+    if (hideStaleCart()) return;
 
     if (items.length === 0) {
       setHidden(summaryEl, true);
@@ -236,7 +322,9 @@
       }
       if (remove) {
         remove.setAttribute('aria-label', `Eliminar ${item.name} del carrito`);
-        remove.addEventListener('click', () => CartService.removeFromCart(item.productId));
+        remove.addEventListener('click', () => {
+          if (!leaveStaleCart()) CartService.removeFromCart(item.productId);
+        });
       }
       container.appendChild(clone);
     }
@@ -254,16 +342,25 @@
     renderSyncError(formatSyncErrorMessage(detail?.message));
   });
 
-  const operationalNoticeEl = document.getElementById('cart-operational-notice');
-  const cartContainerEl = document.getElementById('cart-container');
-  if (isOperationalRole(getSessionUser())) {
-    setHidden(cartContainerEl, true);
-    setHidden(operationalNoticeEl, false);
-  } else {
+  let subscribed = false;
+  let latestLoad = 0;
+  function startCart(): void {
+    const load = ++latestLoad;
+    const operational = isOperationalRole(getSessionUser());
+    setHidden(document.getElementById('cart-operational-notice'), !operational);
+    if (operational) {
+      // Also closes a demo step left open; workshop accounts do not buy.
+      cartItems.set([]);
+      setHidden(document.getElementById('cart-container'), true);
+      return;
+    }
     CartService.loadCartFromStorage();
+    ownerItems = cartItems.get();
     renderCart();
-    cartItems.subscribe(renderCart);
+    if (!subscribed) cartItems.subscribe(renderCart);
+    subscribed = true;
     void CartService.hydrateFromServer().then((result) => {
+      if (load !== latestLoad) return;
       renderPriceDrift(result.priceDrifts);
       const hydrationError = getHydrationErrorMessage(result);
       if (hydrationError) {
@@ -271,6 +368,7 @@
       }
     });
   }
+  startCart();
 
   function setCheckoutBusy(busy: boolean): void {
     const button = document.querySelector('.cart__btn-checkout') as HTMLButtonElement | null;
@@ -298,6 +396,8 @@
   }
 
   document.querySelector('.cart__btn-checkout')?.addEventListener('click', async () => {
+    // A cart rendered for a previous demo must never fall through to registered checkout.
+    if (leaveStaleCart()) return;
     // Demo buyers review delivery and payment first; DemoCheckout.astro owns that step.
     if (isDemoSessionActive()) {
       window.dispatchEvent(new CustomEvent('demo-checkout-open'));
