@@ -1,5 +1,14 @@
 // Payment of a demo order. It has its own state, apart from the order's.
-import { API_URL, authFetch, readApiErrorMessage, safeMercadoPagoUrl } from '../../../config';
+import {
+  API_URL,
+  authFetch,
+  readApiErrorMessage,
+  safeMercadoPagoUrl,
+  demoCredentialGeneration,
+  hasLiveDemoLease,
+  getDemoSession,
+  isDemoSessionActive,
+} from '../../../config';
 import type { AmountFormatter } from './orderPresenter';
 
 export { safeMercadoPagoUrl };
@@ -77,7 +86,41 @@ const CHECK_ERRORS: Record<number, string> = {
 };
 
 // Fallback for when sessionStorage is unavailable.
-const memoryAttempts = new Map<number, DemoRetryAttempt>();
+interface DemoLeaseBinding {
+  identity: string;
+  generation: number;
+}
+interface StoredRetry extends DemoRetryAttempt {
+  identity: string;
+}
+const memoryAttempts = new Map<number, StoredRetry>();
+
+export function captureDemoPaymentLease(): DemoLeaseBinding | null {
+  const generation = demoCredentialGeneration();
+  if (!isDemoSessionActive() || !hasLiveDemoLease()) return null;
+  const session = getDemoSession();
+  const expiry = session?.lease?.absoluteExpiresAt;
+  if (!expiry || !session || !Number.isFinite(session.user.idUser)) return null;
+  return {
+    identity: JSON.stringify([
+      session.lease.allocatedAt ?? null,
+      expiry,
+      session.user.idUser,
+      session.role,
+    ]),
+    generation,
+  };
+}
+
+export function isDemoPaymentLeaseCurrent(binding: DemoLeaseBinding | null): boolean {
+  const current = captureDemoPaymentLease();
+  return (
+    !!binding &&
+    !!current &&
+    binding.generation === current.generation &&
+    binding.identity === current.identity
+  );
+}
 
 const paymentUrl = (orderId: number): string => `${API_URL}/api/demo/orders/${orderId}/payment`;
 const storageKey = (orderId: number): string => `m3d_demo_payment_retry_${orderId}`;
@@ -110,6 +153,8 @@ export async function fetchDemoPayment(orderId: number): Promise<DemoPaymentLook
 
 /** Asks the server to check a hosted payment with its provider. Never retried automatically. */
 export async function reconcileDemoPayment(orderId: number): Promise<DemoReconcileResult> {
+  const binding = captureDemoPaymentLease();
+  if (!binding) return { ok: false, message: SESSION_EXPIRED };
   const abort = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Raced as well as aborted: a session refresh inside authFetch ignores the signal.
@@ -129,8 +174,10 @@ export async function reconcileDemoPayment(orderId: number): Promise<DemoReconci
         method: 'POST',
         signal: abort.signal,
       });
+      if (!isDemoPaymentLeaseCurrent(binding)) return { ok: false, message: SESSION_EXPIRED };
       if (!res.ok) return { ok: false, message: CHECK_ERRORS[res.status] ?? CHECK_FAILED };
       const payment: unknown = await res.json();
+      if (!isDemoPaymentLeaseCurrent(binding)) return { ok: false, message: SESSION_EXPIRED };
       return isPayment(payment) ? { ok: true, payment } : { ok: false, message: CHECK_FAILED };
     } catch {
       return { ok: false, message: CHECK_FAILED };
@@ -145,16 +192,22 @@ export async function reconcileDemoPayment(orderId: number): Promise<DemoReconci
 
 /** The retry whose answer never arrived, which the next one must repeat. */
 export function getUnresolvedDemoRetry(orderId: number): DemoRetryAttempt | null {
-  const memory = memoryAttempts.get(orderId);
-  if (memory) return memory;
-  try {
-    const stored = JSON.parse(
-      sessionStorage.getItem(storageKey(orderId)) ?? 'null',
-    ) as DemoRetryAttempt | null;
-    return typeof stored?.key === 'string' ? stored : null;
-  } catch {
-    return null;
+  const binding = captureDemoPaymentLease();
+  if (!binding) return null;
+  let stored: StoredRetry | null = memoryAttempts.get(orderId) ?? null;
+  if (!stored) {
+    try {
+      stored = JSON.parse(
+        sessionStorage.getItem(storageKey(orderId)) ?? 'null',
+      ) as StoredRetry | null;
+    } catch {
+      return null;
+    }
   }
+  if (stored?.identity !== binding.identity || typeof stored.key !== 'string') return null;
+  if (stored.outcome !== undefined && !['approved', 'pending', 'rejected'].includes(stored.outcome))
+    return null;
+  return { key: stored.key, outcome: stored.outcome };
 }
 
 export function clearDemoRetry(orderId: number): void {
@@ -166,10 +219,11 @@ export function clearDemoRetry(orderId: number): void {
   }
 }
 
-function rememberRetry(orderId: number, attempt: DemoRetryAttempt): void {
-  memoryAttempts.set(orderId, attempt);
+function rememberRetry(orderId: number, attempt: DemoRetryAttempt, identity: string): void {
+  const stored = { ...attempt, identity };
+  memoryAttempts.set(orderId, stored);
   try {
-    sessionStorage.setItem(storageKey(orderId), JSON.stringify(attempt));
+    sessionStorage.setItem(storageKey(orderId), JSON.stringify(stored));
   } catch {
     // The in-memory copy still covers retries without a reload.
   }
@@ -189,8 +243,10 @@ export async function retryDemoPayment(
   orderId: number,
   outcome?: DemoRetryOutcome,
 ): Promise<DemoRetryResult> {
+  const binding = captureDemoPaymentLease();
+  if (!binding) return { ok: false, unresolved: true, message: SESSION_EXPIRED };
   const attempt = getUnresolvedDemoRetry(orderId) ?? { key: crypto.randomUUID(), outcome };
-  rememberRetry(orderId, attempt);
+  rememberRetry(orderId, attempt, binding.identity);
 
   let res: Response;
   try {
@@ -203,6 +259,8 @@ export async function retryDemoPayment(
     return unresolved();
   }
 
+  if (!isDemoPaymentLeaseCurrent(binding))
+    return { ok: false, unresolved: true, message: SESSION_EXPIRED };
   if (res.status >= 500) return unresolved();
   if (res.status === 401) {
     return {
@@ -220,6 +278,8 @@ export async function retryDemoPayment(
     body = null;
   }
 
+  if (!isDemoPaymentLeaseCurrent(binding))
+    return { ok: false, unresolved: true, message: SESSION_EXPIRED };
   if (!res.ok) {
     clearDemoRetry(orderId);
     return {

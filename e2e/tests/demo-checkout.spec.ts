@@ -107,7 +107,11 @@ const PAYMENT = {
   total: 8500,
 };
 
-async function mockDemoOrder(page: Page, answer: (route: Route, pathname: string) => unknown) {
+async function mockDemoOrder(
+  page: Page,
+  answer: (route: Route, pathname: string) => unknown,
+  lease = () => '2027-01-01T00:00:00Z',
+) {
   await page.route('**/api/**', async (route) => {
     const { pathname } = new URL(route.request().url());
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
@@ -117,7 +121,7 @@ async function mockDemoOrder(page: Page, answer: (route: Route, pathname: string
         active: true,
         role: 'USER',
         user: { idUser: 1, firstName: 'Demo', lastName: 'Buyer', email: '' },
-        lease: {},
+        lease: { absoluteExpiresAt: lease() },
       });
     }
     if (pathname === '/api/demo/cart') return json({ items: [], total: 0 });
@@ -179,6 +183,8 @@ test('retries a rejected payment on the same order until it is approved', async 
   await retry.click();
   await expect(page.locator('#order-payment-error')).toContainText('No pudimos confirmar');
   await expect(page.getByRole('radio', { name: 'Pago aprobado' })).toBeDisabled();
+  await page.reload();
+  await expect(page.getByRole('radio', { name: 'Pago aprobado' })).toBeDisabled();
   await retry.click();
 
   await expect(page.getByRole('heading', { name: 'Pago aprobado' })).toBeFocused();
@@ -207,16 +213,19 @@ test('refreshes a pending payment without trusting the URL or an unsafe link', a
   await page.goto('/order?id=102&status=approved&collection_status=approved');
   await expect(page.getByRole('heading', { name: 'Pago pendiente' })).toBeVisible();
   await expect(page.locator('#order-payment-text')).toContainText('no lo abrimos');
-  await expect(page.getByRole('link', { name: 'Ir a Mercado Pago' })).toBeHidden();
+  const gateway = page.getByRole('button', { name: 'Ir a Mercado Pago' });
+  await expect(gateway).toBeHidden();
   await expect(page.getByRole('button', { name: /Reintentar pago/ })).toBeHidden();
 
   payment = { ...payment, redirectUrl: 'https://www.mercadopago.com.ar/pay' };
   const refresh = page.getByRole('button', { name: 'Actualizar estado' });
   await refresh.click();
-  await expect(page.getByRole('link', { name: 'Ir a Mercado Pago' })).toHaveAttribute(
-    'href',
-    'https://www.mercadopago.com.ar/pay',
-  );
+  await expect(gateway).toBeVisible();
+  const destination = 'https://www.mercadopago.com.ar/pay';
+  await page.route('https://www.mercadopago.com.ar/**', (route) => route.fulfill({ status: 204 }));
+  const navigation = page.waitForRequest(destination);
+  await gateway.click();
+  expect((await navigation).isNavigationRequest()).toBe(true);
 
   payment = { ...PAYMENT, status: 'approved' };
   await refresh.click();
@@ -330,6 +339,155 @@ test('locks payment actions through a successful retry order refresh', async ({ 
   }
   await expect(page.locator('#order-payment-title')).toHaveText('Pago pendiente');
   await expect(check).toBeEnabled();
+});
+
+for (const action of ['retry', 'reconcile'] as const) {
+  test(`blocks the first ${action} after demo replacement`, async ({ page }) => {
+    const payment = {
+      ...PAYMENT,
+      method: 'mercadopago',
+      status: action === 'retry' ? 'rejected' : 'pending',
+      redirectUrl: 'https://www.mercadopago.com.ar/pay',
+    };
+    const posts: string[] = [];
+    await mockDemoOrder(page, (route, path) => {
+      if (route.request().method() === 'POST') posts.push(path);
+      if (path === '/api/demo/orders/102') return route.fulfill({ json: ORDER });
+      if (path.endsWith('/payment')) return route.fulfill({ json: payment });
+      return route.fulfill({ json: payment });
+    });
+    await page.goto('/order?id=102');
+    const button = page.locator(
+      action === 'retry' ? '#order-payment-submit' : '#order-payment-check',
+    );
+    await expect(button).toBeVisible();
+    await page
+      .context()
+      .addCookies([{ name: 'm3d_demo_csrf', value: 'new.sig', url: new URL(page.url()).origin }]);
+    await button.click();
+    await expect(page.locator('#order-payment-error')).toContainText('cambió o venció');
+    await expect(page.locator('#order-payment-gateway')).toBeHidden();
+    expect(posts).toEqual([]);
+  });
+}
+
+test('ignores a retry response and gateway link after the reviewed lease changes', async ({
+  page,
+}) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await mockDemoOrder(page, async (route, path) => {
+    if (path === '/api/demo/orders/102') return route.fulfill({ json: ORDER });
+    if (path.endsWith('/payment'))
+      return route.fulfill({ json: { ...PAYMENT, method: 'mercadopago' } });
+    if (path.endsWith('/payment/retry')) {
+      await held;
+      return route.fulfill({
+        json: {
+          ...PAYMENT,
+          method: 'mercadopago',
+          status: 'pending',
+          redirectUrl: 'https://www.mercadopago.com.ar/pay',
+        },
+      });
+    }
+    return route.continue();
+  });
+  await page.goto('/order?id=102');
+  await expect(page.locator('#order-payment-submit')).toBeVisible();
+  const sent = page.waitForRequest('**/orders/102/payment/retry');
+  await page.locator('#order-payment-submit').click();
+  await sent;
+  try {
+    await page
+      .context()
+      .addCookies([{ name: 'm3d_demo_csrf', value: 'new.sig', url: new URL(page.url()).origin }]);
+  } finally {
+    release();
+  }
+  await expect(page.locator('#order-payment-error')).toContainText('cambió o venció');
+  await expect(page.locator('#order-payment-gateway')).toBeHidden();
+  await expect(page).toHaveURL(/\/order\?id=102/);
+});
+
+test('replacement demo does not replay the old retry key or outcome on the same order', async ({
+  page,
+}) => {
+  let lease = '2027-01-01T00:00:00Z';
+  const retries: { key: string; body: unknown }[] = [];
+  await mockDemoOrder(
+    page,
+    (route, path) => {
+      if (path === '/api/demo/orders/102') return route.fulfill({ json: ORDER });
+      if (path.endsWith('/payment')) return route.fulfill({ json: PAYMENT });
+      if (path.endsWith('/payment/retry')) {
+        retries.push({
+          key: route.request().headers()['idempotency-key'],
+          body: route.request().postDataJSON(),
+        });
+        return route.fulfill({ status: 500, json: {} });
+      }
+      return route.continue();
+    },
+    () => lease,
+  );
+  await page.goto('/order?id=102');
+  await page.getByRole('radio', { name: 'Pago aprobado' }).check();
+  await page.locator('#order-payment-submit').click();
+  await expect(page.locator('#order-payment-error')).toBeVisible();
+  lease = '2027-01-02T00:00:00Z';
+  await page
+    .context()
+    .addCookies([{ name: 'm3d_demo_csrf', value: 'new.sig', url: new URL(page.url()).origin }]);
+  await page.reload();
+  await page.getByRole('radio', { name: 'Pago rechazado' }).check();
+  await page.locator('#order-payment-submit').click();
+  await expect(page.locator('#order-payment-error')).toBeVisible();
+  expect(retries).toHaveLength(2);
+  expect(retries[1].key).not.toBe(retries[0].key);
+  expect(retries[0].body).toEqual({ outcome: 'approved' });
+  expect(retries[1].body).toEqual({ outcome: 'rejected' });
+});
+
+test('requires a fresh session check to open a rendered gateway', async ({ page }) => {
+  await mockDemoOrder(page, (route, path) =>
+    route.fulfill({
+      json: path.endsWith('/payment')
+        ? {
+            ...PAYMENT,
+            method: 'mercadopago',
+            status: 'pending',
+            redirectUrl: 'https://www.mercadopago.com.ar/pay',
+          }
+        : ORDER,
+    }),
+  );
+  await page.goto('/order?id=102');
+  const gateway = page.locator('#order-payment-gateway');
+  await expect(gateway).toBeVisible();
+  expect(await gateway.getAttribute('href')).toBeNull();
+  await page
+    .context()
+    .addCookies([{ name: 'm3d_demo_csrf', value: 'new.sig', url: new URL(page.url()).origin }]);
+  await gateway.click();
+  await expect(page.locator('#order-payment-error')).toContainText('cambió o venció');
+  await expect(gateway).toBeHidden();
+});
+
+test('shows seeded order without payment controls when session metadata is incomplete', async ({
+  page,
+}) => {
+  await mockDemoOrder(
+    page,
+    (route) => route.fulfill({ json: SEEDED_ORDER }),
+    () => '',
+  );
+  const loaded = page.waitForResponse('**/api/demo/orders/102');
+  await page.goto('/order?id=102');
+  expect((await loaded).status()).toBe(200);
+  await expect(page.locator('#order-error')).toBeHidden();
+  await expect(page.locator('#order-total')).toContainText('5.000');
+  await expect(page.locator('#order-payment')).toBeHidden();
 });
 
 test('keeps a seeded order without payment record readable', async ({ page }) => {

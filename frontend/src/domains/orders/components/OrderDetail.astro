@@ -117,9 +117,9 @@
           </fieldset>
           <button id="order-payment-submit" type="submit" class="ui-btn ui-btn--primary"></button>
         </form>
-        <a id="order-payment-gateway" class="ui-btn ui-btn--primary" href="/orders" hidden>
+        <button id="order-payment-gateway" type="button" class="ui-btn ui-btn--primary" hidden>
           Ir a Mercado Pago
-        </a>
+        </button>
         <button id="order-payment-check" type="button" class="ui-btn ui-btn--secondary" hidden>
           Comprobar pago con Mercado Pago
         </button>
@@ -158,13 +158,15 @@
 </template>
 
 <script>
-  import { isDemoSessionActive } from '../../../config';
+  import { demoCredentialGeneration, hydrateDemoSession, isDemoSessionActive } from '../../../config';
   import { formatPrice } from '../../../lib/format/price';
   import { fetchOrder } from '../services/order.service';
   import type { OrderViewModel } from '../services/order.service';
   import { formatOrderStatus, presentOrder } from '../services/orderPresenter';
   import {
     clearDemoRetry,
+    captureDemoPaymentLease,
+    isDemoPaymentLeaseCurrent,
     fetchDemoPayment,
     getUnresolvedDemoRetry,
     presentDemoPayment,
@@ -216,6 +218,19 @@
   const checkBtn = byId<HTMLButtonElement>('order-payment-check');
   let payment: DemoPayment | null = null;
   let paymentBusy = false;
+  let reviewedLease: ReturnType<typeof captureDemoPaymentLease> = null;
+
+  function requireReviewedLease(): boolean {
+    if (isDemoPaymentLeaseCurrent(reviewedLease)) return true;
+    payment = null;
+    setHidden(byId('order-payment-gateway'), true);
+    setHidden(retryForm, true);
+    setHidden(checkBtn, true);
+    setHidden(refreshBtn, true);
+    setText('order-payment-status', '');
+    showPaymentError('Tu sesión demo cambió o venció. Volvé a abrir el pedido para continuar.');
+    return false;
+  }
 
   function renderRetryControls(current: DemoPayment): void {
     const attempt = getUnresolvedDemoRetry(current.orderId);
@@ -261,15 +276,13 @@
     setHidden(refreshBtn, status !== undefined && status !== 'pending');
     setHidden(checkBtn, !view?.canCheck);
 
-    const gateway = byId<HTMLAnchorElement>('order-payment-gateway');
-    if (gateway && view?.gatewayUrl) gateway.href = view.gatewayUrl;
-    setHidden(gateway, !view?.gatewayUrl);
+    setHidden(byId('order-payment-gateway'), !view?.gatewayUrl);
   }
 
   // The order's own state changes along with its payment.
   async function refreshOrderStatus(idOrder: number): Promise<void> {
     const result = await fetchOrder(idOrder);
-    if (result.ok) setText('order-status', formatOrderStatus(result.order.status));
+    if (requireReviewedLease() && result.ok) setText('order-status', formatOrderStatus(result.order.status));
   }
 
   function showPaymentError(message: string): void {
@@ -368,13 +381,23 @@
     }
 
     showLoading();
+    reviewedLease = null;
+    if (isDemoSessionActive()) await hydrateDemoSession();
+    const demoActive = isDemoSessionActive();
+    const generation = demoCredentialGeneration();
+    const lease = demoActive ? captureDemoPaymentLease() : null;
     const [result, lookup] = await Promise.all([
       fetchOrder(idOrder),
-      isDemoSessionActive()
+      demoActive && lease
         ? fetchDemoPayment(idOrder)
         : Promise.resolve<DemoPaymentLookup>({ kind: 'none' }),
     ]);
+    if (generation !== demoCredentialGeneration() || (lease && !isDemoPaymentLeaseCurrent(lease))) {
+      showError('Tu sesión demo cambió o venció. Volvé a abrir el pedido para continuar.');
+      return;
+    }
     if (result.ok) {
+      reviewedLease = lease;
       renderOrder(result.order);
       renderPayment(lookup);
     } else if (result.code === 'UNAUTHENTICATED') {
@@ -392,12 +415,13 @@
 
   refreshBtn?.addEventListener('click', async () => {
     const idOrder = getOrderId();
-    if (idOrder === null || paymentBusy) return;
+    if (idOrder === null || paymentBusy || !requireReviewedLease()) return;
     refreshBtn.disabled = true;
     if (checkBtn) checkBtn.disabled = true;
     showPaymentError('');
     setText('order-payment-status', 'Consultando el estado del pago…');
     const lookup = await fetchDemoPayment(idOrder);
+    if (!requireReviewedLease()) return;
     refreshBtn.disabled = false;
     if (checkBtn) checkBtn.disabled = false;
     if (lookup.kind !== 'ok') {
@@ -413,7 +437,7 @@
   });
 
   checkBtn?.addEventListener('click', async () => {
-    if (!payment || paymentBusy) return;
+    if (!payment || paymentBusy || !requireReviewedLease()) return;
     const current = payment;
     const setChecking = (checking: boolean): void => {
       paymentBusy = checking;
@@ -426,6 +450,7 @@
     setText('order-payment-status', 'Comprobando el pago con Mercado Pago…');
     setChecking(true);
     const result = await reconcileDemoPayment(current.orderId);
+    if (!requireReviewedLease()) { setChecking(false); return; }
     setChecking(false);
     if (!result.ok) {
       setText('order-payment-status', '');
@@ -449,7 +474,7 @@
 
   retryForm?.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (!payment || paymentBusy) return;
+    if (!payment || paymentBusy || !requireReviewedLease()) return;
     const current = payment;
     const outcome =
       current.method === 'card'
@@ -464,26 +489,36 @@
     renderRetryControls(current);
     try {
       const result = await pending;
+      if (!requireReviewedLease()) return;
       if (!result.ok) {
         if (!result.unresolved) {
           const lookup = await fetchDemoPayment(current.orderId);
+          if (!requireReviewedLease()) return;
           await refreshOrderStatus(current.orderId);
+          if (!requireReviewedLease()) return;
           renderPayment(lookup);
         }
         showPaymentError(result.message);
         return;
       }
       await refreshOrderStatus(current.orderId);
+      if (!requireReviewedLease()) return;
       renderPayment({ kind: 'ok', payment: result.payment });
       byId('order-payment-title')?.focus();
       const { gatewayUrl } = presentDemoPayment(result.payment, formatPrice);
-      if (gatewayUrl) window.location.assign(gatewayUrl);
+      if (gatewayUrl && requireReviewedLease()) window.location.assign(gatewayUrl);
     } finally {
       paymentBusy = false;
       if (checkBtn) checkBtn.disabled = false;
       if (payment?.status === 'rejected') renderRetryControls(payment);
       setText('order-payment-status', '');
     }
+  });
+
+  byId<HTMLButtonElement>('order-payment-gateway')?.addEventListener('click', () => {
+    if (!payment || paymentBusy || !requireReviewedLease()) return;
+    const { gatewayUrl } = presentDemoPayment(payment, formatPrice);
+    if (gatewayUrl) window.location.assign(gatewayUrl);
   });
 
   void loadOrder();

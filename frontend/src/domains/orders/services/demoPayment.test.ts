@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { saveDemoSession } from '../../../config';
 import {
   fetchDemoPayment,
   clearDemoRetry,
@@ -42,6 +43,16 @@ describe('demo payment service', () => {
       setItem: (name: string, value: string) => void store.set(name, value),
       removeItem: (name: string) => void store.delete(name),
     });
+    saveDemoSession(
+      {
+        active: true,
+        role: 'USER',
+        user: { idUser: 1, firstName: 'Demo', lastName: '', email: '' },
+        lease: { absoluteExpiresAt: 'lease-a' },
+      },
+      'updated',
+      { broadcast: false },
+    );
   });
 
   afterEach(() => vi.unstubAllGlobals());
@@ -77,6 +88,63 @@ describe('demo payment service', () => {
     expect(JSON.parse(sent(1)[1].body as string)).toEqual({ outcome: 'approved' });
     expect(sent(1)[0]).toMatch(/\/api\/demo\/orders\/41\/payment\/retry$/);
     expect(getUnresolvedDemoRetry(41)).toBeNull();
+  });
+
+  it('does not reuse an unresolved retry for a replacement lease on the same order', async () => {
+    fetchMock.mockResolvedValueOnce(respond(500, {}));
+    await retryDemoPayment(41, 'approved');
+    const oldKey = idempotencyOf(0);
+    document.cookie = 'm3d_demo_csrf=replacement.sig';
+    saveDemoSession(
+      {
+        active: true,
+        role: 'USER',
+        user: { idUser: 1, firstName: 'Demo', lastName: '', email: '' },
+        lease: { absoluteExpiresAt: 'lease-b' },
+      },
+      'updated',
+      { broadcast: false },
+    );
+    expect(getUnresolvedDemoRetry(41)).toBeNull();
+    fetchMock.mockResolvedValueOnce(respond(200, REJECTED));
+    await retryDemoPayment(41, 'rejected');
+    expect(idempotencyOf(1)).not.toBe(oldKey);
+    expect(JSON.parse(sent(1)[1].body as string)).toEqual({ outcome: 'rejected' });
+  });
+
+  it('does not authorize persisted retries when lease identity is unknown', async () => {
+    fetchMock.mockResolvedValueOnce(respond(500, {}));
+    await retryDemoPayment(41, 'approved');
+    sessionStorage.setItem(
+      'm3d_demo_session',
+      JSON.stringify({
+        active: true,
+        role: 'USER',
+        user: { idUser: 1, firstName: 'Demo' },
+        lease: {},
+      }),
+    );
+    expect(getUnresolvedDemoRetry(41)).toBeNull();
+  });
+
+  it('refuses to start a retry or reconciliation without a verified lease', async () => {
+    sessionStorage.removeItem('m3d_demo_session');
+    expect(await retryDemoPayment(41, 'approved')).toMatchObject({ ok: false });
+    expect(await reconcileDemoPayment(41)).toMatchObject({ ok: false });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('ignores a retry response whose JSON arrives after credential replacement', async () => {
+    let release!: (value: unknown) => void;
+    const body = new Promise<unknown>((resolve) => {
+      release = resolve;
+    });
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: () => body });
+    const result = retryDemoPayment(41, 'approved');
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    document.cookie = 'm3d_demo_csrf=replacement.sig';
+    release({ ...REJECTED, status: 'approved' });
+    expect(await result).toMatchObject({ ok: false, unresolved: true });
   });
 
   it('starts a new attempt after a definitive answer', async () => {
