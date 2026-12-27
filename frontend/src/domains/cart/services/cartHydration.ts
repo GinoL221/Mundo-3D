@@ -7,7 +7,7 @@ import {
 } from '../../../config';
 import { cartItems, persistCart, type CartItem } from './cartState';
 import { flushCartSync, hasPendingSync, scheduleSync } from './cartSync';
-import { clearCheckoutAttempt, getUnresolvedCheckoutKey } from './checkoutAttempt';
+import { invalidateCheckoutAttempt, getUnresolvedCheckoutKey } from './checkoutAttempt';
 
 // The frontend cannot import from backend/; this mirrors backend
 // ShoppingCartDTO / GetCartResult and is kept in sync by hand.
@@ -228,7 +228,7 @@ export async function hydrateFromServer(options?: {
 
       // An active cart on the server was not ordered, so its next checkout is a
       // new attempt and must not replay an earlier order.
-      if (server.length > 0) clearCheckoutAttempt();
+      if (server.length > 0) invalidateCheckoutAttempt();
 
       const priceDrifts = detectPriceDrift(initialLocal, server);
       cartItems.set(server);

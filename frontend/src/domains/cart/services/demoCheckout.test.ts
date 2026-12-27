@@ -159,15 +159,19 @@ describe('demoCheckout', () => {
             : 'Esperá',
       });
       expect(cartItems.get()).toEqual(CART);
-      // The failed refresh expired the demo cookie; the attempt returns with it.
+      // A disappeared cookie is a new generation even if the same bytes return.
       document.cookie = 'm3d_demo_csrf=demo.sig';
-      expect(getUnresolvedDemoChoices()).toEqual(CHOICES);
-      await demoCheckout(changed);
+      if (status === 401) {
+        expect(getUnresolvedDemoChoices()).toBeNull();
+      } else {
+        expect(getUnresolvedDemoChoices()).toEqual(CHOICES);
+        await demoCheckout(changed);
+      }
 
       const [first, ...retries] = fetchMock.mock.calls
         .filter(([url]) => String(url).endsWith('/checkout'))
         .map((call) => call[1]);
-      expect(retries).toHaveLength(2);
+      expect(retries).toHaveLength(status === 401 ? 1 : 2);
       for (const retry of retries) {
         expect(retry.headers['Idempotency-Key']).toBe(first.headers['Idempotency-Key']);
         expect(retry.body).toBe(first.body);

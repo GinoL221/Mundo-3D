@@ -1,9 +1,21 @@
-import { API_URL, authFetch, readApiErrorMessage, safeMercadoPagoUrl } from '../../../config';
+import {
+  API_URL,
+  authFetch,
+  getDemoSession,
+  isDemoSessionActive,
+  readApiErrorMessage,
+  demoCredentialGeneration,
+  hasLiveDemoLease,
+  safeMercadoPagoUrl,
+} from '../../../config';
 import { cartItems, persistCart } from './cartState';
 import { hydrateFromServer } from './cartHydration';
 import { confirmCartSync, discardPendingSync } from './cartSync';
 import {
   clearCheckoutAttempt,
+  clearDemoWarning,
+  getPendingCheckoutKey,
+  hasUnverifiableDemoAttempt,
   getUnresolvedCheckoutKey,
   startCheckoutAttempt,
 } from './checkoutAttempt';
@@ -36,13 +48,17 @@ export interface DemoCheckoutOrder {
 export type DemoCheckoutResult =
   | { ok: true; order: DemoCheckoutOrder }
   // `unresolved`: the order may exist, so only the same request may be retried.
-  | { ok: false; unresolved: boolean; message: string };
+  | { ok: false; unresolved: boolean; message: string; expired?: boolean };
 
 export { safeMercadoPagoUrl };
 
 const SHIPPING_COST = 3500;
 const CHECKOUT_PATH = '/api/demo/orders/checkout';
 const CHOICES_STORAGE_KEY = 'm3d_demo_checkout_choices';
+
+const DEMO_ENDED = 'Tu sesión demo venció. Iniciá una nueva demo para finalizar la compra.';
+const CHECK_ORDERS =
+  'No pudimos confirmar si el pedido se registró y el carrito quedó vacío. Revisá Mis pedidos antes de volver a comprar.';
 
 type CartLines = { productId: number; quantity: number }[];
 
@@ -51,10 +67,18 @@ interface StoredRequest {
   key: string;
   choices: DemoCheckoutChoices;
   items: CartLines;
+  // Demo lease that received it: it must never be replayed into another one.
+  lease?: string;
 }
 
 // Fallback for when sessionStorage is unavailable.
 let memoryRequest: StoredRequest | null = null;
+let memoryRequestLease: DemoLease | null = null;
+
+export interface DemoLease {
+  identity: string;
+  generation: number;
+}
 
 export function demoShippingCost(delivery: DemoDelivery): number {
   return delivery === 'shipping' ? SHIPPING_COST : 0;
@@ -76,20 +100,71 @@ export async function fetchDemoCheckoutOptions(): Promise<{ mercadoPago: boolean
   }
 }
 
+/** Opaque in-memory review identity; the cookie itself is never persisted. */
+export function getDemoLease(): DemoLease | null {
+  const generation = demoCredentialGeneration();
+  if (!isDemoSessionActive()) return null;
+  const lease = getDemoSession()?.lease;
+  return { identity: lease?.absoluteExpiresAt ?? lease?.allocatedAt ?? '', generation };
+}
+
+/** Empty identities match only within the same observed cookie generation. */
+export function isSameDemoLease(lease: DemoLease | null): boolean {
+  const current = getDemoLease();
+  return Boolean(
+    current &&
+    lease &&
+    current.generation === lease.generation &&
+    (!lease.identity || current.identity === lease.identity),
+  );
+}
+
+/** Keep a reset cart hidden until its demo lease is actually replaced. */
+export function createInterruptedCartGuard(): {
+  interrupt: (lease: DemoLease | null) => void;
+  isInterrupted: () => boolean;
+} {
+  let interrupted: DemoLease | null = null;
+  return {
+    interrupt: (lease) => {
+      interrupted = lease;
+    },
+    isInterrupted: () => interrupted !== null && isSameDemoLease(interrupted),
+  };
+}
+
+function matchesStoredRequest(stored: StoredRequest): boolean {
+  const current = getDemoLease();
+  if (!current) return false;
+  if (stored === memoryRequest) return isSameDemoLease(memoryRequestLease);
+  // Only the stable absolute expiry survives a reload; unknown is never a wildcard.
+  const absolute = getDemoSession()?.lease?.absoluteExpiresAt;
+  return Boolean(absolute && stored.lease && absolute === stored.lease && hasLiveDemoLease());
+}
+
+function readStoredRequest(): StoredRequest | null {
+  if (memoryRequest) return memoryRequest;
+  try {
+    return JSON.parse(
+      sessionStorage.getItem(CHOICES_STORAGE_KEY) ?? 'null',
+    ) as StoredRequest | null;
+  } catch {
+    return null;
+  }
+}
+
 function getUnresolvedRequest(): StoredRequest | null {
   const key = getUnresolvedCheckoutKey();
-  if (key === null) return null;
-  let stored = memoryRequest;
-  if (!stored) {
-    try {
-      stored = JSON.parse(
-        sessionStorage.getItem(CHOICES_STORAGE_KEY) ?? 'null',
-      ) as StoredRequest | null;
-    } catch {
-      return null;
-    }
+  if (key === null || getDemoLease() === null) return null;
+  const stored = readStoredRequest();
+  if (stored && stored !== memoryRequest && (!stored.lease || !hasLiveDemoLease())) return null;
+  if (stored?.key !== key || !matchesStoredRequest(stored)) {
+    memoryRequest = null;
+    memoryRequestLease = null;
+    clearCheckoutAttempt();
+    return null;
   }
-  return stored?.key === key ? stored : null;
+  return stored;
 }
 
 /** Choices of the unresolved attempt for the current cart, which a retry must repeat. */
@@ -97,8 +172,9 @@ export function getUnresolvedDemoChoices(): DemoCheckoutChoices | null {
   return getUnresolvedRequest()?.choices ?? null;
 }
 
-function rememberRequest(request: StoredRequest): void {
+function rememberRequest(request: StoredRequest, lease: DemoLease): void {
   memoryRequest = request;
+  memoryRequestLease = lease;
   try {
     sessionStorage.setItem(CHOICES_STORAGE_KEY, JSON.stringify(request));
   } catch {
@@ -158,7 +234,7 @@ function unresolved(): DemoCheckoutResult {
 
 async function rejection(res: Response): Promise<DemoCheckoutResult> {
   if (res.status === 401) {
-    return failure('Tu sesión demo venció. Iniciá una nueva demo para finalizar la compra.');
+    return failure(DEMO_ENDED);
   }
 
   let body: { code?: string; shortages?: StockShortage[] } = {};
@@ -168,6 +244,9 @@ async function rejection(res: Response): Promise<DemoCheckoutResult> {
     // No or malformed body: the fallback message below covers it.
   }
 
+  if (res.status === 409 && body.code === 'SANDBOX_RESET') {
+    return { ok: false, unresolved: false, expired: true, message: DEMO_ENDED };
+  }
   if (body.code === 'CART_CHANGED') {
     const { ok } = await hydrateFromServer();
     return failure(
@@ -191,19 +270,131 @@ async function rejection(res: Response): Promise<DemoCheckoutResult> {
   );
 }
 
+// The demo expired or was replaced mid-checkout. The attempt stays bound to its
+// lease, and the cart on screen now belongs to someone else: leave it alone.
+function ended(): DemoCheckoutResult {
+  return { ok: false, unresolved: true, message: DEMO_ENDED };
+}
+
+export interface DemoNotice {
+  message: string;
+  ordersLink: boolean;
+}
+
+/** A persisted attempt without a lease cannot safely be attributed after reload. */
+export function getUnverifiableDemoNotice(): DemoNotice | null {
+  const stored = readStoredRequest();
+  if (
+    !hasUnverifiableDemoAttempt() &&
+    (!stored || stored === memoryRequest || stored.lease || stored.key !== getPendingCheckoutKey())
+  ) {
+    return null;
+  }
+  return {
+    message:
+      'No pudimos confirmar si el pedido anterior se registró ni verificar su sesión. Revisá Mis pedidos antes de volver a comprar.',
+    ordersLink: true,
+  };
+}
+
+/** Acknowledge the warning after checking orders; the old request is never replayed. */
+export function acknowledgeUnverifiableDemoAttempt(lease: DemoLease | null): boolean {
+  if (!isSameDemoLease(lease)) return false;
+  clearDemoWarning();
+  return true;
+}
+
+/**
+ * Why the checkout step opened on `lease` has to close with an explanation, or
+ * null to keep it. `result` is the answer of a submit, when there was one.
+ */
+export function getDemoInterruption(
+  lease: DemoLease | null,
+  result: DemoCheckoutResult | null,
+  cartEmpty: boolean,
+): DemoNotice | null {
+  const failed = result && !result.ok ? result : null;
+  if (failed?.expired || !isSameDemoLease(lease)) {
+    return {
+      message: `${failed?.message ?? DEMO_ENDED} No reenviamos esta compra a otra sesión; si llegó a registrarse, quedó en la demo anterior.`,
+      ordersLink: false,
+    };
+  }
+  if (!failed || !cartEmpty) return null;
+  return failed.unresolved
+    ? { message: CHECK_ORDERS, ordersLink: true }
+    : { message: failed.message, ordersLink: false };
+}
+
+/** An unanswered attempt whose cart is gone, so it cannot be retried from here. */
+export function getOrphanedDemoNotice(): DemoNotice | null {
+  if (cartItems.get().length > 0) return null;
+  const stored = readStoredRequest();
+  if (!stored || stored.key !== getPendingCheckoutKey()) return null;
+  return matchesStoredRequest(stored) ? { message: CHECK_ORDERS, ordersLink: true } : null;
+}
+
+const STATUS_TEXTS: Record<DemoPaymentStatus, string> = {
+  approved: 'Registramos tu pedido y el pago simulado.',
+  pending: 'Registramos tu pedido. El pago todavía no está confirmado.',
+  rejected: 'El pedido quedó registrado sin pago. Revisalo desde el detalle del pedido.',
+  cancelled: 'Este pedido está cancelado.',
+};
+
+/** Result copy of a registered order, with the next step when one is needed. */
+export function demoResultText(order: DemoCheckoutOrder): string {
+  if (order.status === 'pending' && order.method === 'cash') {
+    return 'Registramos tu pedido. Pagás en efectivo cuando lo retires.';
+  }
+  if (order.status !== 'pending' || order.method !== 'mercadopago') {
+    return STATUS_TEXTS[order.status];
+  }
+  if (safeMercadoPagoUrl(order.redirectUrl)) {
+    return 'Te estamos llevando a Mercado Pago para completar el pago de prueba.';
+  }
+  if (order.redirectUrl) {
+    return 'Registramos tu pedido, pero el enlace de pago no es de Mercado Pago y no lo abrimos. Revisá el estado desde el pedido.';
+  }
+  return 'Registramos tu pedido, pero todavía no tenemos el enlace de pago. Entrá a Seguir mi pedido y tocá Actualizar estado: si el enlace ya está disponible, vas a poder pagar desde ahí.';
+}
+
 /** `POST /api/demo/orders/checkout`, with the same retry rules as `checkout()`. */
-export async function demoCheckout(selected: DemoCheckoutChoices): Promise<DemoCheckoutResult> {
+export async function demoCheckout(
+  selected: DemoCheckoutChoices,
+  reviewedLease?: DemoLease | null,
+): Promise<DemoCheckoutResult> {
+  const lease = getDemoLease();
+  if (lease === null || (reviewedLease !== undefined && !isSameDemoLease(reviewedLease))) {
+    return failure(DEMO_ENDED);
+  }
+  const unverifiable = getUnverifiableDemoNotice();
+  if (unverifiable) return { ok: false, unresolved: true, message: unverifiable.message };
+  const stored = readStoredRequest();
+  if (
+    stored &&
+    stored !== memoryRequest &&
+    stored.key === getUnresolvedCheckoutKey() &&
+    stored.lease &&
+    !hasLiveDemoLease()
+  ) {
+    return failure(
+      'No pudimos verificar la sesión de esta compra. Revisá Mis pedidos antes de volver a intentar.',
+    );
+  }
   const pending = getUnresolvedRequest();
   const choices = pending?.choices ?? toRequestBody(selected);
   // Taken before any await: these are the lines the buyer reviewed.
   const items = pending?.items ?? cartLines();
+  const submittedCart = cartItems.get();
   if (choices.method === 'cash' && choices.delivery === 'shipping') {
     return failure('El efectivo solo está disponible si retirás el pedido.');
   }
 
   let key = getUnresolvedCheckoutKey();
   if (key === null) {
-    if (!(await confirmCartSync())) {
+    const synced = await confirmCartSync();
+    if (!isSameDemoLease(lease)) return failure(DEMO_ENDED);
+    if (!synced) {
       return failure(
         'No pudimos actualizar tu carrito, así que no creamos el pedido. Revisá los productos y volvé a intentar.',
       );
@@ -215,7 +406,10 @@ export async function demoCheckout(selected: DemoCheckoutChoices): Promise<DemoC
     }
     key = startCheckoutAttempt();
   }
-  rememberRequest({ key, choices, items });
+  rememberRequest(
+    { key, choices, items, lease: getDemoSession()?.lease?.absoluteExpiresAt },
+    lease,
+  );
 
   let res: Response;
   try {
@@ -225,17 +419,19 @@ export async function demoCheckout(selected: DemoCheckoutChoices): Promise<DemoC
       body: JSON.stringify({ ...choices, items }),
     });
   } catch {
-    return unresolved();
+    return isSameDemoLease(lease) ? unresolved() : ended();
   }
 
+  if (!isSameDemoLease(lease)) return ended();
   if (res.status >= 500) return unresolved();
   if (!res.ok) {
+    const result = await rejection(res);
+    if (!isSameDemoLease(lease)) return ended();
     if (!INCONCLUSIVE_STATUSES.includes(res.status)) {
       clearCheckoutAttempt();
-      return rejection(res);
+      return result;
     }
     // The attempt is retained, and its order may already be committed.
-    const result = await rejection(res);
     return result.ok ? result : { ...result, unresolved: true };
   }
 
@@ -243,14 +439,17 @@ export async function demoCheckout(selected: DemoCheckoutChoices): Promise<DemoC
   try {
     order = await res.json();
   } catch {
-    return unresolved();
+    return isSameDemoLease(lease) ? unresolved() : ended();
   }
+  if (!isSameDemoLease(lease)) return ended();
   if (!isOrder(order)) return unresolved();
 
   clearCheckoutAttempt();
-  // The server already ordered these rows, so no background sync is scheduled.
-  cartItems.set([]);
-  persistCart([]);
-  discardPendingSync();
+  // Do not erase a cart that replaced the reviewed rows while the request was in flight.
+  if (cartItems.get() === submittedCart && sameLines(items, cartLines())) {
+    cartItems.set([]);
+    persistCart([]);
+    discardPendingSync();
+  }
   return { ok: true, order };
 }

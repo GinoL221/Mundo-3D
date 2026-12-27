@@ -1,6 +1,6 @@
 import { API_URL, authFetch, getSessionUser } from '../../../config';
 import { cartItems, persistCart, type CartItem } from './cartState';
-import { clearCheckoutAttempt } from './checkoutAttempt';
+import { invalidateCheckoutAttempt } from './checkoutAttempt';
 
 // Monotonic sequence guard: syncToBackend calls are fire-and-forget with no
 // sequencing between them, so responses can arrive out of order (e.g. an
@@ -128,7 +128,7 @@ let burstPreviousItems: CartItem[] | null = null;
 
 export function scheduleSync(items: CartItem[], previousItems: CartItem[]): void {
   // A changed cart is a new purchase, never a retry of the previous one.
-  clearCheckoutAttempt();
+  invalidateCheckoutAttempt();
 
   if (!getSessionUser()) return; // Guest carts never arm a timer.
 
