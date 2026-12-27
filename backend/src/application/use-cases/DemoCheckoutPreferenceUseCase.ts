@@ -31,6 +31,7 @@ interface Claim {
   amount: number;
   token: string;
   deadline: Date;
+  expiresAt: number;
 }
 
 /**
@@ -67,6 +68,8 @@ export class DemoCheckoutPreferenceUseCase implements DemoCheckoutPreferencePort
     claim: Claim,
     window: { startsAt: string; expiresAt: string },
   ): Promise<((payment: DemoCheckoutPayment) => DemoCheckoutPayment) | null> {
+    const now = Date.now();
+    if (now >= claim.expiresAt || now >= Date.parse(window.expiresAt)) return null;
     const released = { claimToken: null, claimExpiresAt: null };
     try {
       const { reference, redirectUrl } = await this.provider.createCheckout({
@@ -114,14 +117,22 @@ export class DemoCheckoutPreferenceUseCase implements DemoCheckoutPreferencePort
         new Date(now + GRACE_MS),
         tx,
       );
+      const expiresAt = Date.now() + CLAIM_MS;
       await this.store.save(
         withCurrentAttempt(payment, {
           claimToken: token,
-          claimExpiresAt: new Date(now + CLAIM_MS).toISOString(),
+          claimExpiresAt: new Date(expiresAt).toISOString(),
         }),
         tx,
       );
-      return { orderId, attempt: payment.attempt, amount: payment.total, token, deadline };
+      return {
+        orderId,
+        attempt: payment.attempt,
+        amount: payment.total,
+        token,
+        deadline,
+        expiresAt,
+      };
     });
   }
 
@@ -147,11 +158,19 @@ export class DemoCheckoutPreferenceUseCase implements DemoCheckoutPreferencePort
       );
       return null;
     }
-    const window = { startsAt: now.toISOString(), expiresAt: idle.toISOString() };
+    let window: { startsAt: string; expiresAt: string } | null = null;
     const stored = await this.update(claim, fence, (payment) => {
-      // A lapsed claim may no longer submit.
+      // Both deadlines must still be live after acquiring the order lock.
+      const lockedNow = Date.now();
       const { claimExpiresAt } = currentAttempt(payment);
-      if (!claimExpiresAt || Date.parse(claimExpiresAt) <= now.getTime()) return null;
+      if (
+        !claimExpiresAt ||
+        Date.parse(claimExpiresAt) <= lockedNow ||
+        idle.getTime() <= lockedNow
+      ) {
+        return null;
+      }
+      window = { startsAt: new Date(lockedNow).toISOString(), expiresAt: idle.toISOString() };
       return withCurrentAttempt(payment, {
         preferenceStartsAt: window.startsAt,
         preferenceExpiresAt: window.expiresAt,
