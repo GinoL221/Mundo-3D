@@ -138,12 +138,18 @@ export class DemoCheckoutReconcileUseCase {
     const found = await this.search(before, attempts);
     // Expiry does not move the fence, so the lease is checked again as well.
     if (!(await stillLeased())) throw new DemoCheckoutException('SANDBOX_RESET');
-    await this.save(orderId, fence, { before, startedAt, found });
+    await this.save(orderId, fence, { before, startedAt, found }, stillLeased);
   }
 
-  private save(orderId: number, fence: DemoCheckoutFenceSnapshot, search: Search): Promise<void> {
+  private save(
+    orderId: number,
+    fence: DemoCheckoutFenceSnapshot,
+    search: Search,
+    stillLeased: () => Promise<boolean>,
+  ): Promise<void> {
     return this.fenced(fence, async (tx) => {
       const entry = await this.store.lock(orderId, tx);
+      if (!(await stillLeased())) throw new DemoCheckoutException('SANDBOX_RESET');
       if (!entry || !this.isOpen(entry)) return;
       const next = applyResults(entry.payment, search);
       if (next === entry.payment) return;

@@ -13,15 +13,15 @@ export type DemoCheckoutProviderEvent = DemoCheckoutSettlement & {
 };
 
 // Read-only on purpose: a provider notification must not extend the buyer's idle lease.
-async function isLeaseActive(
+export async function isLeaseActive(
   runtime: rtMod.DemoSandboxRuntimeHandle,
   slotId: string,
   leaseId: string,
 ): Promise<boolean> {
-  const now = Date.now();
   // The runtime handle's type omits the query port its repository implements.
   const slots = runtime.slotRepository as typeof runtime.slotRepository & DemoSandboxSlotQueryPort;
   const leased = await slots.listSlotsByStatus(['leased']);
+  const now = Date.now();
   return leased.some(
     (slot) =>
       slot.id === slotId &&
@@ -49,7 +49,7 @@ export async function settleDemoCheckoutPayment(
     // Capture before re-checking the lease, so a reset between the two is detected.
     const fence = await store.captureFence();
     if (!(await isLeaseActive(runtime, slotId, leaseId))) return 'stale';
-    return await useCase.settle(event, fence);
+    return await useCase.settle(event, fence, () => isLeaseActive(runtime, slotId, leaseId));
   } catch (error) {
     if (error instanceof DemoCheckoutException && error.code === 'SANDBOX_RESET') return 'stale';
     throw error;

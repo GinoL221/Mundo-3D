@@ -252,9 +252,11 @@ export class DemoCheckoutUseCase {
   async settle(
     event: DemoCheckoutSettlement,
     fence: DemoCheckoutFenceSnapshot,
+    stillLeased: () => Promise<boolean>,
   ): Promise<DemoCheckoutSettlementResult> {
     return this.fenced(fence, async (tx) => {
       const entry = await this.store.lock(event.orderId, tx);
+      if (!(await stillLeased())) return 'stale';
       const payment = entry?.payment;
       const target = payment && findAttempt(payment, event.attempt);
       if (

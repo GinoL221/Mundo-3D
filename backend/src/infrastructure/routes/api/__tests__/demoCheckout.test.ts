@@ -985,7 +985,8 @@ describe('/api/demo checkout reconciliation', () => {
   });
 
   it('keeps an empty or failed lookup pending while the window is active', async () => {
-    const { searchPayments } = await ambiguous();
+    const { world, searchPayments } = await ambiguous();
+    Object.assign(world.slot, { idleExpiresAt: new Date(NOW + 20 * MINUTE) });
     jest.setSystemTime(NOW + 10 * MINUTE - 1);
     expect((await post(path, {})).body.status).toBe('pending');
     searchPayments.mockRejectedValueOnce(new Error('partial results'));
@@ -1190,12 +1191,71 @@ describe('/api/demo checkout reconciliation', () => {
     expect(world.orders[0]!.status).toBe(OrderStatus.CANCELLED);
   });
 
+  it.each(['webhook', 'reconciliation'] as const)(
+    'S2/S4 rejects %s when the lease expires while waiting for the payment lock',
+    async (flow) => {
+      const { world, results, payment } = await ambiguous();
+      results.set(1, [paid()]);
+      const entered = gate();
+      const release = gate();
+      const originalLock = world.store.lock;
+      let calls = 0;
+      jest.spyOn(world.store, 'lock').mockImplementation(async (id) => {
+        calls += 1;
+        if (calls === (flow === 'webhook' ? 1 : 2)) {
+          entered.open();
+          await release.closed;
+        }
+        return originalLock(id);
+      });
+      const save = jest.spyOn(world.store, 'save');
+      const transition = jest.spyOn(world.orderRepo, 'transitionStatus');
+      const operation =
+        flow === 'webhook'
+          ? settleDemoCheckoutPayment({ ...event, status: 'approved' })
+          : Promise.resolve(post(path, {}));
+      await entered.closed;
+      jest.setSystemTime(world.slot.idleExpiresAt!.getTime());
+      release.open();
+      const result = await operation;
+      if (flow === 'webhook') expect(result).toBe('stale');
+      else expect(result).toMatchObject({ status: 409, body: { code: 'SANDBOX_RESET' } });
+      expect(save).not.toHaveBeenCalled();
+      expect(transition).not.toHaveBeenCalled();
+      expect(payment().status).toBe('pending');
+      expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
+    },
+  );
+
+  it('S2/S4 samples webhook lease time after a delayed control read', async () => {
+    const { world, payment } = await ambiguous();
+    const entered = gate();
+    const release = gate();
+    const list = world.slotRepository.listSlotsByStatus;
+    let reads = 0;
+    jest.spyOn(world.slotRepository, 'listSlotsByStatus').mockImplementation(async () => {
+      reads += 1;
+      if (reads === 2) {
+        entered.open();
+        await release.closed;
+      }
+      return list();
+    });
+    const operation = settleDemoCheckoutPayment({ ...event, status: 'approved' });
+    await entered.closed;
+    jest.setSystemTime(world.slot.idleExpiresAt!.getTime());
+    release.open();
+    await expect(operation).resolves.toBe('stale');
+    expect(payment().status).toBe('pending');
+    expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
+  });
+
   it('saves nothing when the slot resets or the lease expires during the lookup', async () => {
     for (const change of ['reset', 'expiry']) {
       const { world, searchPayments, payment } = await ambiguous();
       during(searchPayments, [paid()], () => {
         if (change === 'reset') world.state.fence += 1;
-        else world.slotRepository.recordLeaseActivity = async () => null as never;
+        else Object.assign(world.slot, { idleExpiresAt: new Date(Date.now()) });
       });
       const res = await post(path, {});
       expect([res.status, res.body.code]).toEqual([409, 'SANDBOX_RESET']);
@@ -1213,7 +1273,8 @@ describe('/api/demo checkout reconciliation', () => {
   });
 
   it('bounds the whole lookup and keeps the attempt pending', async () => {
-    const { searchPayments, expire } = await ambiguous();
+    const { world, searchPayments, expire } = await ambiguous();
+    Object.assign(world.slot, { idleExpiresAt: new Date(NOW + 20 * MINUTE) });
     expire();
     const started = gate();
     searchPayments.mockImplementationOnce(() => {

@@ -14,6 +14,7 @@ import { InsufficientStockException } from '../../domain/exceptions/Insufficient
 import type { DemoCheckoutFenceSnapshot } from '../../domain/ports/DemoCheckoutPorts';
 import { createDemoCheckout } from '../demoCheckout/composition';
 import { getDemoCheckoutProvider } from '../demoCheckout/provider';
+import { isLeaseActive } from '../demoCheckout/settle';
 import * as rtMod from '../maintenance/demoSandboxRuntime';
 import { validateActiveSandboxLease } from '../middlewares/demoSandboxSession';
 
@@ -118,7 +119,10 @@ function route(action: Action): RequestHandler {
         res.status(401).json({ error: 'Demo sandbox lease invalid or expired' });
         return null;
       };
-      await action(req, res, useCase, fence, { reconciliation, stillLeased });
+      await action(req, res, useCase, fence, {
+        reconciliation,
+        stillLeased: () => isLeaseActive(runtime, lease.slotId, lease.leaseId),
+      });
     } catch (error) {
       if (!handled(error, res)) next(error);
     }
