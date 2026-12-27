@@ -12,7 +12,9 @@ import jwt from 'jsonwebtoken';
 import { QueryTypes, Sequelize } from 'sequelize';
 import request from 'supertest';
 import { ResetDemoSandboxSlotUseCase } from '../../../application/use-cases/ResetDemoSandboxSlotUseCase';
+import type { DemoCheckoutProviderPort } from '../../../domain/ports/DemoCheckoutPorts';
 import { Role } from '../../../domain/Role';
+import { getDemoCheckoutProvider, setDemoCheckoutProvider } from '../../demoCheckout/provider';
 import {
   type DemoSandboxRuntimeHandle,
   setActiveDemoSandboxRuntime,
@@ -866,6 +868,156 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
     expect(await product(conn)).toEqual(seed);
     const afterReset = await send('get', `/api/demo/orders/${orderId}/payment`, { ck: auth });
     expect(afterReset.status).toBe(401);
+  }, 30_000);
+
+  it('6. claims one hosted preference within one grace window and replays without repeating it', async () => {
+    setActiveDemoSandboxRuntime(runtime);
+    const buyer = await openVisitor('198.51.100.14');
+    const auth = [`${A}=${buyer.auth}`, `${C}=${buyer.csrf}`];
+    const write = { ck: auth, csrf: buyer.csrf };
+    const conn = connections.get(buyer.slotId);
+    const items = [{ productId: 1, quantity: 2 }];
+    const checkout = () =>
+      send('post', '/api/demo/orders/checkout', {
+        ...write,
+        idem: 'demo-hosted-1',
+        body: { delivery: 'pickup', method: 'mercadopago', items },
+      });
+    const state = async () => {
+      const [product] = await sel<{ stock: number }>(
+        conn,
+        'SELECT stock FROM `Product` WHERE id_product = 1',
+      );
+      const [slot] = await sel<{ idle: Date; absolute: Date }>(
+        controlDb,
+        'SELECT idle_expires_at AS idle, absolute_expires_at AS absolute ' +
+          'FROM `DemoSandboxSlot` WHERE slot_id = ?',
+        [buyer.slotId],
+      );
+      const payments = await sel<{ attempts: unknown }>(
+        conn,
+        'SELECT attempts FROM `DemoCheckoutPayment`',
+      );
+      return {
+        stock: Number(product.stock),
+        orders: await countRows(conn, 'Order'),
+        orderItems: await countRows(conn, 'OrderItem'),
+        graces: await sel<{ leaseId: string; deadline: Date }>(
+          conn,
+          'SELECT lease_id AS leaseId, deadline FROM `DemoCheckoutGrace`',
+        ),
+        idle: slot.idle.getTime(),
+        absolute: slot.absolute.getTime(),
+        // MySQL returns the JSON column parsed, MariaDB as text.
+        journals: payments.map(({ attempts }) =>
+          typeof attempts === 'string' ? JSON.parse(attempts) : attempts,
+        ),
+      };
+    };
+
+    const cart = await send('put', '/api/demo/cart', { ...write, body: { items } });
+    expect(cart.status).toBe(200);
+    const seed = await state();
+    expect([seed.graces, seed.journals]).toEqual([[], []]);
+
+    const preference = {
+      reference: 'pref-hosted-1',
+      redirectUrl: 'https://sandbox.example/hosted-1',
+    };
+    // Captured rather than asserted inside the provider: the use case swallows its errors.
+    let during: { state: Awaited<ReturnType<typeof state>>; replay: request.Response } | undefined;
+    const createCheckout = jest.fn<
+      ReturnType<DemoCheckoutProviderPort['createCheckout']>,
+      Parameters<DemoCheckoutProviderPort['createCheckout']>
+    >(async () => {
+      // The guard stops a broken claim from recursing through the in-flight replay.
+      if (createCheckout.mock.calls.length === 1) {
+        during = { state: await state(), replay: await checkout() };
+      }
+      return preference;
+    });
+    const previousProvider = getDemoCheckoutProvider();
+    setDemoCheckoutProvider({ isEnabled: () => true, createCheckout });
+    try {
+      const before = Date.now();
+      const first = await checkout();
+      const after = Date.now();
+      expect([first.status, first.body.status, first.body.redirectUrl]).toEqual([
+        201,
+        'pending',
+        preference.redirectUrl,
+      ]);
+      expect(createCheckout).toHaveBeenCalledTimes(1);
+      const [input] = createCheckout.mock.calls[0]!;
+      expect(input).toMatchObject({
+        slotId: buyer.slotId,
+        leaseId: buyer.leaseId,
+        orderId: first.body.orderId,
+        attempt: 1,
+      });
+
+      expect(during).toBeDefined();
+      const { state: claimed, replay: inFlight } = during!;
+      expect(claimed.journals).toEqual([
+        [
+          expect.objectContaining({
+            claimToken: expect.any(String),
+            claimExpiresAt: expect.any(String),
+            preferenceStartsAt: input.startsAt,
+            preferenceExpiresAt: input.expiresAt,
+            preferenceId: null,
+            redirectUrl: null,
+          }),
+        ],
+      ]);
+      expect([inFlight.status, inFlight.body.status, inFlight.body.redirectUrl]).toEqual([
+        201,
+        'pending',
+        undefined,
+      ]);
+
+      // One ten minute grace, which is both the idle deadline and the preference expiry.
+      expect(claimed.graces).toHaveLength(1);
+      expect(claimed.graces[0]!.leaseId).toBe(buyer.leaseId);
+      const deadline = claimed.graces[0]!.deadline.getTime();
+      expect(deadline).toBeGreaterThanOrEqual(before + 600_000);
+      expect(deadline).toBeLessThanOrEqual(after + 600_000);
+      expect(deadline).toBeLessThanOrEqual(claimed.absolute);
+      expect([claimed.idle, Date.parse(input.expiresAt)]).toEqual([deadline, deadline]);
+
+      const replay = await checkout();
+      expect([replay.status, replay.body]).toEqual([201, first.body]);
+      const linked = await send('get', `/api/demo/orders/${first.body.orderId}/payment`, {
+        ck: auth,
+      });
+      expect([linked.status, linked.body.redirectUrl]).toEqual([200, preference.redirectUrl]);
+      expect(createCheckout).toHaveBeenCalledTimes(1);
+
+      const settled = await state();
+      expect(settled.journals).toEqual([
+        [
+          expect.objectContaining({
+            preferenceId: preference.reference,
+            redirectUrl: preference.redirectUrl,
+            preferenceExpiresAt: input.expiresAt,
+            claimToken: null,
+            claimExpiresAt: null,
+          }),
+        ],
+      ]);
+      expect([settled.graces, settled.idle, settled.absolute]).toEqual([
+        claimed.graces,
+        deadline,
+        claimed.absolute,
+      ]);
+      expect([settled.stock, settled.orders, settled.orderItems]).toEqual([
+        seed.stock - 2,
+        seed.orders + 1,
+        seed.orderItems + 1,
+      ]);
+    } finally {
+      setDemoCheckoutProvider(previousProvider);
+    }
   }, 30_000);
 });
 
