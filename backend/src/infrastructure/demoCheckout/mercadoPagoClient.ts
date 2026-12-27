@@ -1,27 +1,32 @@
 import type { DemoCheckoutProviderPort } from '../../domain/ports/DemoCheckoutPorts';
 import type { DemoMercadoPagoConfig } from './mercadoPagoConfig';
 import { encodeReference } from './mercadoPagoReference';
+import { createSellerVerification } from './mercadoPagoSeller';
 
 const API = 'https://api.mercadopago.com';
-const REDIRECT_ORIGIN = 'https://www.mercadopago.com.ar';
+const IDENTITY_URL = 'https://api.mercadolibre.com/users/me';
 const TIMEOUT_MS = 8000;
 
 export interface MercadoPagoPayment {
   id?: unknown;
   live_mode?: unknown;
+  collector_id?: unknown;
   status?: unknown;
   currency_id?: unknown;
   transaction_amount?: unknown;
   external_reference?: unknown;
 }
 
-// Errors carry the status only: provider bodies and credentials must not reach the logs.
+// Errors carry the status at most: provider bodies and credentials must not reach the logs.
 async function call<T>(
   config: DemoMercadoPagoConfig,
-  path: string,
+  url: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const response = await fetch(`${API}${path}`, {
+  const failed = (): never => {
+    throw new Error('Mercado Pago request failed');
+  };
+  const response = await fetch(url, {
     ...init,
     redirect: 'error',
     signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -29,17 +34,21 @@ async function call<T>(
       ...(init.headers as Record<string, string> | undefined),
       Authorization: `Bearer ${config.accessToken}`,
     },
-  });
+  }).catch(failed);
   if (!response.ok) {
     throw new Error(`Mercado Pago request failed with status ${response.status}`);
   }
-  return (await response.json()) as T;
+  return (await response.json().catch(failed)) as T;
 }
 
+// The `.com` host is shared by every country, so only the Argentine checkout path passes.
 function safeRedirect(value: unknown): string {
   if (typeof value === 'string' && URL.canParse(value)) {
     const url = new URL(value);
-    if (url.origin === REDIRECT_ORIGIN && !url.username && !url.password) return url.href;
+    const trusted =
+      url.origin === 'https://www.mercadopago.com.ar' ||
+      (url.origin === 'https://www.mercadopago.com' && url.pathname.startsWith('/mla/checkout/'));
+    if (trusted && !url.username && !url.password) return url.href;
   }
   throw new Error('Mercado Pago returned an unexpected redirect');
 }
@@ -48,20 +57,28 @@ export function fetchMercadoPagoPayment(
   config: DemoMercadoPagoConfig,
   paymentId: string,
 ): Promise<MercadoPagoPayment> {
-  return call<MercadoPagoPayment>(config, `/v1/payments/${encodeURIComponent(paymentId)}`);
+  return call<MercadoPagoPayment>(config, `${API}/v1/payments/${encodeURIComponent(paymentId)}`);
+}
+
+export interface DemoMercadoPagoProvider extends DemoCheckoutProviderPort {
+  /** Resolves once the test seller check is known, starting it if needed. */
+  verify(): Promise<boolean>;
 }
 
 export function createDemoMercadoPagoProvider(
   config: DemoMercadoPagoConfig,
-): DemoCheckoutProviderPort {
+): DemoMercadoPagoProvider {
+  const seller = createSellerVerification(config.sellerId, () => call(config, IDENTITY_URL));
   return {
-    isEnabled: () => true,
+    isEnabled: () => seller.isVerified(),
+    verify: () => seller.verify(),
     async createCheckout(input) {
+      if (!(await seller.verify())) throw new Error('Mercado Pago test seller is not verified');
       const reference = encodeReference(config.secret, input);
       const back = `${config.returnOrigin}/order?id=${input.orderId}`;
       const preference = await call<{ id?: unknown; init_point?: unknown }>(
         config,
-        '/checkout/preferences',
+        `${API}/checkout/preferences`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': reference },

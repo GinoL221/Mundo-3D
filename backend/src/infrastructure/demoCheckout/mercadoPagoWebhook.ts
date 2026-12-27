@@ -1,10 +1,11 @@
 import type { Request, RequestHandler, Response } from 'express';
-import type {
-  DemoCheckoutOutcome,
-  DemoCheckoutProviderPort,
-} from '../../domain/ports/DemoCheckoutPorts';
+import type { DemoCheckoutOutcome } from '../../domain/ports/DemoCheckoutPorts';
 import type { DemoSandboxSlotQueryPort } from '../../domain/ports/DemoSandboxSlotRepositoryPort';
-import { fetchMercadoPagoPayment, type MercadoPagoPayment } from './mercadoPagoClient';
+import {
+  fetchMercadoPagoPayment,
+  type DemoMercadoPagoProvider,
+  type MercadoPagoPayment,
+} from './mercadoPagoClient';
 import type { DemoMercadoPagoConfig } from './mercadoPagoConfig';
 import { decodeReference, leaseTag } from './mercadoPagoReference';
 import { isValidMercadoPagoSignature } from './mercadoPagoSignature';
@@ -38,7 +39,7 @@ async function findLease(secret: string, tag: string) {
 }
 
 async function apply(
-  secret: string,
+  { secret, sellerId }: DemoMercadoPagoConfig,
   paymentId: string,
   payment: MercadoPagoPayment,
 ): Promise<void> {
@@ -48,6 +49,8 @@ async function apply(
   const trusted =
     String(payment.id) === paymentId &&
     payment.live_mode === false &&
+    typeof payment.collector_id === 'number' &&
+    String(payment.collector_id) === sellerId &&
     payment.currency_id === 'ARS' &&
     typeof amount === 'number';
   if (!trusted || !status || !reference) return;
@@ -76,10 +79,9 @@ async function apply(
  */
 export function demoMercadoPagoWebhook(
   config: DemoMercadoPagoConfig,
-  provider: DemoCheckoutProviderPort,
+  provider: DemoMercadoPagoProvider,
 ): RequestHandler {
   return async (req: Request, res: Response) => {
-    if (!provider.isEnabled()) return void res.sendStatus(404);
     const dataId = req.query['data.id'];
     const signed = isValidMercadoPagoSignature(config.secret, {
       signature: req.headers['x-signature'],
@@ -92,6 +94,8 @@ export function demoMercadoPagoWebhook(
     if (req.query.type !== 'payment' || !/^\d{1,20}$/.test(paymentId)) {
       return void res.sendStatus(200);
     }
+    // Awaited so a notification arriving during warm-up is not lost.
+    if (!(await provider.verify())) return void res.sendStatus(503);
 
     let payment: MercadoPagoPayment;
     try {
@@ -104,7 +108,7 @@ export function demoMercadoPagoWebhook(
       return void res.sendStatus(502);
     }
     try {
-      await apply(config.secret, paymentId, payment);
+      await apply(config, paymentId, payment);
       res.sendStatus(200);
     } catch (error) {
       logger.warn(

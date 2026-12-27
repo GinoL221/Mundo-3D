@@ -135,6 +135,7 @@ export function createDemoRouter(o: DemoRouterOptions = {}): Router {
   if (mercadoPago) {
     const provider = createDemoMercadoPagoProvider(mercadoPago);
     setDemoCheckoutProvider(provider);
+    void provider.verify();
     router.post(
       DEMO_MERCADOPAGO_WEBHOOK_PATH,
       makeLim(w, 300, cmMsg),

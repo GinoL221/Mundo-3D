@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { PinoLogger } from '../../logging/PinoLogger';
 import { loadDemoMercadoPagoConfig, type DemoMercadoPagoConfig } from '../mercadoPagoConfig';
 import { createDemoMercadoPagoProvider, fetchMercadoPagoPayment } from '../mercadoPagoClient';
 import { decodeReference, encodeReference, leaseTag } from '../mercadoPagoReference';
@@ -10,15 +11,22 @@ const ENV = {
   DEMO_MERCADOPAGO_WEBHOOK_SECRET: 'fake-webhook-secret-for-tests-only-000',
   DEMO_MERCADOPAGO_NOTIFICATION_URL: 'https://api.example.test/api/demo/webhooks/mercadopago',
   DEMO_MERCADOPAGO_RETURN_ORIGIN: 'https://shop.example.test',
+  DEMO_MERCADOPAGO_TEST_SELLER_ID: '4242',
 };
+const SELLER = { id: 4242, site_id: 'MLA', tags: ['normal', 'test_user'] };
+const ME = 'https://api.mercadolibre.com/users/me';
 const config = loadDemoMercadoPagoConfig(ENV) as DemoMercadoPagoConfig;
 const lease = { slotId: 's'.repeat(64), leaseId: '1b4e28ba-2fa1-41d2-883f-0016d3cca427' };
 const input = { ...lease, orderId: 7, attempt: 2, amount: 8500.5, currency: 'ARS' as const };
 const INIT = 'https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=1-abc';
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-const mockFetch = (body: unknown, status = 200) =>
-  jest.spyOn(globalThis, 'fetch').mockImplementation(async () => reply(body, status));
+// No test may reach the network: every fetch is answered here.
+const mockFetch = (body: unknown, status = 200, identity: () => Response = () => reply(SELLER)) =>
+  jest
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (url) => (url === ME ? identity() : reply(body, status)));
+const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 afterEach(() => jest.restoreAllMocks());
 
@@ -30,7 +38,10 @@ describe('demo MercadoPago config', () => {
     }
     const unsafe: [string, string][] = [
       ['MODE', 'live'],
-      ['ACCESS_TOKEN', 'APP_USR-real-looking'],
+      ['ACCESS_TOKEN', 'OTHER-token'],
+      ['TEST_SELLER_ID', '0'],
+      ['TEST_SELLER_ID', '42a'],
+      ['TEST_SELLER_ID', ' 4242'],
       ['ACCESS_TOKEN', 'TEST-with space'],
       ['WEBHOOK_SECRET', 'short'],
       ['NOTIFICATION_URL', 'http://api.example.test/api/demo/webhooks/mercadopago'],
@@ -42,6 +53,9 @@ describe('demo MercadoPago config', () => {
     for (const [key, value] of unsafe) {
       expect(loadDemoMercadoPagoConfig({ ...ENV, [`DEMO_MERCADOPAGO_${key}`]: value })).toBeNull();
     }
+    expect(
+      loadDemoMercadoPagoConfig({ ...ENV, DEMO_MERCADOPAGO_ACCESS_TOKEN: 'APP_USR-fake-token' }),
+    ).toMatchObject({ sellerId: '4242' });
   });
 });
 
@@ -64,6 +78,82 @@ describe('demo MercadoPago external reference', () => {
   });
 });
 
+describe('demo MercadoPago test seller verification', () => {
+  const rejected: [string, () => Response][] = [
+    ['another seller', () => reply({ ...SELLER, id: 4243 })],
+    ['a text id', () => reply({ ...SELLER, id: '4242' })],
+    ['another site', () => reply({ ...SELLER, site_id: 'MLB' })],
+    ['a normal account', () => reply({ ...SELLER, tags: ['normal'] })],
+    ['no tags', () => reply({ ...SELLER, tags: undefined })],
+    ['tags as text', () => reply({ ...SELLER, tags: 'test_user' })],
+    ['an HTTP error', () => reply(SELLER, 401)],
+    ['an empty body', () => reply(null)],
+    ['an unreadable body', () => new Response('secret detail')],
+  ];
+
+  describe.each(['TEST-fake-token', 'APP_USR-fake-token'])('with %s', (accessToken) => {
+    it.each(rejected)('stays off for %s without leaking it', async (_name, identity) => {
+      const warn = jest.spyOn(PinoLogger.prototype, 'warn').mockImplementation(() => undefined);
+      const fetch = mockFetch({ id: 'pref-1', init_point: INIT }, 200, identity);
+      const provider = createDemoMercadoPagoProvider({ ...config, accessToken });
+      expect(provider.isEnabled()).toBe(false);
+      await expect(provider.verify()).resolves.toBe(false);
+      expect(provider.isEnabled()).toBe(false);
+      await expect(provider.createCheckout(input)).rejects.toThrow(
+        /^Mercado Pago test seller is not verified$/,
+      );
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([ME]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(warn.mock.calls)).not.toMatch(/fake-token|secret detail|4242|4243/);
+    });
+  });
+
+  it('enables only after one bounded authenticated check', async () => {
+    const fetch = mockFetch({});
+    const provider = createDemoMercadoPagoProvider(config);
+    expect(provider.isEnabled()).toBe(false);
+    expect(provider.isEnabled()).toBe(false);
+    await settled();
+    expect(provider.isEnabled()).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(url).toBe(ME);
+    expect(init).toMatchObject({
+      redirect: 'error',
+      headers: { Authorization: 'Bearer TEST-fake-token' },
+    });
+    expect(init!.method).toBeUndefined();
+    expect(init!.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('refreshes the cached result and expires it', async () => {
+    let now = 1_700_000_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    jest.spyOn(PinoLogger.prototype, 'warn').mockImplementation(() => undefined);
+    let identity = () => reply(SELLER);
+    const fetch = mockFetch({}, 200, () => identity());
+    const provider = createDemoMercadoPagoProvider(config);
+    await provider.verify();
+
+    now += 31 * 60_000;
+    expect(provider.isEnabled()).toBe(true);
+    await settled();
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    identity = () => reply(SELLER, 500);
+    now += 61 * 60_000;
+    expect(provider.isEnabled()).toBe(false);
+    await settled();
+    expect(provider.isEnabled()).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(3);
+
+    identity = () => reply(SELLER);
+    now += 61_000;
+    await expect(provider.verify()).resolves.toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+});
+
 describe('demo MercadoPago provider', () => {
   it('creates an idempotent ARS test preference with a timeout', async () => {
     const fetch = mockFetch({ id: 'pref-1', init_point: INIT, sandbox_init_point: 'https://x' });
@@ -74,7 +164,7 @@ describe('demo MercadoPago provider', () => {
     });
     await provider.createCheckout(input);
     await provider.createCheckout({ ...input, attempt: 3 });
-    const calls = fetch.mock.calls.map(([url, init]) => ({
+    const calls = fetch.mock.calls.slice(1).map(([url, init]) => ({
       url,
       init: init as RequestInit,
       headers: (init as RequestInit).headers as Record<string, string>,
@@ -96,7 +186,22 @@ describe('demo MercadoPago provider', () => {
     });
   });
 
+  it('accepts the documented global checkout redirect', async () => {
+    const init_point = 'https://www.mercadopago.com/mla/checkout/start?pref_id=1-abc';
+    mockFetch({ id: 'pref-1', init_point });
+    await expect(createDemoMercadoPagoProvider(config).createCheckout(input)).resolves.toEqual({
+      reference: 'pref-1',
+      redirectUrl: init_point,
+    });
+  });
+
   it.each([
+    'https://www.mercadopago.com/mlb/checkout/start',
+    'https://www.mercadopago.com/mla/checkout/../x',
+    'https://www.mercadopago.com/mla/checkout',
+    'http://www.mercadopago.com/mla/checkout/start',
+    'https://mercadopago.com/mla/checkout/start',
+    'https://user:pass@www.mercadopago.com/mla/checkout/start',
     'http://www.mercadopago.com.ar/x',
     'https://sandbox.mercadopago.com.ar/x',
     'https://www.mercadopago.com/x',
@@ -117,6 +222,17 @@ describe('demo MercadoPago provider', () => {
       /^Mercado Pago request failed with status 401$/,
     );
     await expect(fetchMercadoPagoPayment(config, '12')).rejects.toThrow('status 401');
+  });
+
+  it('sanitizes transport and parsing errors', async () => {
+    const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('secret detail'));
+    await expect(fetchMercadoPagoPayment(config, '12')).rejects.toThrow(
+      /^Mercado Pago request failed$/,
+    );
+    fetch.mockRejectedValue(new Error('secret detail'));
+    await expect(fetchMercadoPagoPayment(config, '12')).rejects.toThrow(
+      /^Mercado Pago request failed$/,
+    );
   });
 });
 

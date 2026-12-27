@@ -25,7 +25,11 @@ const ENV = {
   DEMO_MERCADOPAGO_WEBHOOK_SECRET: SECRET,
   DEMO_MERCADOPAGO_NOTIFICATION_URL: 'https://api.example.test/api/demo/webhooks/mercadopago',
   DEMO_MERCADOPAGO_RETURN_ORIGIN: 'https://shop.example.test',
+  DEMO_MERCADOPAGO_TEST_SELLER_ID: '4242',
 };
+const SELLER = { id: 4242, site_id: 'MLA', tags: ['test_user'] };
+const ME = 'https://api.mercadolibre.com/users/me';
+const PAYMENT = 'https://api.mercadopago.com/v1/payments/123';
 const lease = { slotId: 'slot-1', leaseId: 'lease-1' };
 
 function makeWorld() {
@@ -96,28 +100,33 @@ const appFor = (env: NodeJS.ProcessEnv) =>
     .use('/api/demo', createDemoRouter({ env }))
     .use(errorHandler);
 
+// No test may reach the network: every fetch is answered here.
 const provider = (
   over: Record<string, unknown> = {},
-  ref = encodeReference(SECRET, {
-    ...lease,
-    orderId: 1,
-    attempt: 1,
-  }),
+  identity: Record<string, unknown> = SELLER,
+  ref = encodeReference(SECRET, { ...lease, orderId: 1, attempt: 1 }),
 ) =>
   jest.spyOn(globalThis, 'fetch').mockImplementation(
-    async () =>
+    async (url) =>
       new Response(
-        JSON.stringify({
-          id: 123,
-          live_mode: false,
-          status: 'approved',
-          currency_id: 'ARS',
-          transaction_amount: 5000,
-          external_reference: ref,
-          ...over,
-        }),
+        JSON.stringify(
+          url === ME
+            ? identity
+            : {
+                id: 123,
+                collector_id: 4242,
+                live_mode: false,
+                status: 'approved',
+                currency_id: 'ARS',
+                transaction_amount: 5000,
+                external_reference: ref,
+                ...over,
+              },
+        ),
       ),
   );
+
+const urls = (fetch: ReturnType<typeof provider>) => fetch.mock.calls.map(([url]) => url);
 
 function notify(env: NodeJS.ProcessEnv = ENV, over: { secret?: string; query?: string } = {}) {
   const ts = Date.now();
@@ -152,7 +161,7 @@ describe('/api/demo/webhooks/mercadopago', () => {
     const fetch = provider();
     expect((await notify()).status).toBe(200);
     expect(getDemoCheckoutProvider().isEnabled()).toBe(true);
-    expect(fetch.mock.calls[0]![0]).toBe('https://api.mercadopago.com/v1/payments/123');
+    expect(urls(fetch)).toEqual([ME, PAYMENT]);
     expect(world.state.orderStatus).toBe(OrderStatus.PAID);
     expect(world.payment.status).toBe('approved');
     expect((await notify()).status).toBe(200);
@@ -173,6 +182,9 @@ describe('/api/demo/webhooks/mercadopago', () => {
     ['another amount', { transaction_amount: 1 }],
     ['text amount', { transaction_amount: '5000' }],
     ['another payment id', { id: 456 }],
+    ['another collector', { collector_id: 4243 }],
+    ['missing collector', { collector_id: undefined }],
+    ['text collector', { collector_id: '4242' }],
     ['refund', { status: 'refunded' }],
     ['forged reference', { external_reference: 'slot-1' }],
   ])('ignores a payment with %s', async (_name, over) => {
@@ -182,6 +194,19 @@ describe('/api/demo/webhooks/mercadopago', () => {
     expect(world.store.save).not.toHaveBeenCalled();
     expect(world.state.orderStatus).toBe(OrderStatus.AWAITING_PAYMENT);
   });
+
+  it.each(['TEST-fake-token', 'APP_USR-fake-token'])(
+    'neither advertises nor settles for an unverified seller with %s',
+    async (token) => {
+      const world = makeWorld();
+      const fetch = provider({}, { ...SELLER, tags: ['normal'] });
+      const env = { ...ENV, DEMO_MERCADOPAGO_ACCESS_TOKEN: token };
+      expect((await notify(env)).status).toBe(503);
+      expect(getDemoCheckoutProvider().isEnabled()).toBe(false);
+      expect(urls(fetch)).toEqual([ME]);
+      expect(world.store.save).not.toHaveBeenCalled();
+    },
+  );
 
   it('does not apply a reference from another lease or a superseded attempt', async () => {
     const world = makeWorld();
@@ -200,12 +225,15 @@ describe('/api/demo/webhooks/mercadopago', () => {
     expect((await notify(ENV, { secret: 'wrong' })).status).toBe(401);
     expect((await notify(ENV, { query: 'data.id=124&type=payment' })).status).toBe(401);
     expect((await notify(ENV, { query: 'data.id=123&type=merchant_order' })).status).toBe(200);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(urls(fetch)).not.toContain(PAYMENT);
   });
 
   it('asks for redelivery when the payment cannot be fetched or stored', async () => {
     const world = makeWorld();
-    const fetch = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('timeout'));
+    const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (url === ME) return new Response(JSON.stringify(SELLER));
+      throw new Error('timeout');
+    });
     expect((await notify()).status).toBe(502);
     fetch.mockRestore();
     provider();
