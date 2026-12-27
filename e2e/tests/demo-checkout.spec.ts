@@ -265,6 +265,73 @@ test('checks a hosted payment without a link and prevents overlapping actions', 
   expect(posts).toEqual([path, path]);
 });
 
+test('locks payment actions until a refused retry finishes recovery', async ({ page }) => {
+  const rejected = { ...PAYMENT, method: 'mercadopago' };
+  let recovering = false;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await mockDemoOrder(page, async (route, path) => {
+    if (path === '/api/demo/orders/102') return route.fulfill({ json: ORDER });
+    if (path.endsWith('/payment/retry')) {
+      recovering = true;
+      return route.fulfill({ status: 409, json: { code: 'PAYMENT_NOT_RETRYABLE' } });
+    }
+    if (path.endsWith('/payment')) {
+      if (recovering) await held;
+      return route.fulfill({ json: rejected });
+    }
+    return route.continue();
+  });
+  await page.goto('/order?id=102');
+  const check = page.locator('#order-payment-check');
+  const retry = page.locator('#order-payment-submit');
+  await expect(check).toBeEnabled();
+  const recovery = page.waitForRequest('**/orders/102/payment');
+  await retry.click();
+  await recovery;
+  try {
+    await expect(check).toBeDisabled();
+    await expect(retry).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(page.locator('#order-payment-error')).toBeVisible();
+  await expect(check).toBeEnabled();
+  await expect(retry).toBeEnabled();
+});
+
+test('locks payment actions through a successful retry order refresh', async ({ page }) => {
+  const payment = { ...PAYMENT, method: 'mercadopago' };
+  let retrying = false;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await mockDemoOrder(page, async (route, path) => {
+    if (path === '/api/demo/orders/102') {
+      if (retrying) await held;
+      return route.fulfill({ json: ORDER });
+    }
+    if (path.endsWith('/payment')) return route.fulfill({ json: payment });
+    if (path.endsWith('/payment/retry')) {
+      retrying = true;
+      return route.fulfill({ json: { ...payment, status: 'pending' } });
+    }
+    return route.continue();
+  });
+  await page.goto('/order?id=102');
+  const check = page.locator('#order-payment-check');
+  await expect(check).toBeEnabled();
+  const refresh = page.waitForRequest('**/orders/102');
+  await page.locator('#order-payment-submit').click();
+  await refresh;
+  try {
+    await expect(check).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(page.locator('#order-payment-title')).toHaveText('Pago pendiente');
+  await expect(check).toBeEnabled();
+});
+
 test('keeps a seeded order without payment record readable', async ({ page }) => {
   await mockDemoOrder(page, (route, pathname) => {
     if (pathname === '/api/demo/orders/102') {

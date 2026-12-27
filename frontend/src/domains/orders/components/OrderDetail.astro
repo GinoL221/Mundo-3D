@@ -462,25 +462,28 @@
     setText('order-payment-status', 'Procesando el pago…');
     const pending = retryDemoPayment(current.orderId, outcome);
     renderRetryControls(current);
-    const result = await pending;
-    paymentBusy = false;
-    if (checkBtn) checkBtn.disabled = false;
-    setText('order-payment-status', '');
-
-    if (!result.ok) {
-      // A definitive refusal usually means the state moved on: show the current one.
-      if (!result.unresolved) {
-        renderPayment(await fetchDemoPayment(current.orderId));
-        await refreshOrderStatus(current.orderId);
-      } else renderRetryControls(current);
-      showPaymentError(result.message);
-      return;
+    try {
+      const result = await pending;
+      if (!result.ok) {
+        if (!result.unresolved) {
+          const lookup = await fetchDemoPayment(current.orderId);
+          await refreshOrderStatus(current.orderId);
+          renderPayment(lookup);
+        }
+        showPaymentError(result.message);
+        return;
+      }
+      await refreshOrderStatus(current.orderId);
+      renderPayment({ kind: 'ok', payment: result.payment });
+      byId('order-payment-title')?.focus();
+      const { gatewayUrl } = presentDemoPayment(result.payment, formatPrice);
+      if (gatewayUrl) window.location.assign(gatewayUrl);
+    } finally {
+      paymentBusy = false;
+      if (checkBtn) checkBtn.disabled = false;
+      if (payment?.status === 'rejected') renderRetryControls(payment);
+      setText('order-payment-status', '');
     }
-    renderPayment({ kind: 'ok', payment: result.payment });
-    byId('order-payment-title')?.focus();
-    await refreshOrderStatus(current.orderId);
-    const { gatewayUrl } = presentDemoPayment(result.payment, formatPrice);
-    if (gatewayUrl) window.location.assign(gatewayUrl);
   });
 
   void loadOrder();
