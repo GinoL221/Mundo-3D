@@ -1,4 +1,10 @@
-import { API_URL, authFetch, getSessionUser, isOperationalRole } from '../../../config';
+import {
+  API_URL,
+  authFetch,
+  demoCredentialGeneration,
+  getSessionUser,
+  isOperationalRole,
+} from '../../../config';
 import { cartItems, persistCart, type CartItem } from './cartState';
 import { flushCartSync, hasPendingSync, scheduleSync } from './cartSync';
 import { clearCheckoutAttempt, getUnresolvedCheckoutKey } from './checkoutAttempt';
@@ -118,6 +124,14 @@ export async function hydrateFromServer(options?: {
   // snapshot used for the merge/shouldMerge decision and for drift
   // detection, per design's "mode is an explicit flag" decision.
   const initialLocal = cartItems.get();
+  const credentialGeneration = demoCredentialGeneration();
+  const superseded = (): HydrationResult => ({
+    ok: false,
+    items: cartItems.get(),
+    priceDrifts: [],
+    syncScheduled: false,
+    reason: 'superseded',
+  });
 
   try {
     const sessionUser = getSessionUser();
@@ -146,6 +160,7 @@ export async function hydrateFromServer(options?: {
     // flushed here could still be in flight when the GET resolves, and its
     // (stale) response would overwrite the very state we just flushed.
     await flushCartSync();
+    if (demoCredentialGeneration() !== credentialGeneration) return superseded();
 
     let res: Response;
     try {
@@ -185,6 +200,10 @@ export async function hydrateFromServer(options?: {
         reason: 'http',
       };
     }
+
+    // A response (including its asynchronously parsed body) belongs only to
+    // the demo credential generation that initiated this hydration.
+    if (demoCredentialGeneration() !== credentialGeneration) return superseded();
 
     // The server already confirmed the cart of an unresolved checkout. Merging
     // it again would double it, or bring back a cart that was ordered.

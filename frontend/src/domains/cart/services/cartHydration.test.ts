@@ -462,6 +462,63 @@ describe('hydrateFromServer', () => {
     });
   });
 
+  describe('demo session replacement', () => {
+    it.each([
+      [false, 'm3d_demo_csrf=replacement'],
+      [true, 'm3d_demo_csrf=replacement'],
+      [false, ''],
+      [true, ''],
+    ])(
+      'does not apply a late cart after the demo credential changes (mergeLocal=%s, cookie=%s)',
+      async (mergeLocal, nextCookie) => {
+        stubCookie('m3d_demo_csrf=first');
+        const initial = [buildItem({ productId: 8 })];
+        const replacement = [buildItem({ productId: 9 })];
+        cartItems.set(initial);
+        let resolveBody: (value: unknown) => void = () => {};
+        const body = new Promise((resolve) => {
+          resolveBody = resolve;
+        });
+        stubFetch({ get: () => Promise.resolve({ ok: true, json: () => body }) });
+
+        const pending = CartService.hydrateFromServer({ mergeLocal });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        stubCookie(nextCookie);
+        cartItems.set(replacement);
+        const storageKey = nextCookie ? 'm3d_demo_cart' : 'cart';
+        localStorageMock.setItem(storageKey, JSON.stringify(replacement));
+        localStorageMock.setItem.mockClear();
+        resolveBody({ items: [buildDto()], total: 0 });
+
+        const result = await drain(pending);
+        expect(result).toEqual({
+          ok: false,
+          items: replacement,
+          priceDrifts: [],
+          syncScheduled: false,
+          reason: 'superseded',
+        });
+        expect(cartItems.get()).toEqual(replacement);
+        expect(localStorageMock.getItem(storageKey)).toBe(JSON.stringify(replacement));
+        expect(localStorageMock.setItem).not.toHaveBeenCalled();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('hydrates normally when the demo credential remains unchanged', async () => {
+      stubCookie('m3d_demo_csrf=stable');
+      const serverDto = buildDto();
+      stubFetch({ get: () => okGetResponse([serverDto]) });
+
+      const result = await drain(CartService.hydrateFromServer());
+
+      expect(result.ok).toBe(true);
+      expect(cartItems.get()).toEqual(mapServerCart([serverDto]));
+      expect(localStorageMock.getItem('m3d_demo_cart')).toBe(JSON.stringify(result.items));
+    });
+  });
+
   describe('replace-mode success path', () => {
     it('flushes a pending burst before issuing the GET (PUT-before-GET ordering)', async () => {
       stubCookie(LOGGED_IN_COOKIE);
