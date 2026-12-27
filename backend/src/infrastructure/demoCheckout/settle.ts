@@ -34,8 +34,9 @@ async function isLeaseActive(
 /**
  * Seam for the provider adapter. The caller authenticates the notification and
  * takes every field from provider data, never from the browser. Resolves 'stale'
- * for expired leases, reset slots and superseded attempts; infrastructure errors
- * reject so the notification can be redelivered.
+ * for expired leases, reset slots and unjournaled attempts; a superseded attempt
+ * that is still journaled is settled. Infrastructure errors reject so the
+ * notification can be redelivered.
  */
 export async function settleDemoCheckoutPayment(
   event: DemoCheckoutProviderEvent,

@@ -84,11 +84,13 @@ export class DemoCheckoutPreferenceUseCase implements DemoCheckoutPreferencePort
         );
     } catch (error) {
       const rejected = error instanceof DemoCheckoutProviderRejection;
+      // The thrown value may carry payloads or credentials: only a fixed code is logged.
       this.logger.warn(
         {
           event: `demo_checkout_initiate_${rejected ? 'failed' : 'ambiguous'}`,
           orderId,
-          error: (error as Error).message,
+          attempt: claim.attempt,
+          code: `PROVIDER_INITIATION_${rejected ? 'REJECTED' : 'AMBIGUOUS'}`,
         },
         'Demo checkout provider initiation failed',
       );
@@ -132,7 +134,19 @@ export class DemoCheckoutPreferenceUseCase implements DemoCheckoutPreferencePort
     const { slotId, leaseId } = this.lease;
     const idle = await this.session.idle.extendCheckoutIdle(slotId, leaseId, claim.deadline);
     const now = new Date();
-    if (!idle || idle.getTime() <= now.getTime()) return null;
+    if (!idle || idle.getTime() <= now.getTime()) {
+      const { orderId, attempt } = claim;
+      this.logger.warn(
+        {
+          event: 'demo_checkout_idle_extension_skipped',
+          orderId,
+          attempt,
+          code: 'CHECKOUT_IDLE_UNAVAILABLE',
+        },
+        'Demo checkout idle extension skipped',
+      );
+      return null;
+    }
     const window = { startsAt: now.toISOString(), expiresAt: idle.toISOString() };
     const stored = await this.update(claim, fence, (payment) => {
       // A lapsed claim may no longer submit.

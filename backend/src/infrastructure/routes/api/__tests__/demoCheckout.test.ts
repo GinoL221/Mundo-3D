@@ -697,6 +697,57 @@ describe('/api/demo hosted checkout lifecycle', () => {
     });
   });
 
+  it('logs only a fixed code when the preference call throws anything', async () => {
+    const warn = jest.spyOn(PinoLogger.prototype, 'warn');
+    const ambiguous = ['ambiguous', 'PROVIDER_INITIATION_AMBIGUOUS', 'pending'] as const;
+    const cases = [
+      [
+        new DemoCheckoutProviderRejection('secret-token'),
+        ['failed', 'PROVIDER_INITIATION_REJECTED', 'rejected'],
+      ],
+      [new Error('secret-token'), ambiguous],
+      ['secret-token', ambiguous],
+      [undefined, ambiguous],
+    ] as const;
+    for (const [thrown, [outcome, code, status]] of cases) {
+      const { createCheckout } = setup();
+      warn.mockClear();
+      createCheckout.mockImplementationOnce(() => Promise.reject(thrown));
+      const res = await post('/checkout', body, 'k1');
+      expect([res.status, res.body.status]).toEqual([201, status]);
+      expect(warn.mock.calls).toEqual([
+        [
+          { event: `demo_checkout_initiate_${outcome}`, orderId: 1, attempt: 1, code },
+          'Demo checkout provider initiation failed',
+        ],
+      ]);
+    }
+    warn.mockRestore();
+  });
+
+  it('logs a skipped idle extension without submitting', async () => {
+    const warn = jest.spyOn(PinoLogger.prototype, 'warn');
+    for (const idle of [null, new Date(NOW)]) {
+      const { world, createCheckout } = setup();
+      warn.mockClear();
+      world.extendCheckoutIdle.mockResolvedValueOnce(idle as Date);
+      expect((await post('/checkout', body, 'k1')).body.status).toBe('pending');
+      expect(createCheckout).not.toHaveBeenCalled();
+      expect(warn.mock.calls).toEqual([
+        [
+          {
+            event: 'demo_checkout_idle_extension_skipped',
+            orderId: 1,
+            attempt: 1,
+            code: 'CHECKOUT_IDLE_UNAVAILABLE',
+          },
+          'Demo checkout idle extension skipped',
+        ],
+      ]);
+    }
+    warn.mockRestore();
+  });
+
   it('stops serving the URL at expiry without issuing another preference', async () => {
     const { world, createCheckout } = setup();
     await post('/checkout', body, 'k1');
@@ -877,7 +928,12 @@ describe('/api/demo checkout reconciliation', () => {
       expect([res.status, res.body.status]).toEqual([200, 'pending']);
       expect(warn.mock.calls).toEqual([
         [
-          { event: 'demo_checkout_lookup_failed', orderId: 1, code: 'PROVIDER_LOOKUP_FAILED' },
+          {
+            event: 'demo_checkout_lookup_failed',
+            orderId: 1,
+            attempt: 1,
+            code: 'PROVIDER_LOOKUP_FAILED',
+          },
           'Demo checkout provider lookup failed',
         ],
       ]);
@@ -1091,10 +1147,23 @@ describe('/api/demo checkout reconciliation', () => {
       now: Date.now(),
       doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask', 'hrtime', 'performance'],
     });
+    const warn = jest.spyOn(PinoLogger.prototype, 'warn');
     const pending = post(path, {}).then((res) => res);
     await started.closed;
     await jest.advanceTimersByTimeAsync(10_000);
     expect((await pending).body.status).toBe('pending');
+    expect(warn.mock.calls).toEqual([
+      [
+        {
+          event: 'demo_checkout_lookup_deadline',
+          orderId: 1,
+          attempts: [1],
+          code: 'PROVIDER_LOOKUP_DEADLINE',
+        },
+        'Demo checkout provider lookup deadline reached',
+      ],
+    ]);
+    warn.mockRestore();
   });
 
   it('needs a lookup capable provider only for submitted hosted attempts', async () => {

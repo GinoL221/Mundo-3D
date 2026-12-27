@@ -116,6 +116,28 @@ How results are applied, to lookups and webhooks alike:
 - A current attempt with no payments becomes `rejected` (retryable) only after its
   window expired **and** every lookup succeeded. While the window is open it stays `pending`.
 
+## Log codes
+
+All are warnings. They carry order and attempt numbers, never provider messages or payloads.
+
+| Code                            | Meaning                                                 | What to do                                                        |
+| ------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------- |
+| `PROVIDER_INITIATION_REJECTED`  | Nothing was created; the attempt is `rejected`.         | If it repeats, check the seller verification and configuration.   |
+| `PROVIDER_INITIATION_AMBIGUOUS` | A preference may exist; the attempt stays `pending`.    | Reconcile the order. Do not submit the attempt again.             |
+| `CHECKOUT_IDLE_UNAVAILABLE`     | No idle time left on the lease; the provider not asked. | Check whether the demo session expired or was released.           |
+| `PROVIDER_LOOKUP_FAILED`        | One attempt could not be looked up.                     | Reconcile again; if it repeats, check provider status and seller. |
+| `PROVIDER_LOOKUP_DEADLINE`      | The listed `attempts` had no result within 10 seconds.  | Reconcile again; if it repeats, check provider latency.           |
+
+## Known limits
+
+- **Multiple payments per attempt:** the journal keeps one payment id per attempt, the
+  latest result applied. Other payments of the same preference are not listed, and a second
+  approval is not recorded or refunded. Check the provider's records for duplicates.
+- **Search index delay:** a recent payment may not appear in the provider search yet. After
+  the window closes, an empty search can mark the attempt `rejected` and allow a retry.
+  A later approval webhook still pays the order once, but only while the lease is active;
+  if the buyer also pays the retry, both charges exist at the provider.
+
 ## Not yet verified
 
 Automated tests mock every provider call. Nothing here has run against Mercado Pago.

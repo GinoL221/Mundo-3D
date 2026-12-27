@@ -187,6 +187,17 @@ export class DemoCheckoutReconcileUseCase {
     const workers = Array.from({ length: SEARCH_CONCURRENCY }, worker);
     await Promise.race([Promise.all(workers), deadline]);
     clearTimeout(timer);
+    if (expired) {
+      this.logger.warn(
+        {
+          event: 'demo_checkout_lookup_deadline',
+          orderId: payment.orderId,
+          attempts: attempts.filter((attempt) => found.get(attempt) === null),
+          code: 'PROVIDER_LOOKUP_DEADLINE',
+        },
+        'Demo checkout provider lookup deadline reached',
+      );
+    }
     return found;
   }
 
@@ -197,7 +208,12 @@ export class DemoCheckoutReconcileUseCase {
     } catch {
       // Provider errors may carry payloads or credentials: only a fixed code is logged.
       this.logger.warn(
-        { event: 'demo_checkout_lookup_failed', orderId, code: 'PROVIDER_LOOKUP_FAILED' },
+        {
+          event: 'demo_checkout_lookup_failed',
+          orderId,
+          attempt,
+          code: 'PROVIDER_LOOKUP_FAILED',
+        },
         'Demo checkout provider lookup failed',
       );
       return null;
