@@ -43,7 +43,7 @@ export async function settleDemoCheckoutPayment(
   const runtime = rtMod.getActiveDemoSandboxRuntime();
   const { slotId, leaseId } = event;
   if (!runtime || !(await isLeaseActive(runtime, slotId, leaseId))) return 'stale';
-  const { store, useCase } = createDemoCheckout(runtime.repositories, { slotId, leaseId });
+  const { store, useCase } = createDemoCheckout(runtime, { slotId, leaseId });
   try {
     // Capture before re-checking the lease, so a reset between the two is detected.
     const fence = await store.captureFence();

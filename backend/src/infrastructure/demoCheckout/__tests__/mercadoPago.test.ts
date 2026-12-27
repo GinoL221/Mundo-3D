@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { DemoCheckoutProviderRejection } from '../../../domain/ports/DemoCheckoutPorts';
 import { PinoLogger } from '../../logging/PinoLogger';
 import { loadDemoMercadoPagoConfig, type DemoMercadoPagoConfig } from '../mercadoPagoConfig';
 import { createDemoMercadoPagoProvider, fetchMercadoPagoPayment } from '../mercadoPagoClient';
@@ -17,7 +18,15 @@ const SELLER = { id: 4242, site_id: 'MLA', tags: ['normal', 'test_user'] };
 const ME = 'https://api.mercadolibre.com/users/me';
 const config = loadDemoMercadoPagoConfig(ENV) as DemoMercadoPagoConfig;
 const lease = { slotId: 's'.repeat(64), leaseId: '1b4e28ba-2fa1-41d2-883f-0016d3cca427' };
-const input = { ...lease, orderId: 7, attempt: 2, amount: 8500.5, currency: 'ARS' as const };
+const input = {
+  ...lease,
+  orderId: 7,
+  attempt: 2,
+  amount: 8500.5,
+  currency: 'ARS' as const,
+  startsAt: '2026-12-26T12:00:00.000Z',
+  expiresAt: '2026-12-26T12:10:00.000Z',
+};
 const INIT = 'https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=1-abc';
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -102,6 +111,10 @@ describe('demo MercadoPago test seller verification', () => {
       await expect(provider.createCheckout(input)).rejects.toThrow(
         /^Mercado Pago test seller is not verified$/,
       );
+      // Nothing was submitted, so the attempt can be retried.
+      await expect(provider.createCheckout(input)).rejects.toBeInstanceOf(
+        DemoCheckoutProviderRejection,
+      );
       expect(fetch.mock.calls.map(([url]) => url)).toEqual([ME]);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(warn.mock.calls)).not.toMatch(/fake-token|secret detail|4242|4243/);
@@ -183,7 +196,28 @@ describe('demo MercadoPago provider', () => {
       notification_url: `${ENV.DEMO_MERCADOPAGO_NOTIFICATION_URL}?source_news=webhooks`,
       back_urls: { success: back, pending: back, failure: back },
       auto_return: 'approved',
+      expires: true,
+      expiration_date_from: '2026-12-26T12:00:00.000+00:00',
+      expiration_date_to: '2026-12-26T12:10:00.000+00:00',
     });
+    expect(calls[1]!.init.body).toBe(calls[0]!.init.body);
+  });
+
+  const failure = (status: number, body: unknown = {}) => {
+    mockFetch(body, status);
+    return createDemoMercadoPagoProvider(config)
+      .createCheckout(input)
+      .catch((error: unknown) => error);
+  };
+
+  it.each([400, 401, 403, 422])('reports HTTP %i as an explicit rejection', async (status) => {
+    await expect(failure(status)).resolves.toBeInstanceOf(DemoCheckoutProviderRejection);
+  });
+
+  it.each([408, 409, 429, 500, 503, 200])('leaves HTTP %i ambiguous', async (status) => {
+    const error = await failure(status);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(DemoCheckoutProviderRejection);
   });
 
   it('accepts the documented global checkout redirect', async () => {

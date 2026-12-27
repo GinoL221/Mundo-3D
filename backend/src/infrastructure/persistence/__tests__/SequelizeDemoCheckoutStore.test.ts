@@ -144,6 +144,8 @@ describe('SequelizeDemoCheckoutStore', () => {
     ['a missing field', [{ ...attempt(1), claimToken: undefined }]],
     ['an unknown field', [{ ...attempt(1), extra: true }]],
     ['an out of range number', [attempt(22)]],
+    ['an initial entry with a retry key', [{ ...attempt(1), retryKey: 'key-1' }]],
+    ['a retry entry without a key', [attempt(1), { ...attempt(2), retryKey: null }]],
     ['unordered numbers', [attempt(2), attempt(1)]],
     ['a repeated retry key', [attempt(2), { ...attempt(3), retryKey: 'key-2' }]],
     ['an unknown status', [{ ...attempt(1), status: 'cancelled' }]],

@@ -105,7 +105,7 @@ function route(action: Action): RequestHandler {
     const lease = req.sandbox;
     if (!runtime || !lease) return void res.status(404).json({ message: 'Not found' });
     try {
-      const { store, useCase } = createDemoCheckout(runtime.repositories, lease);
+      const { store, useCase } = createDemoCheckout(runtime, lease);
       // Capture before re-checking the lease, so a reset between the two is detected.
       const fence = async () => {
         const snapshot = await store.captureFence();

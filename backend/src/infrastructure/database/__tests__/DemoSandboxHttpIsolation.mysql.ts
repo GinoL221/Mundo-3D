@@ -761,6 +761,16 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
     ]);
     const retryReplay = await retry('demo-retry-1');
     expect([retryReplay.status, retryReplay.body]).toEqual([200, approved.body]);
+    // Reads the stored journal back: the same key with another outcome is a conflict.
+    const changedReplay = await send('post', `/api/demo/orders/${orderId}/payment/retry`, {
+      ...write,
+      idem: 'demo-retry-1',
+      body: { outcome: 'rejected' },
+    });
+    expect([changedReplay.status, changedReplay.body.code]).toEqual([
+      409,
+      'IDEMPOTENCY_KEY_CONFLICT',
+    ]);
     const secondRetry = await retry('demo-retry-2');
     expect([secondRetry.status, secondRetry.body.code]).toEqual([409, 'PAYMENT_NOT_RETRYABLE']);
     const lateReplay = await checkout();
@@ -770,21 +780,49 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
     expect((await product(conn)).stock).toBe(seed.stock - 2);
     const rows = await sel<Record<string, unknown>>(
       conn,
-      'SELECT o.order_status, p.payment_status, p.attempt, p.shipping, p.total, p.lease_id ' +
+      'SELECT o.order_status, p.payment_status, p.attempt, p.shipping, p.total, p.lease_id, ' +
+        'p.attempts ' +
         'FROM `Order` o JOIN `DemoCheckoutPayment` p ON p.id_order = o.id_order ' +
         'WHERE o.id_order = ?',
       [orderId],
     );
-    expect(rows).toEqual([
+    const { attempts, ...paymentRow } = rows[0]!;
+    expect(rows).toHaveLength(1);
+    // MySQL returns the JSON column parsed, MariaDB as text.
+    const journal = typeof attempts === 'string' ? JSON.parse(attempts) : attempts;
+    const unhosted = {
+      preferenceId: null,
+      paymentId: null,
+      redirectUrl: null,
+      preferenceStartsAt: null,
+      preferenceExpiresAt: null,
+      claimToken: null,
+      claimExpiresAt: null,
+    };
+    expect(journal).toEqual([
       {
-        order_status: 'PAID',
-        payment_status: 'approved',
+        ...unhosted,
+        attempt: 1,
+        retryKey: null,
+        requestedOutcome: 'rejected',
+        status: 'rejected',
+      },
+      {
+        ...unhosted,
         attempt: 2,
-        shipping: shipping.toFixed(2),
-        total: total.toFixed(2),
-        lease_id: buyer.leaseId,
+        retryKey: 'demo-retry-1',
+        requestedOutcome: 'approved',
+        status: 'approved',
       },
     ]);
+    expect(paymentRow).toEqual({
+      order_status: 'PAID',
+      payment_status: 'approved',
+      attempt: 2,
+      shipping: shipping.toFixed(2),
+      total: total.toFixed(2),
+      lease_id: buyer.leaseId,
+    });
 
     // The order's own total must include shipping and agree with the payment total.
     const [detail, mine] = await Promise.all([

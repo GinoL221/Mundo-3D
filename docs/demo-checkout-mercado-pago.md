@@ -67,12 +67,34 @@ A failure logs `demo_mercadopago_seller_unverified` with `identity_mismatch` or
 
 Changing the webhook secret also invalidates the references of open payments.
 
+## Payment window and recovery
+
+| Topic                                 | Behaviour                                                                                                                             |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Extension                             | One per demo session: idle time held up to 10 minutes from the first preference, never past the 45 minute lifetime.                   |
+| Preference validity                   | From issue until the idle deadline at that moment (`expires`, `expiration_date_from/to`). Later attempts get only the remaining time. |
+| Expiry                                | The stored URL stops being returned. The attempt stays pending; no new preference is issued.                                          |
+| Concurrent requests                   | One claims the attempt for 30 seconds. The others answer `pending` without a URL.                                                     |
+| Retry key reused with another outcome | `409 IDEMPOTENCY_KEY_CONFLICT`.                                                                                                       |
+
+What happens when issuing fails:
+
+| Failure                                                                                       | Result                                              |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Provider refused (HTTP 4xx except 408, 409, 425, 429) or seller not verified                  | `rejected`; the buyer can retry.                    |
+| Timeout, network, 5xx, 408/409/425/429, unusable response, or process stopped during the call | `pending`; never submitted again.                   |
+| Stopped before the call                                                                       | A later replay takes over once the 30 seconds pass. |
+
+**Known limit:** nothing resolves an ambiguous `pending` attempt yet. It lasts until a
+webhook arrives or the sandbox resets; provider lookup is pending work.
+
 ## Not yet verified
 
 Automated tests mock every provider call. Nothing here has run against Mercado Pago.
 
 - That `/users/me` returns the `test_user` tag for panel test sellers is **unconfirmed**.
   Step 4 above settles it.
+- That Mercado Pago accepts the expiration dates as sent (`+00:00` offset) and enforces them.
 - With one test purchase, confirm that the preference is accepted, `init_point` uses an
   allowed URL, the signed notification arrives, and the payment reports
   `live_mode: false` with the seller's `collector_id`.

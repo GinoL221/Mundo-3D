@@ -179,9 +179,9 @@ El backend **no** utiliza `sequelize.sync({ alter: true })`. Al iniciar, `backen
 
 La tabla `DemoCheckoutPayment` guarda el pago simulado, la entrega y los reintentos de cada pedido del slot. El reinicio la vacía antes de borrar los pedidos y verifica que no queden pagos.
 
-La tabla `DemoCheckoutGrace` (`lease_id` como clave, `deadline DATETIME(3)`) reserva una sola prórroga de checkout por sesión demo: el primer plazo confirmado no cambia con reintentos ni con otros pedidos. No tiene claves foráneas; el reinicio la vacía y verifica. El flujo de checkout todavía no la usa.
+La tabla `DemoCheckoutGrace` (`lease_id` como clave, `deadline DATETIME(3)`) reserva una sola prórroga de checkout por sesión demo: el primer plazo confirmado no cambia con reintentos ni con otros pedidos. No tiene claves foráneas; el reinicio la vacía y verifica. El checkout de Mercado Pago reserva el plazo (ahora + 10 minutos) antes de la primera preferencia de la sesión; los intentos posteriores solo usan el tiempo de inactividad que quede.
 
-La columna `DemoCheckoutPayment.attempts` contiene un historial JSON de hasta 21 intentos por pedido (el primero y hasta 20 reintentos). Admite `NULL` para registros anteriores. Se elimina junto con el pago al reiniciar el slot.
+La columna `DemoCheckoutPayment.attempts` contiene un historial JSON de hasta 21 intentos por pedido (el primero y hasta 20 reintentos). Admite `NULL` para registros anteriores. Cada creación, reintento y notificación actualiza el pago y su intento actual en la misma transacción. La confirmación o cancelación manual solo cambia el estado del pedido, que prevalece al leer. Se elimina junto con el pago al reiniciar el slot.
 
 Para actualizar slots existentes, seguí el [procedimiento de actualización](docs/RUNBOOKS.md#6-upgrade-existing-slots-for-demo-checkout-vps).
 

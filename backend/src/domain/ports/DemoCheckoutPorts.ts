@@ -1,4 +1,4 @@
-import type { OrderStatus } from '../entities/Order';
+import { OrderStatus } from '../entities/Order';
 import type { TransactionContext } from './UnitOfWorkPort';
 
 export type DemoCheckoutDelivery = 'pickup' | 'shipping';
@@ -42,7 +42,16 @@ export interface DemoCheckoutPayment {
   retryKeys: string[];
   reference: string | null;
   redirectUrl: string | null;
-  /** Ordered by attempt number; absent on payments stored without a journal. */
+  /**
+   * Ordered by attempt number; absent on payments stored without a journal, whose
+   * journal then starts at the first attempt written afterwards.
+   *
+   * Invariant for every writer: top-level fields and the last entry change in the
+   * same save. `attempt`, `status` and `redirectUrl` equal the entry's; `reference`
+   * is its `paymentId`, or else its `preferenceId`; a new `retryKeys` key belongs
+   * to a new entry. Manual order confirmation or cancellation does not touch either:
+   * the order status overrides `status` when read.
+   */
   attempts?: readonly DemoCheckoutAttempt[];
 }
 
@@ -50,6 +59,61 @@ export interface DemoCheckoutEntry {
   userId: number;
   orderStatus: OrderStatus;
   payment: DemoCheckoutPayment;
+}
+
+export function effectiveStatus({ orderStatus, payment }: DemoCheckoutEntry): DemoCheckoutStatus {
+  if (orderStatus === OrderStatus.CANCELLED) return 'cancelled';
+  return orderStatus === OrderStatus.PAID ? 'approved' : payment.status;
+}
+
+export function isCurrentHostedAttempt(
+  payment: DemoCheckoutPayment,
+  leaseId: string,
+  attempt: number,
+): boolean {
+  return (
+    payment.method === 'mercadopago' && payment.leaseId === leaseId && payment.attempt === attempt
+  );
+}
+
+export function newAttempt(
+  attempt: number,
+  retryKey: string | null,
+  requestedOutcome: DemoCheckoutOutcome | null,
+  status: DemoCheckoutOutcome,
+): DemoCheckoutAttempt {
+  return {
+    attempt,
+    retryKey,
+    requestedOutcome,
+    status,
+    preferenceId: null,
+    paymentId: null,
+    redirectUrl: null,
+    preferenceStartsAt: null,
+    preferenceExpiresAt: null,
+    claimToken: null,
+    claimExpiresAt: null,
+  };
+}
+
+/** The current journal entry, rebuilt for payments stored without a journal. */
+export function currentAttempt(payment: DemoCheckoutPayment): DemoCheckoutAttempt {
+  const { attempt, attempts, retryKeys, status, redirectUrl } = payment;
+  return (
+    attempts?.find((entry) => entry.attempt === attempt) ?? {
+      ...newAttempt(attempt, retryKeys[attempt - 2] ?? null, null, status),
+      redirectUrl,
+    }
+  );
+}
+
+export function withCurrentAttempt(
+  payment: DemoCheckoutPayment,
+  patch: Partial<DemoCheckoutAttempt>,
+): DemoCheckoutPayment {
+  const earlier = (payment.attempts ?? []).filter((entry) => entry.attempt !== payment.attempt);
+  return { ...payment, attempts: [...earlier, { ...currentAttempt(payment), ...patch }] };
 }
 
 /** Identity of the slot fence; any reset changes at least one field. */
@@ -75,8 +139,22 @@ export interface DemoCheckoutStorePort {
 }
 
 /**
- * Optional hosted checkout, test mode only. `createCheckout` may be repeated for
- * the same slot/lease/order/attempt and must tolerate it.
+ * The provider certainly created nothing, so a new attempt is safe. Any other
+ * failure of `createCheckout` is ambiguous and must not be submitted again.
+ */
+export class DemoCheckoutProviderRejection extends Error {
+  override readonly name = 'DemoCheckoutProviderRejection';
+}
+
+/** One immutable checkout deadline per lease: returns the first one ever reserved. */
+export interface DemoCheckoutGracePort {
+  reserve(leaseId: string, deadline: Date, tx: TransactionContext): Promise<Date>;
+}
+
+/**
+ * Optional hosted checkout, test mode only. The preference is valid between
+ * `startsAt` and `expiresAt` (ISO 8601 UTC) and is submitted once per
+ * slot/lease/order/attempt.
  */
 export interface DemoCheckoutProviderPort {
   isEnabled(): boolean;
@@ -87,7 +165,14 @@ export interface DemoCheckoutProviderPort {
     attempt: number;
     amount: number;
     currency: 'ARS';
+    startsAt: string;
+    expiresAt: string;
   }): Promise<{ reference: string; redirectUrl: string }>;
+}
+
+export interface DemoCheckoutPreferencePort {
+  /** Issues the hosted preference the current attempt still lacks, if it may. */
+  execute(orderId: number, fence: DemoCheckoutFenceSnapshot): Promise<void>;
 }
 
 export interface DemoCheckoutOrderPlacerPort {

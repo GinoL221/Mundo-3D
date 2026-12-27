@@ -94,6 +94,7 @@ function isAttempt(value: unknown): value is DemoCheckoutAttempt {
   const { preferenceStartsAt: start, preferenceExpiresAt: end } =
     entry as unknown as DemoCheckoutAttempt;
   return (
+    (entry.attempt === 1) === (entry.retryKey === null) &&
     (start === null ? end === null : end !== null && Date.parse(end) > Date.parse(start)) &&
     (entry.claimToken === null) === (entry.claimExpiresAt === null)
   );

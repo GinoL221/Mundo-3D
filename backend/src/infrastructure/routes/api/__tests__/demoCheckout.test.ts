@@ -12,7 +12,11 @@ import { Order, OrderStatus } from '../../../../domain/entities/Order';
 import { OrderItem } from '../../../../domain/entities/OrderItem';
 import { CartStatus, ShoppingCart } from '../../../../domain/entities/ShoppingCart';
 import { DemoCheckoutException } from '../../../../domain/exceptions/DemoCheckoutException';
-import type { DemoCheckoutPayment } from '../../../../domain/ports/DemoCheckoutPorts';
+import {
+  DemoCheckoutProviderRejection,
+  type DemoCheckoutPayment,
+  type DemoCheckoutProviderPort,
+} from '../../../../domain/ports/DemoCheckoutPorts';
 import { Role } from '../../../../domain/Role';
 import {
   disabledDemoCheckoutProvider,
@@ -26,13 +30,26 @@ import * as ck from '../../../security/demoSandboxCookies';
 import { issueDemoSandboxCsrfToken } from '../../../security/demoSandboxCsrfToken';
 import { createDemoRouter } from '../demo';
 
+// Keeps the first deadline per lease, like the real one-shot reservation.
+const mockDeadlines = new Map<string, Date>();
+jest.mock('../../../persistence/SequelizeDemoCheckoutGrace', () => ({
+  SequelizeDemoCheckoutGrace: class {
+    async reserve(leaseId: string, deadline: Date) {
+      if (!mockDeadlines.has(leaseId)) mockDeadlines.set(leaseId, deadline);
+      return mockDeadlines.get(leaseId)!;
+    }
+  },
+}));
+
 const SEC = 'sandbox-secret-at-least-32-chars-long-002';
 const BASE = '/api/demo/orders';
 
 function makeWorld() {
   const orders: Order[] = [];
   const payments = new Map<number, DemoCheckoutPayment>();
-  const state = { cartQuantity: 2, stock: 10, fence: 1, resetOnNextTx: false };
+  mockDeadlines.clear();
+  const state = { cartQuantity: 2, stock: 10, fence: 1, resetOnNextTx: false, openTx: 0 };
+  let queue: Promise<unknown> = Promise.resolve();
   const withStatus = (o: Order, status: OrderStatus) =>
     new Order(o.idOrder, o.idUser, o.idempotencyKey, status, o.items, o.createdAt);
   const orderRepo = {
@@ -119,9 +136,19 @@ function makeWorld() {
     },
   };
   const uow = {
-    runInTransaction: async <T>(work: (tx: unknown) => Promise<T>) => {
-      if (state.resetOnNextTx) state.fence += 1;
-      return work({});
+    // Serialised, standing in for the row locks.
+    runInTransaction: <T>(work: (tx: unknown) => Promise<T>): Promise<T> => {
+      const run = queue.then(async () => {
+        if (state.resetOnNextTx) state.fence += 1;
+        state.openTx += 1;
+        try {
+          return await work({});
+        } finally {
+          state.openTx -= 1;
+        }
+      });
+      queue = run.catch(() => undefined);
+      return run;
     },
   };
   const repositories = {
@@ -143,17 +170,27 @@ function makeWorld() {
     idleExpiresAt: new Date(now + 6e4),
     absoluteExpiresAt: new Date(now + 3e5),
   } as unknown as Snap;
+  const extendCheckoutIdle = jest.fn(async (_slot: string, _lease: string, deadline: Date) => {
+    expect(state.openTx).toBe(0);
+    const cap = Math.min(deadline.getTime(), slot.absoluteExpiresAt!.getTime());
+    const idle = new Date(Math.max(slot.idleExpiresAt!.getTime(), cap));
+    Object.assign(slot, { idleExpiresAt: idle });
+    return idle;
+  });
   const slotRepository = {
     recordLeaseActivity: async () => slot,
     listSlotsByStatus: async () => [slot],
+    extendCheckoutIdle,
   };
+  const connection = {};
   rtMod.setActiveDemoSandboxRuntime({
     slotRepository,
     repositories,
+    connections: { get: () => connection },
     jwtSecret: SEC,
     leasePolicy: { idleTimeoutMs: 6e4, maxLifetimeMs: 3e5 },
   } as unknown as rtMod.DemoSandboxRuntimeHandle);
-  return { orders, payments, state, orderRepo, productRepo, uow };
+  return { orders, payments, state, orderRepo, productRepo, uow, slot, extendCheckoutIdle };
 }
 
 const creds = (userId: number, role = Role.USER) => {
@@ -180,6 +217,7 @@ const post = (path: string, body: object, key?: string, who = buyer) => {
 const card = (outcome?: string) => ({ delivery: 'pickup', method: 'card', outcome });
 
 afterEach(() => {
+  jest.useRealTimers();
   rtMod.setActiveDemoSandboxRuntime(null);
   setDemoCheckoutProvider(disabledDemoCheckoutProvider);
 });
@@ -378,6 +416,8 @@ describe('/api/demo checkout', () => {
       attempt: 1,
       amount: 5000,
       currency: 'ARS',
+      startsAt: expect.any(String),
+      expiresAt: expect.any(String),
     });
 
     const event = {
@@ -413,7 +453,9 @@ describe('/api/demo checkout', () => {
 
   it('rejects a simulator outcome for mercadopago on checkout and retry, replays included', async () => {
     const world = makeWorld();
-    const createCheckout = jest.fn(async () => Promise.reject(new Error('down')));
+    const createCheckout = jest.fn(async () =>
+      Promise.reject(new DemoCheckoutProviderRejection('no')),
+    );
     setDemoCheckoutProvider({ isEnabled: () => true, createCheckout });
     const body = { delivery: 'pickup', method: 'mercadopago' };
     const forced = { outcome: 'approved' };
@@ -432,14 +474,247 @@ describe('/api/demo checkout', () => {
     expect(createCheckout).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps the committed order retryable when the provider fails', async () => {
+  it('keeps the committed order retryable when the provider explicitly rejects', async () => {
     const world = makeWorld();
     setDemoCheckoutProvider({
       isEnabled: () => true,
-      createCheckout: async () => Promise.reject(new Error('down')),
+      createCheckout: async () => Promise.reject(new DemoCheckoutProviderRejection('no')),
     });
     const res = await post('/checkout', { delivery: 'pickup', method: 'mercadopago' }, 'k1');
     expect([res.status, res.body.status]).toEqual([201, 'rejected']);
     expect(world.orders).toHaveLength(1);
+  });
+});
+
+describe('/api/demo checkout attempt journal', () => {
+  it('journals create and retry and rejects a replayed key with a changed outcome', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('rejected'), 'k1');
+    await post('/1/payment/retry', { outcome: 'approved' }, 'r1');
+    expect(world.payments.get(1)!.attempts).toEqual([
+      expect.objectContaining({
+        attempt: 1,
+        retryKey: null,
+        requestedOutcome: 'rejected',
+        status: 'rejected',
+      }),
+      expect.objectContaining({
+        attempt: 2,
+        retryKey: 'r1',
+        requestedOutcome: 'approved',
+        status: 'approved',
+      }),
+    ]);
+    for (const body of [{}, { outcome: 'rejected' }]) {
+      const res = await post('/1/payment/retry', body, 'r1');
+      expect([res.status, res.body.code]).toEqual([409, 'IDEMPOTENCY_KEY_CONFLICT']);
+    }
+    expect((await post('/1/payment/retry', { outcome: 'approved' }, 'r1')).status).toBe(200);
+    expect(world.payments.get(1)!.attempts).toHaveLength(2);
+  });
+});
+
+describe('/api/demo hosted checkout lifecycle', () => {
+  const NOW = Date.parse('2026-12-26T12:00:00.000Z');
+  const MINUTE = 60_000;
+  const body = { delivery: 'pickup', method: 'mercadopago' };
+  const iso = (offset: number) => new Date(NOW + offset).toISOString();
+
+  // Only the clock is faked, so HTTP keeps running on real timers.
+  function setup(lifetime = 45 * MINUTE) {
+    jest.useFakeTimers({
+      now: NOW,
+      doNotFake: [
+        'nextTick',
+        'setImmediate',
+        'clearImmediate',
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+        'queueMicrotask',
+        'hrtime',
+        'performance',
+      ],
+    });
+    const world = makeWorld();
+    Object.assign(world.slot, {
+      idleExpiresAt: new Date(NOW + 4 * MINUTE),
+      absoluteExpiresAt: new Date(NOW + lifetime),
+    });
+    const createCheckout = jest.fn<
+      ReturnType<DemoCheckoutProviderPort['createCheckout']>,
+      Parameters<DemoCheckoutProviderPort['createCheckout']>
+    >(async (input) => {
+      expect(world.state.openTx).toBe(0);
+      return {
+        reference: `pref-${input.attempt}`,
+        redirectUrl: `https://sandbox.example/${input.attempt}`,
+      };
+    });
+    setDemoCheckoutProvider({ isEnabled: () => true, createCheckout });
+    const journal = () => world.payments.get(1)!.attempts!;
+    return { world, createCheckout, journal };
+  }
+  const gate = () => {
+    let open!: () => void;
+    const closed = new Promise<void>((resolve) => (open = resolve));
+    return { open, closed };
+  };
+  const preference = { reference: 'pref-1', redirectUrl: 'https://sandbox.example/1' };
+  const settlement = {
+    slotId: 'slot-1',
+    leaseId: 'lease-1',
+    orderId: 1,
+    attempt: 1,
+    status: 'rejected' as const,
+    amount: 5000,
+    currency: 'ARS',
+  };
+
+  it('opens one ten minute window and persists it with the preference', async () => {
+    const { world, createCheckout, journal } = setup();
+    await post('/checkout', body, 'k1');
+    expect(world.extendCheckoutIdle).toHaveBeenCalledWith(
+      'slot-1',
+      'lease-1',
+      new Date(NOW + 10 * MINUTE),
+    );
+    const window = { startsAt: iso(0), expiresAt: iso(10 * MINUTE) };
+    expect(createCheckout).toHaveBeenCalledWith(expect.objectContaining(window));
+    expect(journal()).toEqual([
+      expect.objectContaining({
+        preferenceStartsAt: window.startsAt,
+        preferenceExpiresAt: window.expiresAt,
+        preferenceId: 'pref-1',
+        redirectUrl: 'https://sandbox.example/1',
+        claimToken: null,
+        claimExpiresAt: null,
+      }),
+    ]);
+  });
+
+  it('never passes the absolute lifetime of the lease', async () => {
+    const { createCheckout } = setup(5 * MINUTE);
+    await post('/checkout', body, 'k1');
+    expect(createCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ expiresAt: iso(5 * MINUTE) }),
+    );
+  });
+
+  it('does not renew the grace for later attempts, which use the remaining idle', async () => {
+    const { world, createCheckout, journal } = setup();
+    await post('/checkout', body, 'k1');
+    await settleDemoCheckoutPayment({ ...settlement, reference: 'pay-1' });
+    expect(journal()[0]).toMatchObject({ status: 'rejected', paymentId: 'pay-1' });
+
+    jest.setSystemTime(NOW + 11 * MINUTE);
+    Object.assign(world.slot, { idleExpiresAt: new Date(NOW + 15 * MINUTE) });
+    await post('/1/payment/retry', {}, 'r1');
+    expect(world.extendCheckoutIdle).toHaveBeenLastCalledWith(
+      'slot-1',
+      'lease-1',
+      new Date(NOW + 10 * MINUTE),
+    );
+    expect(createCheckout).toHaveBeenLastCalledWith(
+      expect.objectContaining({ startsAt: iso(11 * MINUTE), expiresAt: iso(15 * MINUTE) }),
+    );
+    expect(journal()).toEqual([
+      expect.objectContaining({ preferenceExpiresAt: iso(10 * MINUTE), preferenceId: 'pref-1' }),
+      expect.objectContaining({ retryKey: 'r1', preferenceId: 'pref-2' }),
+    ]);
+  });
+
+  it('issues one preference for concurrent replays without locking during I/O', async () => {
+    const { createCheckout, journal } = setup();
+    const started = gate();
+    const release = gate();
+    createCheckout.mockImplementationOnce(async () => {
+      started.open();
+      await release.closed;
+      return preference;
+    });
+    const first = post('/checkout', body, 'k1').then((res) => res);
+    await started.closed;
+    expect(journal()[0]).toMatchObject({
+      claimToken: expect.any(String),
+      claimExpiresAt: iso(30_000),
+    });
+    const loser = await post('/checkout', body, 'k1');
+    expect([loser.status, loser.body.status, loser.body.redirectUrl]).toEqual([
+      201,
+      'pending',
+      undefined,
+    ]);
+    release.open();
+    expect((await first).body.redirectUrl).toBe(preference.redirectUrl);
+    expect(createCheckout).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a replay take over only once a claim that never submitted lapses', async () => {
+    const { world, createCheckout } = setup();
+    world.extendCheckoutIdle.mockRejectedValueOnce(new Error('control db down'));
+    expect((await post('/checkout', body, 'k1')).status).toBe(500);
+    jest.setSystemTime(NOW + 29_999);
+    await post('/checkout', body, 'k1');
+    expect(createCheckout).not.toHaveBeenCalled();
+    jest.setSystemTime(NOW + 30_000);
+    const res = await post('/checkout', body, 'k1');
+    expect(res.body.redirectUrl).toBe(preference.redirectUrl);
+    // The grace reserved by the first claim is reused, not granted again.
+    expect(createCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ expiresAt: iso(10 * MINUTE) }),
+    );
+  });
+
+  it('never submits again after an ambiguous provider failure', async () => {
+    const { createCheckout, journal } = setup();
+    createCheckout.mockRejectedValueOnce(new Error('timeout'));
+    const res = await post('/checkout', body, 'k1');
+    expect([res.status, res.body.status]).toEqual([201, 'pending']);
+    jest.setSystemTime(NOW + MINUTE);
+    expect((await post('/checkout', body, 'k1')).body.status).toBe('pending');
+    expect(createCheckout).toHaveBeenCalledTimes(1);
+    expect((await post('/1/payment/retry', {}, 'r1')).body.code).toBe('PAYMENT_NOT_RETRYABLE');
+    expect(journal()[0]).toMatchObject({
+      status: 'pending',
+      preferenceId: null,
+      preferenceExpiresAt: iso(10 * MINUTE),
+      claimToken: expect.any(String),
+    });
+  });
+
+  it('stops serving the URL at expiry without issuing another preference', async () => {
+    const { world, createCheckout } = setup();
+    await post('/checkout', body, 'k1');
+    Object.assign(world.slot, { idleExpiresAt: new Date(NOW + 20 * MINUTE) });
+    jest.setSystemTime(NOW + 10 * MINUTE - 1);
+    expect((await get('/1/payment')).body.redirectUrl).toBe(preference.redirectUrl);
+    jest.setSystemTime(NOW + 10 * MINUTE);
+    expect((await get('/1/payment')).body.redirectUrl).toBeUndefined();
+    expect((await post('/checkout', body, 'k1')).body.redirectUrl).toBeUndefined();
+    expect(createCheckout).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves nothing from the provider when the slot is reset meanwhile', async () => {
+    const { world, createCheckout, journal } = setup();
+    createCheckout.mockImplementationOnce(async () => {
+      world.state.fence += 1;
+      return preference;
+    });
+    const res = await post('/checkout', body, 'k1');
+    expect([res.status, res.body.code]).toEqual([409, 'SANDBOX_RESET']);
+    expect(journal()[0]).toMatchObject({ preferenceId: null, redirectUrl: null });
+  });
+
+  it('keeps a result settled during the provider call and drops the late URL', async () => {
+    const { world, createCheckout } = setup();
+    createCheckout.mockImplementationOnce(async () => {
+      await settleDemoCheckoutPayment(settlement);
+      return preference;
+    });
+    const res = await post('/checkout', body, 'k1');
+    expect([res.body.status, res.body.redirectUrl]).toEqual(['rejected', undefined]);
+    expect(world.payments.get(1)!.redirectUrl).toBeNull();
   });
 });

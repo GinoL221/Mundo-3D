@@ -1,4 +1,7 @@
-import type { DemoCheckoutProviderPort } from '../../domain/ports/DemoCheckoutPorts';
+import {
+  DemoCheckoutProviderRejection,
+  type DemoCheckoutProviderPort,
+} from '../../domain/ports/DemoCheckoutPorts';
 import type { DemoMercadoPagoConfig } from './mercadoPagoConfig';
 import { encodeReference } from './mercadoPagoReference';
 import { createSellerVerification } from './mercadoPagoSeller';
@@ -6,6 +9,8 @@ import { createSellerVerification } from './mercadoPagoSeller';
 const API = 'https://api.mercadopago.com';
 const IDENTITY_URL = 'https://api.mercadolibre.com/users/me';
 const TIMEOUT_MS = 8000;
+// Client errors that may follow, or race with, an accepted request.
+const AMBIGUOUS_STATUSES = new Set([408, 409, 425, 429]);
 
 export interface MercadoPagoPayment {
   id?: unknown;
@@ -36,7 +41,12 @@ async function call<T>(
     },
   }).catch(failed);
   if (!response.ok) {
-    throw new Error(`Mercado Pago request failed with status ${response.status}`);
+    const { status } = response;
+    const message = `Mercado Pago request failed with status ${status}`;
+    if (status >= 400 && status < 500 && !AMBIGUOUS_STATUSES.has(status)) {
+      throw new DemoCheckoutProviderRejection(message);
+    }
+    throw new Error(message);
   }
   return (await response.json().catch(failed)) as T;
 }
@@ -52,6 +62,9 @@ function safeRedirect(value: unknown): string {
   }
   throw new Error('Mercado Pago returned an unexpected redirect');
 }
+
+// Mercado Pago documents these dates with a numeric offset rather than `Z`.
+const offsetDate = (iso: string): string => iso.replace(/Z$/, '+00:00');
 
 export function fetchMercadoPagoPayment(
   config: DemoMercadoPagoConfig,
@@ -73,7 +86,9 @@ export function createDemoMercadoPagoProvider(
     isEnabled: () => seller.isVerified(),
     verify: () => seller.verify(),
     async createCheckout(input) {
-      if (!(await seller.verify())) throw new Error('Mercado Pago test seller is not verified');
+      if (!(await seller.verify())) {
+        throw new DemoCheckoutProviderRejection('Mercado Pago test seller is not verified');
+      }
       const reference = encodeReference(config.secret, input);
       const back = `${config.returnOrigin}/order?id=${input.orderId}`;
       const preference = await call<{ id?: unknown; init_point?: unknown }>(
@@ -95,6 +110,9 @@ export function createDemoMercadoPagoProvider(
             notification_url: `${config.notificationUrl}?source_news=webhooks`,
             back_urls: { success: back, pending: back, failure: back },
             auto_return: 'approved',
+            expires: true,
+            expiration_date_from: offsetDate(input.startsAt),
+            expiration_date_to: offsetDate(input.expiresAt),
           }),
         },
       );
