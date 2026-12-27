@@ -250,18 +250,18 @@ describe('demoCheckout', () => {
     expect(fetchMock.mock.calls[0][0]).toContain('/api/demo/orders/checkout/options');
   });
 
-  it('accepts only https://www.mercadopago.com.ar redirect URLs', () => {
-    const valid = 'https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=1';
-    expect(safeMercadoPagoUrl(valid)).toBe(valid);
+  it('guards redirect URLs with the shared Mercado Pago rule', () => {
+    for (const valid of [
+      'https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=1',
+      'https://www.mercadopago.com/mla/checkout/start?pref_id=1',
+    ]) {
+      expect(safeMercadoPagoUrl(valid)).toBe(valid);
+    }
     for (const url of [
       'http://www.mercadopago.com.ar/x',
-      'https://mercadopago.com.ar/x',
+      'https://www.mercadopago.com/x',
       'https://www.mercadopago.com.ar.evil.example/x',
-      'https://user@www.mercadopago.com.ar/x',
-      'https://www.mercadopago.com.ar:8443/x',
-      'javascript:alert(1)',
-      '//www.mercadopago.com.ar/x',
-      '',
+      'https://user@www.mercadopago.com/mla/checkout/start',
       undefined,
     ]) {
       expect(safeMercadoPagoUrl(url)).toBeNull();

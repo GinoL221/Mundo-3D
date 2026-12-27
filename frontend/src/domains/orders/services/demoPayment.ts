@@ -1,6 +1,9 @@
 // Payment of a demo order. It has its own state, apart from the order's.
 import { API_URL, authFetch, readApiErrorMessage } from '../../../config';
+import { safeMercadoPagoUrl } from '../../../lib/http/demoPaymentRedirect';
 import type { AmountFormatter } from './orderPresenter';
+
+export { safeMercadoPagoUrl };
 
 export type DemoPaymentStatus = 'approved' | 'pending' | 'rejected' | 'cancelled';
 export type DemoRetryOutcome = 'approved' | 'pending' | 'rejected';
@@ -63,22 +66,6 @@ const memoryAttempts = new Map<number, DemoRetryAttempt>();
 
 const paymentUrl = (orderId: number): string => `${API_URL}/api/demo/orders/${orderId}/payment`;
 const storageKey = (orderId: number): string => `m3d_demo_payment_retry_${orderId}`;
-
-/** The redirect URL when it points to Mercado Pago over HTTPS, otherwise null. */
-export function safeMercadoPagoUrl(value: string | undefined): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    const trusted =
-      url.protocol === 'https:' &&
-      url.host === 'www.mercadopago.com.ar' &&
-      url.username === '' &&
-      url.password === '';
-    return trusted ? url.href : null;
-  } catch {
-    return null;
-  }
-}
 
 function isPayment(value: unknown): value is DemoPayment {
   if (typeof value !== 'object' || value === null) return false;

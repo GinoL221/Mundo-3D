@@ -1,4 +1,5 @@
 import { API_URL, authFetch, readApiErrorMessage } from '../../../config';
+import { safeMercadoPagoUrl } from '../../../lib/http/demoPaymentRedirect';
 import { cartItems, persistCart } from './cartState';
 import { hydrateFromServer } from './cartHydration';
 import { confirmCartSync, discardPendingSync } from './cartSync';
@@ -38,6 +39,8 @@ export type DemoCheckoutResult =
   // `unresolved`: the order may exist, so only the same request may be retried.
   | { ok: false; unresolved: boolean; message: string };
 
+export { safeMercadoPagoUrl };
+
 const SHIPPING_COST = 3500;
 const CHECKOUT_PATH = '/api/demo/orders/checkout';
 const CHOICES_STORAGE_KEY = 'm3d_demo_checkout_choices';
@@ -61,22 +64,6 @@ export function demoShippingCost(delivery: DemoDelivery): number {
 /** Whether the simulator decides the result of this payment method. */
 export function hasSimulatedOutcome(method: DemoMethod): boolean {
   return method === 'card';
-}
-
-/** The redirect URL when it points to Mercado Pago over HTTPS, otherwise null. */
-export function safeMercadoPagoUrl(value: string | undefined): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    const trusted =
-      url.protocol === 'https:' &&
-      url.host === 'www.mercadopago.com.ar' &&
-      url.username === '' &&
-      url.password === '';
-    return trusted ? url.href : null;
-  } catch {
-    return null;
-  }
 }
 
 export async function fetchDemoCheckoutOptions(): Promise<{ mercadoPago: boolean }> {

@@ -98,6 +98,10 @@ describe('demo payment service', () => {
     const url = 'https://www.mercadopago.com.ar/checkout';
     const pending = { ...REJECTED, status: 'pending', method: 'mercadopago' } as const;
     expect(presentDemoPayment({ ...pending, redirectUrl: url }, String).gatewayUrl).toBe(url);
+    const global = 'https://www.mercadopago.com/mla/checkout/start?pref_id=1';
+    expect(presentDemoPayment({ ...pending, redirectUrl: global }, String).gatewayUrl).toBe(global);
+    const outside = 'https://www.mercadopago.com/x';
+    expect(presentDemoPayment({ ...pending, redirectUrl: outside }, String).gatewayUrl).toBeNull();
     expect(safeMercadoPagoUrl('https://www.mercadopago.com.ar.evil.invalid/x')).toBeNull();
     expect(safeMercadoPagoUrl('http://www.mercadopago.com.ar/x')).toBeNull();
     expect(safeMercadoPagoUrl('https://user@www.mercadopago.com.ar/x')).toBeNull();
