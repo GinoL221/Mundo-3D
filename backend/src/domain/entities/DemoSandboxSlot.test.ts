@@ -42,6 +42,82 @@ describe('DemoSandboxSlot', () => {
     });
   });
 
+  it.each([
+    ['keeps a later idle deadline', 5, 30, 30],
+    ['still moves an earlier idle deadline forward', 15, 30, 35],
+    ['caps a later idle deadline at the absolute one', 5, 70, 60],
+  ])('on heartbeat %s', (_case, activityAt, currentIdle, expectedIdle) => {
+    const original = DemoSandboxSlot.create('slot-a');
+    original.allocate('lease-a', origin, policy);
+    const slot = DemoSandboxSlot.restore({
+      ...original.snapshot(),
+      idleExpiresAt: at(currentIdle),
+    });
+
+    expect(slot.recordActivity('lease-a', at(activityAt), policy)).toBe(true);
+    expect(slot.snapshot()).toMatchObject({
+      lastActivityAt: at(activityAt),
+      idleExpiresAt: at(expectedIdle),
+    });
+  });
+
+  describe('extendCheckoutIdle', () => {
+    const shortPolicy = { idleTimeoutMs: 5 * MINUTE, maxLifetimeMs: 45 * MINUTE };
+    const leased = (idle = 5) => {
+      const slot = DemoSandboxSlot.create('slot-a');
+      slot.allocate('lease-a', origin, shortPolicy);
+      return DemoSandboxSlot.restore({ ...slot.snapshot(), idleExpiresAt: at(idle) });
+    };
+
+    it.each([
+      ['extends to the requested deadline', 5, 1, 8, 8],
+      ['caps at exactly ten minutes from now', 5, 1, 30, 11],
+      ['caps at the absolute deadline', 40, 39, 60, 45],
+      ['never shortens the current idle deadline', 20, 1, 8, 20],
+      ['keeps the current idle deadline once the stored one is past', 5, 4, 3, 5],
+    ])('%s', (_case, idle, now, deadline, expected) => {
+      const slot = leased(idle);
+      const before = slot.snapshot();
+
+      expect(slot.extendCheckoutIdle('lease-a', at(deadline), at(now))).toEqual(at(expected));
+      expect(slot.snapshot()).toEqual({ ...before, idleExpiresAt: at(expected) });
+    });
+
+    it('does not accumulate time when the stored deadline is replayed', () => {
+      const slot = leased();
+
+      expect(slot.extendCheckoutIdle('lease-a', at(11), at(1))).toEqual(at(11));
+      expect(slot.extendCheckoutIdle('lease-a', at(11), at(10))).toEqual(at(11));
+    });
+
+    it.each([
+      ['another lease', 'lease-b', 5, 1],
+      ['the idle boundary', 'lease-a', 5, 5],
+      ['the absolute boundary', 'lease-a', 50, 45],
+    ])('rejects %s without changing the slot', (_case, leaseId, idle, now) => {
+      const slot = leased(idle);
+      const before = slot.snapshot();
+
+      expect(slot.extendCheckoutIdle(leaseId, at(60), at(now))).toBeNull();
+      expect(slot.snapshot()).toEqual(before);
+    });
+
+    it('rejects a lease that is no longer leased', () => {
+      const slot = leased();
+      slot.release('lease-a');
+
+      expect(slot.extendCheckoutIdle('lease-a', at(8), at(1))).toBeNull();
+      expect(slot.snapshot()).toMatchObject({ status: 'draining', idleExpiresAt: at(5) });
+    });
+
+    it('rejects invalid dates', () => {
+      const invalid = new Date(Number.NaN);
+
+      expect(() => leased().extendCheckoutIdle('lease-a', invalid, at(1))).toThrow('valid dates');
+      expect(() => leased().extendCheckoutIdle('lease-a', at(8), invalid)).toThrow('valid dates');
+    });
+  });
+
   it('does not move activity or idle expiry backwards when activity arrives out of order', () => {
     const slot = DemoSandboxSlot.create('slot-a');
     slot.allocate('lease-a', origin, policy);

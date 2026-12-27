@@ -6,6 +6,7 @@ import {
   DemoSandboxSlotStatus,
 } from '../../domain/entities/DemoSandboxSlot';
 import {
+  DemoSandboxCheckoutIdlePort,
   DemoSandboxLeaseReleasePort,
   DemoSandboxQuarantineRequeuePort,
   DemoSandboxSlotQueryPort,
@@ -22,7 +23,8 @@ export class SequelizeDemoSandboxSlotRepository
     DemoSandboxSlotRepositoryPort,
     DemoSandboxSlotQueryPort,
     DemoSandboxLeaseReleasePort,
-    DemoSandboxQuarantineRequeuePort
+    DemoSandboxQuarantineRequeuePort,
+    DemoSandboxCheckoutIdlePort
 {
   private readonly model: ReturnType<typeof createDemoSandboxSlotModel>;
   private configuredSlotIds: readonly string[] = [];
@@ -30,6 +32,7 @@ export class SequelizeDemoSandboxSlotRepository
   constructor(
     private readonly sequelize: Sequelize,
     model = createDemoSandboxSlotModel(sequelize),
+    private readonly clock: DemoSandboxClockPort = { now: () => new Date() },
   ) {
     this.model = model;
   }
@@ -152,6 +155,31 @@ export class SequelizeDemoSandboxSlotRepository
       const snapshot = slot.snapshot();
       await this.persist(record, snapshot, transaction);
       return snapshot;
+    });
+  }
+
+  async extendCheckoutIdle(slotId: string, leaseId: string, deadline: Date): Promise<Date | null> {
+    if (!leaseId.trim() || !this.configuredSlotIds.includes(slotId)) {
+      return null;
+    }
+    return this.sequelize.transaction(async (transaction) => {
+      const record = await this.model.findOne({
+        where: { id: slotId, leaseId, status: 'leased' },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!record) {
+        return null;
+      }
+
+      const slot = DemoSandboxSlot.restore(this.toSnapshot(record));
+      const previous = slot.snapshot().idleExpiresAt;
+      // Read the clock only once the row is locked, so a lease that expired meanwhile stays expired.
+      const idleExpiresAt = slot.extendCheckoutIdle(leaseId, deadline, this.clock.now());
+      if (idleExpiresAt && idleExpiresAt.getTime() !== previous?.getTime()) {
+        await this.persist(record, slot.snapshot(), transaction);
+      }
+      return idleExpiresAt;
     });
   }
 

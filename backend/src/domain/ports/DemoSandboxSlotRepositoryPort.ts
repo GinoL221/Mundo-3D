@@ -13,6 +13,15 @@ export interface DemoSandboxLeaseReleasePort {
   releaseLease(slotId: string, leaseId: string): Promise<DemoSandboxSlotSnapshot | null>;
 }
 
+export interface DemoSandboxCheckoutIdlePort {
+  /**
+   * Extends the idle deadline of the same active lease, never shortening it. `deadline` must be
+   * the stable value stored once per lease. Expiry and the ten minute cap are judged by the
+   * repository clock, read after locking the slot. Null when the lease is not active.
+   */
+  extendCheckoutIdle(slotId: string, leaseId: string, deadline: Date): Promise<Date | null>;
+}
+
 export interface DemoSandboxQuarantineRequeuePort {
   /** Sends a quarantined slot back to `draining`; null when it is no longer eligible. */
   requeueQuarantined(
