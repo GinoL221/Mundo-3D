@@ -7,6 +7,7 @@
 // outside its own folder, so no existing `../../../config` import needs to
 // change.
 export { API_URL } from './lib/http/apiBase';
+export { safeMercadoPagoUrl } from './lib/http/demoPaymentRedirect';
 export {
   BACKEND_SLEEPING_CODE,
   readBackendSleepingInfo,

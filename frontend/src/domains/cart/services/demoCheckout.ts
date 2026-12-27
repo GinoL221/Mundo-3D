@@ -1,5 +1,4 @@
-import { API_URL, authFetch, readApiErrorMessage } from '../../../config';
-import { safeMercadoPagoUrl } from '../../../lib/http/demoPaymentRedirect';
+import { API_URL, authFetch, readApiErrorMessage, safeMercadoPagoUrl } from '../../../config';
 import { cartItems, persistCart } from './cartState';
 import { hydrateFromServer } from './cartHydration';
 import { confirmCartSync, discardPendingSync } from './cartSync';

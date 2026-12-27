@@ -1,6 +1,5 @@
 // Payment of a demo order. It has its own state, apart from the order's.
-import { API_URL, authFetch, readApiErrorMessage } from '../../../config';
-import { safeMercadoPagoUrl } from '../../../lib/http/demoPaymentRedirect';
+import { API_URL, authFetch, readApiErrorMessage, safeMercadoPagoUrl } from '../../../config';
 import type { AmountFormatter } from './orderPresenter';
 
 export { safeMercadoPagoUrl };
