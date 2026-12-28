@@ -108,6 +108,7 @@ describe('authFetch', () => {
     '/api/demo/orders/checkout',
     '/api/demo/orders/41/payment/retry',
     '/api/demo/orders/41/payment/reconcile',
+    '/api/demo/orders/41/payment/qr',
   ])('does not replay %s after refresh replaces the demo identity', async (url) => {
     const { doc } = stubCookieJar('m3d_demo_csrf=old.sig');
     const unauthorized = new Response(null, { status: 401 });
@@ -124,9 +125,48 @@ describe('authFetch', () => {
     expect(fetchMock.mock.calls.filter(([target]) => target === url)).toHaveLength(1);
   });
 
-  it.each(['/api/demo/orders/41/payment/retry', '/api/demo/orders/41/payment/reconcile'])(
-    'replays %s with rotated credentials only for the confirmed buyer',
-    async (url) => {
+  it.each([
+    '/api/demo/orders/41/payment/retry',
+    '/api/demo/orders/41/payment/reconcile',
+    '/api/demo/orders/41/payment/qr',
+  ])('replays %s with rotated credentials only for the confirmed buyer', async (url) => {
+    const { doc } = stubCookieJar('m3d_demo_csrf=old.sig');
+    const session = {
+      active: true,
+      role: 'USER',
+      user: { idUser: 1, firstName: 'Buyer' },
+      lease: { absoluteExpiresAt: '2027-01-01T12:00:00.000Z' },
+    };
+    vi.stubGlobal('sessionStorage', { getItem: () => JSON.stringify(session), setItem: vi.fn() });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockImplementationOnce(() => {
+        doc.cookie = 'm3d_demo_csrf=rotated.sig';
+        return Promise.resolve(Response.json(session));
+      })
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { authFetch } = await import('./authFetch');
+    const init = url.endsWith('retry')
+      ? { method: 'POST', headers: { 'Idempotency-Key': 'original' }, body: '{}' }
+      : { method: 'POST' };
+    expect((await authFetch(url, init)).status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenNthCalledWith(3, url, {
+      ...init,
+      credentials: 'include',
+      headers: { ...init.headers, 'X-CSRF-Token': 'rotated.sig' },
+    });
+  });
+
+  it.each([
+    '/api/demo/orders/checkout',
+    '/api/demo/orders/41/payment/retry',
+    '/api/demo/orders/41/payment/reconcile',
+    '/api/demo/orders/41/payment/qr',
+  ])('guards the initial send of %s during a pending refresh', async (url) => {
+    for (const replacement of [false, true]) {
       const { doc } = stubCookieJar('m3d_demo_csrf=old.sig');
       const session = {
         active: true,
@@ -134,29 +174,55 @@ describe('authFetch', () => {
         user: { idUser: 1, firstName: 'Buyer' },
         lease: { absoluteExpiresAt: '2027-01-01T12:00:00.000Z' },
       };
-      vi.stubGlobal('sessionStorage', { getItem: () => JSON.stringify(session), setItem: vi.fn() });
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(new Response(null, { status: 401 }))
-        .mockImplementationOnce(() => {
-          doc.cookie = 'm3d_demo_csrf=rotated.sig';
-          return Promise.resolve(Response.json(session));
-        })
-        .mockResolvedValueOnce(new Response(null, { status: 200 }));
+      let stored = JSON.stringify(session);
+      vi.stubGlobal('sessionStorage', {
+        getItem: () => stored,
+        setItem: (_key: string, value: string) => {
+          stored = value;
+        },
+      });
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let ready!: () => void;
+      const decoding = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      let cartReads = 0;
+      const fetchMock = vi.fn().mockImplementation((target: string) => {
+        if (target.includes('/session/refresh')) {
+          return Promise.resolve({
+            ok: true,
+            json: async () => {
+              ready();
+              await hold;
+              return replacement
+                ? { ...session, lease: { absoluteExpiresAt: '2028-01-01T12:00:00.000Z' } }
+                : session;
+            },
+          });
+        }
+        return Promise.resolve(
+          new Response(null, {
+            status: target === '/api/demo/cart' && ++cartReads === 1 ? 401 : 200,
+          }),
+        );
+      });
       vi.stubGlobal('fetch', fetchMock);
       const { authFetch } = await import('./authFetch');
-      const init = url.endsWith('retry')
-        ? { method: 'POST', headers: { 'Idempotency-Key': 'original' }, body: '{}' }
-        : { method: 'POST' };
-      expect((await authFetch(url, init)).status).toBe(200);
-      expect(fetchMock).toHaveBeenCalledTimes(3);
-      expect(fetchMock).toHaveBeenNthCalledWith(3, url, {
-        ...init,
-        credentials: 'include',
-        headers: { ...init.headers, 'X-CSRF-Token': 'rotated.sig' },
-      });
-    },
-  );
+      const first = authFetch('/api/demo/cart');
+      await decoding;
+      const payment = authFetch(url, { method: 'POST' });
+      release();
+      expect((await payment).status).toBe(replacement ? 401 : 200);
+      await first;
+      expect(fetchMock.mock.calls.filter(([target]) => target === url)).toHaveLength(
+        replacement ? 0 : 1,
+      );
+      expect(doc.cookie).toBe('m3d_demo_csrf=old.sig');
+    }
+  });
 
   it('does not adopt another tab’s cookie while decoding a successful renewal', async () => {
     const { doc } = stubCookieJar('m3d_demo_csrf=old.sig');
