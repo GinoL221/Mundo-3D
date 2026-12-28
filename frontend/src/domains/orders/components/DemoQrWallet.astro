@@ -22,7 +22,7 @@
     datos de pago.
   </p>
 
-  <h1 data-qr="title" tabindex="-1">Cargando el pago</h1>
+  <h1 data-qr="title" tabindex="-1">Cargando el pago simulado</h1>
   <p data-qr="message" role="status" aria-atomic="true">Estamos comprobando el código.</p>
   <noscript><p>Para usar esta billetera de demostración necesitás activar JavaScript.</p></noscript>
 
@@ -45,7 +45,14 @@
     <button type="button" class="qr-wallet__button qr-wallet__button--primary" value="approved">
       Confirmar pago simulado
     </button>
-    <button type="button" class="qr-wallet__button" value="rejected">Rechazar pago</button>
+    <button type="button" class="qr-wallet__button" value="rejected">
+      Rechazar pago simulado
+    </button>
   </div>
   <button type="button" class="qr-wallet__button" data-qr="reload" hidden>Volver a intentar</button>
+
+  <p class="qr-wallet__note">
+    Este enlace es temporal y sirve para responder un solo pago. No da acceso a la cuenta, al carrito
+    ni a otros pedidos.
+  </p>
 </main>

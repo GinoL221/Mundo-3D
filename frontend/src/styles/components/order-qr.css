@@ -37,7 +37,8 @@
   fill: #000;
 }
 
-.order-qr__expiry {
+.order-qr__expiry,
+.order-qr__note {
   color: var(--sys-text-muted);
   font-size: var(--text-small);
 }

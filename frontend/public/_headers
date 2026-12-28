@@ -1,0 +1,5 @@
+# Cloudflare Pages. The simulated QR wallet must never run inside another site's frame.
+/demo-qr*
+  Content-Security-Policy: frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer

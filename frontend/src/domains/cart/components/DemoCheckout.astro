@@ -61,7 +61,7 @@
         </label>
         <label class="demo-checkout__option">
           <input type="radio" name="method" value="qr" />
-          <span>Pago con QR <small>Solo demo: sin dinero real</small></span>
+          <span>Pago con QR <small>Simulado: no se cobra dinero real</small></span>
         </label>
         <label class="demo-checkout__option" id="demo-mercadopago" hidden>
           <input type="radio" name="method" value="mercadopago" />
@@ -162,7 +162,7 @@
     transfer: 'Transferencia bancaria',
     cash: 'Efectivo al retirar',
     mercadopago: 'Mercado Pago',
-    qr: 'Pago con QR',
+    qr: 'Pago con QR (simulado)',
   };
   const STATUS_TITLES: Record<DemoPaymentStatus, string> = {
     approved: 'Pago aprobado',

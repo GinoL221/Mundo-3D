@@ -127,6 +127,8 @@ export function createOrderQr({
   let checking = false;
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  // Timers pause while a device sleeps, so the code's end is also kept as a wall-clock time.
+  let deadline = Infinity;
 
   const cancel = (): void => {
     run++;
@@ -158,6 +160,7 @@ export function createOrderQr({
   async function check(): Promise<void> {
     const id = orderId;
     if (checking || id === null || sessionLost()) return;
+    if (state.phase === 'active' && Date.now() >= deadline) return expire();
     const current = run;
     checking = true;
     const lookup = await withTimeout<DemoPaymentLookup>(fetchDemoPayment(id), { kind: 'unknown' });
@@ -224,6 +227,7 @@ export function createOrderQr({
     }
     const ttl = result.remainingMs;
     if (ttl <= 0) return expire();
+    deadline = Date.now() + ttl;
     expiryTimer = setTimeout(expire, ttl);
     set({
       phase: 'active',

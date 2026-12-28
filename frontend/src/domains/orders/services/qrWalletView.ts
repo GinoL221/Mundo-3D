@@ -7,16 +7,16 @@ import {
 } from './qrWallet';
 
 const COPY: Record<QrWalletState['phase'], [title: string, message: string]> = {
-  loading: ['Cargando el pago', 'Estamos comprobando el código.'],
-  ready: ['Revisá tu pago', 'Elegí qué querés simular. Solo se puede responder una vez.'],
+  loading: ['Cargando el pago simulado', 'Estamos comprobando el código.'],
+  ready: ['Revisá el pago simulado', 'Elegí qué querés simular. Solo se puede responder una vez.'],
   sending: ['Enviando tu respuesta', 'No cierres esta pantalla.'],
   approved: [
     'Pago simulado confirmado',
     'El pedido figura como pagado. Podés volver a la otra pantalla.',
   ],
   rejected: [
-    'Pago rechazado',
-    'Registramos el rechazo simulado. Volvé a la otra pantalla para seguir.',
+    'Pago simulado rechazado',
+    'Registramos tu respuesta. Volvé a la otra pantalla para seguir.',
   ],
   unknown: [
     'No sabemos si se registró',
@@ -68,9 +68,11 @@ export function mountQrWallet(apiUrl: string): void {
       find('order').textContent = `N.º ${orderId}`;
       const time = find<HTMLTimeElement>('expiry');
       time.dateTime = expiresAt;
-      time.textContent = new Intl.DateTimeFormat('es-AR', { timeStyle: 'short' }).format(
-        new Date(expiresAt),
-      );
+      time.textContent = new Intl.DateTimeFormat('es-AR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).format(new Date(expiresAt));
     }
     find('expiry-row').hidden = state.phase !== 'ready' && state.phase !== 'sending';
     actions.hidden = state.phase !== 'ready' && state.phase !== 'sending';

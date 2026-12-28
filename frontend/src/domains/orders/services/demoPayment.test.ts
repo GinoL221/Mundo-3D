@@ -344,7 +344,11 @@ describe('demo payment service', () => {
     expect(await retryDemoPayment(41)).toMatchObject({ ok: true });
     expect(sent(1)[1].body).toBe('{}');
     const view = presentDemoPayment({ ...rejected, status: 'pending' }, String);
-    expect(view).toMatchObject({ methodLabel: 'Pago con QR', canCheck: false, gatewayUrl: null });
+    expect(view).toMatchObject({
+      methodLabel: 'Pago con QR (simulado)',
+      canCheck: false,
+      gatewayUrl: null,
+    });
     expect(view.text).toMatch(/código QR/);
   });
 });

@@ -67,7 +67,7 @@ const METHOD_NAMES: Record<DemoPayment['method'], string> = {
   transfer: 'Transferencia bancaria',
   cash: 'Efectivo al retirar',
   mercadopago: 'Mercado Pago',
-  qr: 'Pago con QR',
+  qr: 'Pago con QR (simulado)',
 };
 
 const ADDRESS_NAMES = { centro: 'Centro', norte: 'Norte' } as const;

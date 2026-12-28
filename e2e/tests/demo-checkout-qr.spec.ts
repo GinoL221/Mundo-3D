@@ -207,7 +207,7 @@ test('pays a demo order from a session-less phone and updates the desktop order'
 
     const wallet = await phone.newPage();
     await wallet.goto((await walletLink.getAttribute('href'))!);
-    await expect(wallet.getByRole('heading', { name: 'Revisá tu pago' })).toBeVisible();
+    await expect(wallet.getByRole('heading', { name: 'Revisá el pago simulado' })).toBeVisible();
     await expect(wallet).toHaveURL(`${origin}/demo-qr`);
     await expect(wallet.locator('[data-qr="order"]')).toHaveText('N.º 102');
     await expect(wallet.locator('[data-qr="amount"]')).toHaveText(

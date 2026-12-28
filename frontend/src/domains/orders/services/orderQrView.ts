@@ -9,10 +9,11 @@ const TEXTS: Record<OrderQrState['phase'], string> = {
   loading: 'Generando el código…',
   'checking-expiry': 'Comprobando el estado del pago…',
   active:
-    'Escaneá el código con otro dispositivo. Este pedido se actualiza solo cuando confirmes el pago.',
+    'Escaneá este código de prueba con tu celular. El pedido se actualiza solo cuando respondas.',
   stalled:
     'Dejamos de consultar el pago porque falló varias veces. Tocá «Actualizar estado» o generá un código nuevo.',
-  expired: 'El código venció. Generá uno nuevo para pagar.',
+  expired:
+    'El código venció. Si ya confirmaste el pago, tocá «Actualizar estado». Si no, generá uno nuevo.',
   session: 'Tu sesión demo cambió o venció. Volvé a abrir el pedido para continuar.',
   error: '',
 };
@@ -27,9 +28,14 @@ export function mountOrderQr(options: {
   const link = document.getElementById('order-qr-link') as HTMLAnchorElement | null;
   const expiry = document.getElementById('order-qr-expiry');
   const time = expiry?.querySelector('time');
+  const note = document.getElementById('order-qr-note');
   const status = document.getElementById('order-qr-status');
   const renew = document.getElementById('order-qr-renew') as HTMLButtonElement | null;
-  const clock = new Intl.DateTimeFormat('es-AR', { hour: '2-digit', minute: '2-digit' });
+  const clock = new Intl.DateTimeFormat('es-AR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
   let drawn = '';
 
   const draw = (url: string): void => {
@@ -48,6 +54,7 @@ export function mountOrderQr(options: {
     if (code) code.hidden = !live;
     if (link) link.hidden = !live;
     if (expiry) expiry.hidden = !live;
+    if (note) note.hidden = !live;
     if (live && time) {
       time.dateTime = live.expiresAt;
       time.textContent = clock.format(new Date(live.expiresAt));

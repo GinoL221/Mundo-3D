@@ -148,6 +148,23 @@ describe('order QR', () => {
     expect(phase()).toBe('active');
   });
 
+  it.each([
+    ['on return', (qr: ReturnType<typeof create>) => (qr.visibilityChanged(), wait(0))],
+    ['on the next poll', () => wait(3_000)],
+  ])('withdraws a code that expired while the device slept: %s', async (_when, wake) => {
+    fetchMock.mockResolvedValueOnce(code()).mockResolvedValue(respond(200, PENDING));
+    const qr = create();
+    qr.show(41);
+    await wait(0);
+    expect(phase()).toBe('active');
+    // Timers stop during sleep; the wall clock does not.
+    vi.setSystemTime(Date.now() + 61_000);
+    await wake(qr);
+    expect(states.map((state) => state.phase).slice(-2)).toEqual(['checking-expiry', 'expired']);
+    expect(gets()).toBe(1);
+    expect(settled).toEqual([]);
+  });
+
   it('stops after five failed checks and resumes when the order is shown again', async () => {
     fetchMock.mockResolvedValueOnce(code(600_000));
     fetchMock.mockResolvedValue(respond(500, {}));
