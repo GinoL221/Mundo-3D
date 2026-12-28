@@ -335,4 +335,20 @@ describe('demo payment service', () => {
     expect(unsafe.text).toMatch(/no lo abrimos.*Comprobar pago/);
     expect(unsafe.gatewayUrl).toBeNull();
   });
+
+  it('reads a QR payment and retries it without choosing an outcome', async () => {
+    const rejected = { ...REJECTED, method: 'qr' } as const;
+    fetchMock.mockResolvedValueOnce(respond(200, rejected));
+    expect(await fetchDemoPayment(41)).toEqual({ kind: 'ok', payment: rejected });
+    fetchMock.mockResolvedValueOnce(respond(200, { ...rejected, status: 'pending' }));
+    expect(await retryDemoPayment(41)).toMatchObject({ ok: true });
+    expect(sent(1)[1].body).toBe('{}');
+    const view = presentDemoPayment({ ...rejected, status: 'pending' }, String);
+    expect(view).toMatchObject({
+      methodLabel: 'Pago con QR (simulado)',
+      canCheck: false,
+      gatewayUrl: null,
+    });
+    expect(view.text).toMatch(/con QR/);
+  });
 });

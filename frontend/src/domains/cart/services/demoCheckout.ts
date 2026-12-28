@@ -23,7 +23,7 @@ import { INCONCLUSIVE_STATUSES, type StockShortage } from './checkout';
 
 export type DemoDelivery = 'pickup' | 'shipping';
 export type DemoAddress = 'centro' | 'norte';
-export type DemoMethod = 'card' | 'transfer' | 'cash' | 'mercadopago';
+export type DemoMethod = 'card' | 'transfer' | 'cash' | 'mercadopago' | 'qr';
 export type DemoOutcome = 'approved' | 'pending' | 'rejected';
 export type DemoPaymentStatus = DemoOutcome | 'cancelled';
 
@@ -214,7 +214,7 @@ function isOrder(value: unknown): value is DemoCheckoutOrder {
     (order.orderId as number) > 0 &&
     ['approved', 'pending', 'rejected', 'cancelled'].includes(order.status as string) &&
     ['pickup', 'shipping'].includes(order.delivery as string) &&
-    ['card', 'transfer', 'cash', 'mercadopago'].includes(order.method as string) &&
+    ['card', 'transfer', 'cash', 'mercadopago', 'qr'].includes(order.method as string) &&
     Number.isFinite(order.shipping) &&
     Number.isFinite(order.total)
   );
@@ -347,6 +347,9 @@ export function demoResultText(order: DemoCheckoutOrder): string {
   if (order.status === 'pending' && order.method === 'cash') {
     return 'Registramos tu pedido. Pagás en efectivo cuando lo retires.';
   }
+  if (order.status === 'pending' && order.method === 'qr') {
+    return 'Registramos tu pedido. Entrá al pedido para ver el QR y completar el pago simulado.';
+  }
   if (order.status !== 'pending' || order.method !== 'mercadopago') {
     return STATUS_TEXTS[order.status];
   }
@@ -357,6 +360,11 @@ export function demoResultText(order: DemoCheckoutOrder): string {
     return 'Registramos tu pedido, pero el enlace de pago no es de Mercado Pago y no lo abrimos. Revisá el estado desde el pedido.';
   }
   return 'Registramos tu pedido, pero todavía no tenemos el enlace de pago. Entrá a Seguir mi pedido y tocá Actualizar estado: si el enlace ya está disponible, vas a poder pagar desde ahí.';
+}
+
+/** Label of the link from the result to the registered order. */
+export function demoOrderLinkText(order: DemoCheckoutOrder): string {
+  return order.status === 'pending' && order.method === 'qr' ? 'Ir a pagar' : 'Seguir mi pedido';
 }
 
 /** `POST /api/demo/orders/checkout`, with the same retry rules as `checkout()`. */

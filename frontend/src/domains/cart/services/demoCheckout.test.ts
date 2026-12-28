@@ -5,11 +5,14 @@ import * as cartSync from './cartSync';
 import { clearCheckoutAttempt } from './checkoutAttempt';
 import {
   demoCheckout,
+  demoOrderLinkText,
+  demoResultText,
   demoShippingCost,
   fetchDemoCheckoutOptions,
   getUnresolvedDemoChoices,
   safeMercadoPagoUrl,
   type DemoCheckoutChoices,
+  type DemoCheckoutOrder,
 } from './demoCheckout';
 
 function storageMock() {
@@ -33,7 +36,7 @@ const CHOICES: DemoCheckoutChoices = {
   method: 'card',
   outcome: 'rejected',
 };
-const ORDER = {
+const ORDER: DemoCheckoutOrder = {
   orderId: 101,
   status: 'rejected',
   delivery: 'shipping',
@@ -234,6 +237,35 @@ describe('demoCheckout', () => {
     expect(hydrate).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(getUnresolvedDemoChoices()).toBeNull();
+  });
+
+  it('registers a QR order without outcome or redirect, replaying and clearing once', async () => {
+    const order = { ...ORDER, status: 'pending' as const, method: 'qr' as const };
+    fetchMock.mockRejectedValueOnce(new Error('down'));
+    fetchMock.mockResolvedValueOnce(jsonResponse(201, order));
+    const choices: DemoCheckoutChoices = { delivery: 'pickup', method: 'qr', outcome: 'approved' };
+    const set = vi.spyOn(cartItems, 'set');
+
+    expect(await demoCheckout(choices)).toMatchObject({ ok: false, unresolved: true });
+    expect(cartItems.get()).toEqual(CART);
+    expect(await demoCheckout(CHOICES)).toEqual({ ok: true, order });
+
+    const [first, second] = fetchMock.mock.calls.map((call) => call[1]);
+    expect(JSON.parse(first.body)).toEqual({ delivery: 'pickup', method: 'qr', items: ITEMS });
+    expect(second.body).toBe(first.body);
+    expect(second.headers['Idempotency-Key']).toBe(first.headers['Idempotency-Key']);
+    expect(set.mock.calls).toEqual([[[]]]);
+    expect(demoResultText(order)).toContain('ver el QR');
+    expect(demoOrderLinkText(order)).toBe('Ir a pagar');
+  });
+
+  it('offers the QR only while its payment is pending', () => {
+    const order = { ...ORDER, method: 'qr' as const };
+    for (const status of ['approved', 'rejected', 'cancelled'] as const) {
+      expect(demoResultText({ ...order, status })).not.toContain('QR');
+      expect(demoOrderLinkText({ ...order, status })).toBe('Seguir mi pedido');
+    }
+    expect(demoOrderLinkText({ ...ORDER, status: 'pending' })).toBe('Seguir mi pedido');
   });
 
   it('charges the fixed shipping only when shipping', () => {

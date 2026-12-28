@@ -1,0 +1,94 @@
+/* ============================================================
+   components/order-qr.css — QR code of a pending demo payment
+   ============================================================ */
+
+.order-qr {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  text-align: center;
+}
+
+.order-qr[hidden],
+.order-qr [hidden] {
+  display: none;
+}
+
+.order-qr p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.order-qr__other {
+  display: grid;
+  justify-items: center;
+  inline-size: 100%;
+}
+
+.order-qr__other summary {
+  min-block-size: 44px;
+  align-content: center;
+  color: var(--link-text);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.order-qr__other summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Scanners need dark modules on white in both themes. */
+.order-qr__code {
+  inline-size: min(100%, 17rem);
+  margin-inline: auto;
+  aspect-ratio: 1;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-plate);
+  overflow: hidden;
+  background: #fff;
+}
+
+.order-qr__code svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  fill: #000;
+}
+
+.order-qr__expiry,
+.order-qr__note {
+  color: var(--sys-text-muted);
+  font-size: var(--text-small);
+}
+
+.order-qr a.ui-btn {
+  inline-size: 100%;
+}
+
+/* On larger screens the code leads and this link follows the note, just before the button. */
+.order-qr a:not(.ui-btn) {
+  order: 1;
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  color: var(--link-text);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.order-qr a:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.order-qr button {
+  order: 1;
+}
+
+.order-qr button[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.6;
+}

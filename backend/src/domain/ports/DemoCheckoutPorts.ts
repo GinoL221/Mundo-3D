@@ -5,9 +5,14 @@ import type { TransactionContext } from './UnitOfWorkPort';
 
 export type DemoCheckoutDelivery = 'pickup' | 'shipping';
 export type DemoCheckoutAddress = 'centro' | 'norte';
-export type DemoCheckoutMethod = 'card' | 'transfer' | 'cash' | 'mercadopago';
+export type DemoCheckoutMethod = 'card' | 'transfer' | 'cash' | 'mercadopago' | 'qr';
 export type DemoCheckoutOutcome = 'approved' | 'pending' | 'rejected';
 export type DemoCheckoutStatus = DemoCheckoutOutcome | 'cancelled';
+
+/** Resolved outside the buyer's request: always starts pending and takes no simulator outcome. */
+export function isExternallySettled(method: DemoCheckoutMethod): boolean {
+  return method === 'mercadopago' || method === 'qr';
+}
 
 /** Journal bound: the initial attempt plus 20 retries. */
 export const DEMO_CHECKOUT_MAX_ATTEMPTS = 21;

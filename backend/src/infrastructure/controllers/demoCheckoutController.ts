@@ -11,7 +11,11 @@ import {
 import { EmptyCartException } from '../../domain/exceptions/EmptyCartException';
 import { IllegalOrderTransitionException } from '../../domain/exceptions/IllegalOrderTransitionException';
 import { InsufficientStockException } from '../../domain/exceptions/InsufficientStockException';
-import type { DemoCheckoutFenceSnapshot } from '../../domain/ports/DemoCheckoutPorts';
+import {
+  isExternallySettled,
+  type DemoCheckoutFenceSnapshot,
+  type DemoCheckoutMethod,
+} from '../../domain/ports/DemoCheckoutPorts';
 import { createDemoCheckout } from '../demoCheckout/composition';
 import { getDemoCheckoutProvider } from '../demoCheckout/provider';
 import { isLeaseActive } from '../demoCheckout/settle';
@@ -20,7 +24,7 @@ import { validateActiveSandboxLease } from '../middlewares/demoSandboxSession';
 
 const DELIVERIES = ['pickup', 'shipping'];
 const ADDRESSES = ['centro', 'norte'];
-const METHODS = ['card', 'transfer', 'cash', 'mercadopago'];
+const METHODS = ['card', 'transfer', 'cash', 'mercadopago', 'qr'];
 const OUTCOMES = ['approved', 'pending', 'rejected'];
 const MAX_KEY_LENGTH = 64;
 
@@ -60,7 +64,8 @@ function parseCheckout(body: unknown): DemoCheckoutInput | null {
     oneOf(METHODS, method) &&
     (delivery === 'shipping' ? oneOf(ADDRESSES, address) : address === undefined) &&
     !(method === 'cash' && delivery !== 'pickup') &&
-    (outcome === undefined || (method !== 'mercadopago' && oneOf(OUTCOMES, outcome))) &&
+    (outcome === undefined ||
+      (!isExternallySettled(method as DemoCheckoutMethod) && oneOf(OUTCOMES, outcome))) &&
     (items === undefined || (Array.isArray(items) && items.every(isItem)));
   return valid ? ({ delivery, address, method, outcome, items } as DemoCheckoutInput) : null;
 }
@@ -189,7 +194,7 @@ export const demoCheckoutController = {
     // The method never changes, so reading it before the retry transaction is safe.
     if (outcome !== undefined) {
       const { method } = await useCase.get(req.user!.userId, orderId);
-      if (method === 'mercadopago') {
+      if (isExternallySettled(method)) {
         return invalid(res, 'El resultado solicitado no es válido', 'INVALID_CHECKOUT');
       }
     }

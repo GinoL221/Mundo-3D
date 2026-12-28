@@ -5,6 +5,7 @@ import {
   effectiveStatus,
   findAttempt,
   hasEarlierPending,
+  isExternallySettled,
   isStalePending,
   markOrderPaid,
   newAttempt,
@@ -78,18 +79,18 @@ function initialStatus(
   method: DemoCheckoutMethod,
   outcome?: DemoCheckoutOutcome,
 ): DemoCheckoutOutcome {
-  if (method === 'mercadopago') return 'pending';
+  if (isExternallySettled(method)) return 'pending';
   return outcome ?? (method === 'card' ? 'approved' : 'pending');
 }
 
 // The initial outcome is not stored: simulated statuses only change through a retry,
-// which requires a rejected payment. Hosted checkouts always start pending.
+// which requires a rejected payment. Externally settled methods have no outcome to compare.
 function initialRequestMatches(input: DemoCheckoutInput, payment: DemoCheckoutPayment): boolean {
   return (
     input.delivery === payment.delivery &&
     (input.address ?? null) === payment.address &&
     input.method === payment.method &&
-    (payment.method === 'mercadopago' ||
+    (isExternallySettled(payment.method) ||
       initialStatus(input.method, input.outcome) ===
         (payment.attempt === 1 ? payment.status : 'rejected'))
   );

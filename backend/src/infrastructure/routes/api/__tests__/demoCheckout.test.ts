@@ -227,6 +227,11 @@ const post = (path: string, body: object, key?: string, who = buyer) => {
   return (key ? r.set('Idempotency-Key', key) : r).send(body);
 };
 const card = (outcome?: string) => ({ delivery: 'pickup', method: 'card', outcome });
+const issueQr = (who = buyer) =>
+  request(app)
+    .post(`${BASE}/1/payment/qr`)
+    .set('Cookie', who.cookies)
+    .set('x-csrf-token', who.csrf);
 
 afterEach(() => {
   jest.useRealTimers();
@@ -235,6 +240,158 @@ afterEach(() => {
 });
 
 describe('/api/demo checkout', () => {
+  it('issues a buyer-only QR and previews anonymously without exposing the lease', async () => {
+    const world = makeWorld();
+    await post('/checkout', { delivery: 'pickup', method: 'qr' }, 'qr-checkout');
+    expect((await issueQr(creds(9))).status).toBe(404);
+    expect((await issueQr(creds(2, Role.ADMIN))).status).toBe(403);
+    expect((await issueQr({ ...buyer, csrf: 'bad' })).status).toBe(403);
+    expect((await post('/1/payment/qr', {})).status).toBe(400);
+    const issued = await issueQr();
+    expect(issued.status).toBe(200);
+    expect(issued.headers['cache-control']).toContain('no-store');
+    expect(issued.body.token).toMatch(/^[A-Za-z0-9_-]{1,512}$/);
+    expect(new Date(issued.body.serverNow).toISOString()).toBe(issued.body.serverNow);
+    const preview = await request(app)
+      .post('/api/demo/qr/preview')
+      .send({ token: issued.body.token });
+    expect(preview.status).toBe(200);
+    expect(preview.headers['cache-control']).toContain('no-store');
+    expect(preview.body).toEqual({
+      orderId: 1,
+      amount: '5000.00',
+      expiresAt: issued.body.expiresAt,
+      serverNow: expect.any(String),
+    });
+    expect(new Date(preview.body.serverNow).toISOString()).toBe(preview.body.serverNow);
+    expect(world.extendCheckoutIdle).not.toHaveBeenCalled();
+    expect(
+      (await request(app).post('/api/demo/qr/preview').send({ token: 'invalid' })).status,
+    ).toBe(400);
+  });
+
+  it('marks disabled QR responses no-store', async () => {
+    rtMod.setActiveDemoSandboxRuntime(null);
+    const response = await request(app).post('/api/demo/qr/preview').send({ token: 'invalid' });
+    expect(response.status).toBe(404);
+    expect(response.headers['cache-control']).toContain('no-store');
+  });
+
+  it('rate limits QR requests before settlement can mutate the order', async () => {
+    const world = makeWorld();
+    await post('/checkout', { delivery: 'pickup', method: 'qr' }, 'qr-limit');
+    const limited = express().use(express.json(), cookieParser());
+    limited.use('/api/demo', createDemoRouter()).use(errorHandler);
+    const issued = await request(limited)
+      .post('/api/demo/orders/1/payment/qr')
+      .set('Cookie', buyer.cookies)
+      .set('x-csrf-token', buyer.csrf);
+    expect(issued.status).toBe(200);
+    for (let i = 0; i < 59; i++) {
+      expect(
+        (await request(limited).post('/api/demo/qr/preview').send({ token: 'invalid' })).status,
+      ).toBe(400);
+    }
+    const rejected = await request(limited)
+      .post('/api/demo/qr/resolve')
+      .send({ token: issued.body.token, outcome: 'approved' });
+    expect(rejected.status).toBe(429);
+    expect(rejected.headers['cache-control']).toContain('no-store');
+    expect(world.payments.get(1)!.status).toBe('pending');
+    expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
+  });
+
+  it('settles only one decision across codes and invalidates codes on retry', async () => {
+    const world = makeWorld();
+    await post('/checkout', { delivery: 'pickup', method: 'qr' }, 'qr-race');
+    const first = (await issueQr()).body.token;
+    const second = (await issueQr()).body.token;
+    const resolve = (token: string, outcome: string) =>
+      request(app).post('/api/demo/qr/resolve').send({ token, outcome });
+    const results = await Promise.all([resolve(first, 'rejected'), resolve(second, 'approved')]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(world.payments.get(1)!.status).toBe(results.find((r) => r.status === 200)!.body.status);
+    expect((await resolve(first, 'approved')).status).toBe(409);
+    if (world.payments.get(1)!.status === 'rejected') {
+      expect((await post('/1/payment/retry', {}, 'qr-retry')).status).toBe(200);
+      expect((await resolve(first, 'approved')).status).toBe(409);
+    }
+    expect(world.extendCheckoutIdle).not.toHaveBeenCalled();
+  });
+
+  it('rejects replay and old codes after retry, while a new code can approve', async () => {
+    const world = makeWorld();
+    await post('/checkout', { delivery: 'pickup', method: 'qr' }, 'qr-retry-flow');
+    const old = (await issueQr()).body.token;
+    const resolve = (token: string, outcome: string) =>
+      request(app).post('/api/demo/qr/resolve').send({ token, outcome });
+    expect((await resolve(old, 'rejected')).body).toEqual({ status: 'rejected' });
+    expect((await resolve(old, 'rejected')).status).toBe(409);
+    expect((await post('/1/payment/retry', {}, 'qr-next')).status).toBe(200);
+    expect((await resolve(old, 'approved')).status).toBe(409);
+    const next = (await issueQr()).body.token;
+    expect((await resolve(next, 'approved')).body).toEqual({ status: 'approved' });
+    expect(world.orders[0]!.status).toBe(OrderStatus.PAID);
+    expect((await resolve(next, 'approved')).status).toBe(409);
+    expect((await issueQr()).status).toBe(409);
+  });
+
+  it('does not settle a manually cancelled or paid order', async () => {
+    const world = makeWorld();
+    await post('/checkout', { delivery: 'pickup', method: 'qr' }, 'qr-cancel');
+    const token = (await issueQr()).body.token;
+    await world.orderRepo.transitionStatus(1, OrderStatus.AWAITING_PAYMENT, OrderStatus.CANCELLED);
+    expect(
+      (await request(app).post('/api/demo/qr/resolve').send({ token, outcome: 'approved' })).status,
+    ).toBe(409);
+    expect(world.payments.get(1)!.status).toBe('pending');
+    expect((await issueQr()).status).toBe(409);
+  });
+
+  it('rejects expired, stale-lease, reset and malformed QR requests', async () => {
+    const world = makeWorld();
+    await post('/checkout', { delivery: 'pickup', method: 'qr' }, 'qr-expiry');
+    const issued = (await issueQr()).body;
+    const preview = (body: object) => request(app).post('/api/demo/qr/preview').send(body);
+    expect((await preview({ token: issued.token, extra: true })).status).toBe(400);
+    expect((await preview({ token: `${issued.token}.` })).status).toBe(400);
+    world.state.fence++;
+    expect((await preview({ token: issued.token })).status).toBe(409);
+    world.state.fence--;
+    world.slot.idleExpiresAt = new Date(Date.now() - 1);
+    expect((await preview({ token: issued.token })).status).toBe(409);
+    world.slot.idleExpiresAt = new Date(Date.now() + 60_000);
+    jest.spyOn(Date, 'now').mockReturnValue(Date.parse(issued.expiresAt));
+    expect((await preview({ token: issued.token })).status).toBe(409);
+    jest.restoreAllMocks();
+  });
+
+  it('rejects a resolution when token expiry passes during the locked lease read', async () => {
+    const world = makeWorld();
+    await post('/checkout', { delivery: 'pickup', method: 'qr' }, 'qr-delay');
+    const issued = (await issueQr()).body;
+    const expires = Date.parse(issued.expiresAt);
+    world.slot.idleExpiresAt = new Date(expires + 60_000);
+    world.slot.absoluteExpiresAt = new Date(expires + 60_000);
+    let now = expires - 1;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    let reads = 0;
+    const control = jest
+      .spyOn(world.slotRepository, 'listSlotsByStatus')
+      .mockImplementation(async () => {
+        if (++reads === 2) now = expires;
+        return [world.slot];
+      });
+    const res = await request(app)
+      .post('/api/demo/qr/resolve')
+      .send({ token: issued.token, outcome: 'approved' });
+    expect(res.status).toBe(409);
+    expect(world.payments.get(1)!.status).toBe('pending');
+    expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
+    clock.mockRestore();
+    control.mockRestore();
+  });
+
   it('approves a shipped card purchase with fixed shipping and replays the same key', async () => {
     const world = makeWorld();
     const body = { delivery: 'shipping', address: 'centro', method: 'card' };
@@ -497,6 +654,108 @@ describe('/api/demo checkout', () => {
     const res = await post('/checkout', { delivery: 'pickup', method: 'mercadopago' }, 'k1');
     expect([res.status, res.body.status]).toEqual([201, 'rejected']);
     expect(world.orders).toHaveLength(1);
+  });
+});
+
+describe('/api/demo QR checkout', () => {
+  const qr = { delivery: 'pickup', method: 'qr' };
+
+  // Stands in for the wallet settlement, which has no route yet.
+  function resolveQr(world: ReturnType<typeof makeWorld>, status: 'approved' | 'rejected') {
+    const payment = world.payments.get(1)!;
+    const attempts = payment.attempts!.map((a) =>
+      a.attempt === payment.attempt ? { ...a, status } : a,
+    );
+    world.payments.set(1, { ...payment, status, attempts });
+  }
+
+  it('creates a pending shipped order once without any provider, and replays it', async () => {
+    const world = makeWorld();
+    const createCheckout = jest.fn();
+    setDemoCheckoutProvider({ isEnabled: () => true, createCheckout });
+    const body = { delivery: 'shipping', address: 'centro', method: 'qr' };
+    const first = await post('/checkout', body, 'k1');
+    expect(first.status).toBe(201);
+    expect(first.body).toEqual({
+      orderId: 1,
+      status: 'pending',
+      delivery: 'shipping',
+      address: 'centro',
+      method: 'qr',
+      shipping: 3500,
+      total: 8500,
+    });
+    expect((await post('/checkout', body, 'k1')).body).toEqual(first.body);
+    expect((await get('/1/payment')).body).toEqual(first.body);
+    expect((await get('/1/payment', creds(9))).status).toBe(404);
+    expect([world.orders.length, world.state.stock]).toEqual([1, 8]);
+    expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
+    expect(world.payments.get(1)).toMatchObject({ leaseId: 'lease-1', attempt: 1 });
+    expect(createCheckout).not.toHaveBeenCalled();
+    expect(world.extendCheckoutIdle).not.toHaveBeenCalled();
+  });
+
+  it.each(['approved', 'rejected'] as const)(
+    'replays the initial request after the first attempt is %s',
+    async (status) => {
+      const world = makeWorld();
+      await post('/checkout', qr, 'k1');
+      resolveQr(world, status);
+      const replay = await post('/checkout', qr, 'k1');
+      expect([replay.status, replay.body.status]).toEqual([201, status]);
+      const changed = await post('/checkout', { ...qr, method: 'transfer' }, 'k1');
+      expect([changed.status, changed.body.code]).toEqual([409, 'IDEMPOTENCY_KEY_CONFLICT']);
+      expect([world.orders.length, world.state.stock]).toEqual([1, 8]);
+    },
+  );
+
+  it('opens one fresh pending attempt after a rejection', async () => {
+    const world = makeWorld();
+    await post('/checkout', qr, 'k1');
+    const early = await post('/1/payment/retry', {}, 'r0');
+    expect([early.status, early.body.code]).toEqual([409, 'PAYMENT_NOT_RETRYABLE']);
+    resolveQr(world, 'rejected');
+    const [first, second] = await Promise.all([
+      post('/1/payment/retry', {}, 'r1'),
+      post('/1/payment/retry', {}, 'r1'),
+    ]);
+    expect([first.body.status, second.body.status]).toEqual(['pending', 'pending']);
+    expect(world.payments.get(1)).toMatchObject({
+      attempt: 2,
+      status: 'pending',
+      attempts: [
+        { attempt: 1, status: 'rejected' },
+        { attempt: 2, status: 'pending', retryKey: 'r1', requestedOutcome: null },
+      ],
+    });
+    expect((await post('/checkout', qr, 'k1')).body.status).toBe('pending');
+    expect([world.orders.length, world.state.stock]).toEqual([1, 8]);
+    expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
+  });
+
+  it('takes no simulator outcome and cannot be settled as a hosted payment', async () => {
+    const world = makeWorld();
+    const forced = { outcome: 'approved' };
+    const rejected = await post('/checkout', { ...qr, ...forced }, 'k1');
+    expect([rejected.status, rejected.body.code]).toEqual([400, 'INVALID_CHECKOUT']);
+    expect(world.orders).toHaveLength(0);
+    await post('/checkout', qr, 'k1');
+    resolveQr(world, 'rejected');
+    const retry = await post('/1/payment/retry', forced, 'r1');
+    expect([retry.status, retry.body.code]).toEqual([400, 'INVALID_CHECKOUT']);
+    expect(world.payments.get(1)!.attempt).toBe(1);
+    await expect(
+      settleDemoCheckoutPayment({
+        slotId: 'slot-1',
+        leaseId: 'lease-1',
+        orderId: 1,
+        attempt: 1,
+        status: 'approved',
+        amount: 5000,
+        currency: 'ARS',
+      }),
+    ).resolves.toBe('stale');
+    expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
   });
 });
 

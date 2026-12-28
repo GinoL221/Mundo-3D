@@ -126,14 +126,14 @@ async function demoAuthFetch(targetUrl: string, init?: RequestInit): Promise<Res
       : fetch(`${API_URL}${route.pathname}${route.search}`, withDemoCredentials(init));
   const sensitivePayment =
     init?.method?.toUpperCase() === 'POST' &&
-    /^\/api\/demo\/orders\/(?:checkout|\d+\/payment\/(?:retry|reconcile))\/?$/i.test(
+    /^\/api\/demo\/orders\/(?:checkout|\d+\/payment\/(?:retry|reconcile|qr))\/?$/i.test(
       route.pathname,
     );
-  const renewal = pendingDemoRefresh();
-  const generation = renewal ? await renewal : demoCredentialGeneration();
-  if (generation !== demoCredentialGeneration()) return new Response(null, { status: 401 });
+  // Bind payment writes to the reviewed lease before waiting for any queued renewal.
   const leaseBefore = sensitivePayment ? getDemoSession()?.lease : undefined;
   const identityBefore = leaseBefore?.absoluteExpiresAt ?? leaseBefore?.allocatedAt;
+  const renewal = pendingDemoRefresh();
+  const generation = renewal ? await renewal : demoCredentialGeneration();
   const sameSession = (): boolean => {
     if (generation !== demoCredentialGeneration()) return false;
     if (!sensitivePayment) return true;
@@ -141,6 +141,7 @@ async function demoAuthFetch(targetUrl: string, init?: RequestInit): Promise<Res
     const identityAfter = currentLease?.absoluteExpiresAt ?? currentLease?.allocatedAt;
     return identityBefore === identityAfter;
   };
+  if (!sameSession()) return new Response(null, { status: 401 });
   const first = await send();
 
   if (first.status !== 401) return first;

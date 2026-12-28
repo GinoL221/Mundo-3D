@@ -1,0 +1,38 @@
+---
+// Deliberately without `Layout`: no header, session hydration, cookies or third-party requests.
+import DemoQrWallet from '../domains/orders/components/DemoQrWallet.astro';
+import '../styles/tokens/colors.css';
+import '../styles/tokens/typography.css';
+import '../styles/fonts.css';
+import '../styles/tokens/spacing.css';
+import '../styles/tokens/semantic.css';
+import '../styles/components/demo-qr-wallet.css';
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" type="image/svg+xml" href="/img/brand/Mundo3D_Isotipo.svg" />
+    <title>Billetera de demostración · Mundo 3D</title>
+    <script is:inline>
+      document.documentElement.dataset.theme = window.matchMedia('(prefers-color-scheme: dark)')
+        .matches
+        ? 'dark'
+        : 'light';
+    </script>
+  </head>
+  <body>
+    <DemoQrWallet />
+    <script>
+      import { API_URL } from '../lib/http/apiBase';
+      import { mountQrWallet } from '../domains/orders/services/qrWalletView';
+
+      mountQrWallet(API_URL);
+    </script>
+  </body>
+</html>
