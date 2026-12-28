@@ -18,13 +18,18 @@ const TEXTS: Record<OrderQrState['phase'], string> = {
   error: '',
 };
 
+const PHONE_ACTIVE = 'Se abre en otra pestaña. Respondé ahí y volvé: el pedido se actualiza solo.';
+// A phone cannot scan its own screen, so there the wallet button comes first.
+const PHONE = '(max-width: 640px), (max-height: 500px) and (pointer: coarse)';
+
 export function mountOrderQr(options: {
   onSettled: (payment: DemoPayment) => void;
   onRestore: () => void;
 }) {
   const panel = document.getElementById('order-qr');
-  const code = document.getElementById('order-qr-code');
-  const svg = code?.querySelector('svg');
+  const other = document.getElementById('order-qr-other') as HTMLDetailsElement | null;
+  const summary = other?.querySelector('summary');
+  const svg = other?.querySelector('svg');
   const link = document.getElementById('order-qr-link') as HTMLAnchorElement | null;
   const expiry = document.getElementById('order-qr-expiry');
   const time = expiry?.querySelector('time');
@@ -36,7 +41,23 @@ export function mountOrderQr(options: {
     minute: '2-digit',
     hourCycle: 'h23',
   });
+  const phone = window.matchMedia(PHONE);
   let drawn = '';
+  let latest: OrderQrState = { phase: 'hidden' };
+
+  // Runs only on mount and when the layout changes, so polling never folds an opened code.
+  const arrange = (): void => {
+    const compact = phone.matches;
+    if (other) other.open = !compact;
+    if (summary) summary.hidden = !compact;
+    link?.classList.toggle('ui-btn', compact);
+    link?.classList.toggle('ui-btn--primary', compact);
+    if (link) {
+      link.textContent = compact
+        ? 'Abrir billetera simulada'
+        : 'Abrir la billetera en este dispositivo (pestaña nueva)';
+    }
+  };
 
   const draw = (url: string): void => {
     if (url === drawn) return;
@@ -49,9 +70,10 @@ export function mountOrderQr(options: {
   };
 
   const render = (state: OrderQrState): void => {
+    latest = state;
     const live = state.phase === 'active' || state.phase === 'stalled' ? state : null;
     draw(live?.url ?? '');
-    if (code) code.hidden = !live;
+    if (other) other.hidden = !live;
     if (link) link.hidden = !live;
     if (expiry) expiry.hidden = !live;
     if (note) note.hidden = !live;
@@ -59,7 +81,8 @@ export function mountOrderQr(options: {
       time.dateTime = live.expiresAt;
       time.textContent = clock.format(new Date(live.expiresAt));
     }
-    if (status) status.textContent = state.phase === 'error' ? state.message : TEXTS[state.phase];
+    const text = state.phase === 'active' && phone.matches ? PHONE_ACTIVE : TEXTS[state.phase];
+    if (status) status.textContent = state.phase === 'error' ? state.message : text;
     if (renew) {
       renew.hidden = state.phase === 'session';
       renew.setAttribute(
@@ -69,6 +92,12 @@ export function mountOrderQr(options: {
     }
     if (panel) panel.hidden = state.phase === 'hidden';
   };
+
+  arrange();
+  phone.addEventListener('change', () => {
+    arrange();
+    render(latest);
+  });
 
   const qr = createOrderQr({
     origin: window.location.origin,

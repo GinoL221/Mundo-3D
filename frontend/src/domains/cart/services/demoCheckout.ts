@@ -364,9 +364,7 @@ export function demoResultText(order: DemoCheckoutOrder): string {
 
 /** Label of the link from the result to the registered order. */
 export function demoOrderLinkText(order: DemoCheckoutOrder): string {
-  return order.status === 'pending' && order.method === 'qr'
-    ? 'Ver QR para pagar'
-    : 'Seguir mi pedido';
+  return order.status === 'pending' && order.method === 'qr' ? 'Ir a pagar' : 'Seguir mi pedido';
 }
 
 /** `POST /api/demo/orders/checkout`, with the same retry rules as `checkout()`. */

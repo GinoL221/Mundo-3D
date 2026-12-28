@@ -256,7 +256,7 @@ describe('demoCheckout', () => {
     expect(second.headers['Idempotency-Key']).toBe(first.headers['Idempotency-Key']);
     expect(set.mock.calls).toEqual([[[]]]);
     expect(demoResultText(order)).toContain('ver el QR');
-    expect(demoOrderLinkText(order)).toBe('Ver QR para pagar');
+    expect(demoOrderLinkText(order)).toBe('Ir a pagar');
   });
 
   it('offers the QR only while its payment is pending', () => {

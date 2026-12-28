@@ -395,7 +395,7 @@ export function presentDemoPayment(payment: DemoPayment, formatAmount: AmountFor
   let text = STATUS_TEXTS[status];
   if (status === 'pending' && method === 'cash') text = 'Pagás en efectivo cuando lo retires.';
   if (status === 'pending' && method === 'qr') {
-    text = 'Pagá con el código QR desde la billetera de demostración. No se mueve dinero real.';
+    text = 'Pagá con QR desde la billetera de demostración. No se mueve dinero real.';
   }
   if (method === 'mercadopago' && status === 'pending' && !gatewayUrl) {
     const problem = pendingUrl

@@ -349,6 +349,6 @@ describe('demo payment service', () => {
       canCheck: false,
       gatewayUrl: null,
     });
-    expect(view.text).toMatch(/código QR/);
+    expect(view.text).toMatch(/con QR/);
   });
 });

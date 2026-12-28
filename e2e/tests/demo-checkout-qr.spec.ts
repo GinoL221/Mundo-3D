@@ -93,10 +93,10 @@ async function pendingQr(page: Page) {
     items: [{ productId: product.idProduct, quantity: 1 }],
   });
 
-  await page.getByRole('link', { name: 'Ver QR para pagar' }).click();
+  await page.getByRole('link', { name: 'Ir a pagar' }).click();
   await expect(page).toHaveURL(/\/order\?id=102$/);
-  await expect(page.getByRole('img', { name: /QR/i })).toBeVisible();
   const walletLink = page.locator('a[href*="/demo-qr#"]');
+  await expect(walletLink).toBeVisible();
   await expect(walletLink).toHaveAttribute('href', `${origin}/demo-qr#${TOKEN}`);
   expect(qrRequests).toEqual([{ csrf: 'demo.sig', body: null }]);
   return {
@@ -110,6 +110,28 @@ async function pendingQr(page: Page) {
     },
   };
 }
+
+test('leads with the wallet button on a phone and keeps the QR folded', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const { walletLink } = await pendingQr(page);
+  const code = page.getByRole('img', { name: /QR/i });
+  const other = page.getByText('Pagar desde otro dispositivo');
+
+  await expect(page.getByRole('link', { name: 'Abrir billetera simulada' })).toBeVisible();
+  await expect(code).toBeHidden();
+  const [button, toggle] = await Promise.all([walletLink.boundingBox(), other.boundingBox()]);
+  expect(button!.y).toBeLessThan(toggle!.y);
+
+  await other.click();
+  await expect(code).toBeVisible();
+  // Polling must not fold the code the buyer just opened.
+  await page.waitForResponse('**/api/demo/orders/102/payment');
+  await expect(code).toBeVisible();
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(code).toBeVisible();
+  await expect(other).toBeHidden();
+});
 
 test('clears manual payment feedback when the buyer session changes mid-read', async ({ page }) => {
   await pendingQr(page);
@@ -176,6 +198,8 @@ test('pays a demo order from a session-less phone and updates the desktop order'
   browser,
 }) => {
   const { origin, walletLink, amount, expiresAt, product, approve } = await pendingQr(page);
+  await expect(page.getByRole('img', { name: /QR/i })).toBeVisible();
+  await expect(page.getByText('Pagar desde otro dispositivo')).toBeHidden();
   // Survives only if the order updates in place, without a navigation or reload.
   await page.evaluate(() => document.body.setAttribute('data-e2e-same-document', 'true'));
 

@@ -3,11 +3,15 @@ import '../../../styles/components/order-qr.css';
 ---
 
 <div id="order-qr" class="order-qr" hidden>
-  <div id="order-qr-code" class="order-qr__code" hidden>
-    <svg role="img" aria-label="Código QR del pago simulado" shape-rendering="crispEdges">
-      <path></path>
-    </svg>
-  </div>
+  <a id="order-qr-link" target="_blank" rel="noopener noreferrer" hidden></a>
+  <details id="order-qr-other" class="order-qr__other" open hidden>
+    <summary>Pagar desde otro dispositivo</summary>
+    <div class="order-qr__code">
+      <svg role="img" aria-label="Código QR del pago simulado" shape-rendering="crispEdges">
+        <path></path>
+      </svg>
+    </div>
+  </details>
   <p id="order-qr-status" role="status"></p>
   <p id="order-qr-expiry" class="order-qr__expiry" hidden>
     El código vence a las <time class="orders-tabular"></time>.
@@ -16,9 +20,6 @@ import '../../../styles/components/order-qr.css';
     Es una simulación: no se cobra dinero real y las apps de pago no reconocen este código. No lo
     compartas, porque quien lo tenga puede responder este pago.
   </p>
-  <a id="order-qr-link" target="_blank" rel="noopener noreferrer" hidden>
-    Abrir la billetera en este dispositivo (pestaña nueva)
-  </a>
   <button id="order-qr-renew" type="button" class="ui-btn ui-btn--secondary">
     Generar un código nuevo
   </button>
