@@ -20,6 +20,8 @@ import { ScopedSequelizeFranchiseRepository } from '../repositories/ScopedSequel
 import { ScopedSequelizeShoppingCartRepository } from '../repositories/ScopedSequelizeShoppingCartRepository';
 import { ScopedSequelizeOrderRepository } from '../repositories/ScopedSequelizeOrderRepository';
 import { DemoSandboxConnections } from './DemoSandboxConnections';
+import type { DemoCheckoutStorePort } from '../../domain/ports/DemoCheckoutPorts';
+import { SequelizeDemoCheckoutStore } from '../persistence/SequelizeDemoCheckoutStore';
 
 export interface DemoSandboxProductRepositories {
   getRememberTokenRepository(slotId: string): RememberTokenRepositoryPort;
@@ -32,6 +34,7 @@ export interface DemoSandboxProductRepositories {
   getShoppingCartRepository(slotId: string): ShoppingCartRepositoryPort;
   getOrderRepository(slotId: string): OrderRepositoryPort;
   getUnitOfWork(slotId: string): UnitOfWorkPort;
+  getDemoCheckoutStore(slotId: string): DemoCheckoutStorePort;
 }
 
 /** Internal composition only; does not authorize a lease or expose request routing. */
@@ -48,6 +51,7 @@ export function createDemoSandboxProductRepositories(
   const users = new Map<string, UserRepositoryPort>();
   const orders = new Map<string, OrderRepositoryPort>();
   const unitsOfWork = new Map<string, UnitOfWorkPort>();
+  const checkoutStores = new Map<string, DemoCheckoutStorePort>();
   const graphs = new Map<string, ReturnType<typeof initializeModelsForConnection>>();
   function getModels(slotId: string): ReturnType<typeof initializeModelsForConnection> {
     const existing = graphs.get(slotId);
@@ -57,6 +61,17 @@ export function createDemoSandboxProductRepositories(
     return models;
   }
   return {
+    getDemoCheckoutStore(slotId) {
+      const existing = checkoutStores.get(slotId);
+      if (existing) return existing;
+      const store = new SequelizeDemoCheckoutStore(
+        connections.get(slotId),
+        slotId,
+        getModels(slotId),
+      );
+      checkoutStores.set(slotId, store);
+      return store;
+    },
     getRememberTokenRepository(slotId) {
       const existing = rememberTokens.get(slotId);
       if (existing) return existing;

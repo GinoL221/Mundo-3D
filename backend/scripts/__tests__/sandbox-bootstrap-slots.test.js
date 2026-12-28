@@ -142,6 +142,7 @@ describe('sandbox-bootstrap-slots', () => {
       '20261103000000-demo-sandbox-reset-receipt.js',
       '20261104000000-demo-sandbox-release-operation.js',
       '20261105000000-demo-sandbox-release-session.js',
+      '20261226000000-demo-checkout-payment.js',
     ]);
     for (const mig of migrations) assert.equal(fs.existsSync(mig.filePath), true);
   });

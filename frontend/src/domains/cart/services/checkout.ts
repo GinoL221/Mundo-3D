@@ -41,7 +41,7 @@ interface OrderApiSuccessBody {
 
 // Rejections that say nothing about whether an EARLIER request of the same
 // attempt was committed: they are answered before the server looks the key up.
-const INCONCLUSIVE_STATUSES: readonly number[] = [401, 403, 408, 425, 429];
+export const INCONCLUSIVE_STATUSES: readonly number[] = [401, 403, 408, 425, 429];
 
 const KNOWN_ERROR_CODES: readonly CheckoutErrorCode[] = ['EMPTY_CART', 'INSUFFICIENT_STOCK'];
 

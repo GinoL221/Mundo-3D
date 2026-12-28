@@ -2,11 +2,19 @@ import { NextFunction, Request, RequestHandler, Response, Router } from 'express
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { validationResult } from 'express-validator';
 import { Role } from '../../../domain/Role';
+import { demoCheckoutController as checkout } from '../../controllers/demoCheckoutController';
 import { DemoSandboxSessionController } from '../../controllers/DemoSandboxSessionController';
 import {
   createDemoSandboxBuyerControllers as getBuyer,
   type DemoSandboxBuyerControllers as Buyer,
 } from '../../controllers/demoSandboxBuyerControllers';
+import { createDemoMercadoPagoProvider } from '../../demoCheckout/mercadoPagoClient';
+import {
+  DEMO_MERCADOPAGO_WEBHOOK_PATH,
+  loadDemoMercadoPagoConfig,
+} from '../../demoCheckout/mercadoPagoConfig';
+import { demoMercadoPagoWebhook } from '../../demoCheckout/mercadoPagoWebhook';
+import { setDemoCheckoutProvider } from '../../demoCheckout/provider';
 import * as rtMod from '../../maintenance/demoSandboxRuntime';
 import * as ses from '../../middlewares/demoSandboxSession';
 import {
@@ -46,6 +54,7 @@ export interface DemoRouterOptions {
   roleSwitchLimiterMax?: number;
   staffWriteLimiterWindowMs?: number;
   staffWriteLimiterMax?: number;
+  env?: NodeJS.ProcessEnv;
 }
 
 const makeLim = (windowMs: number, max: number, error: string, skipFailedRequests = false) =>
@@ -122,6 +131,16 @@ export function createDemoRouter(o: DemoRouterOptions = {}): Router {
     run((b) => b.commissions.create),
   ];
   router.use(ses.requireDemoSandboxEnabled);
+  const mercadoPago = loadDemoMercadoPagoConfig(o.env ?? process.env);
+  if (mercadoPago) {
+    const provider = createDemoMercadoPagoProvider(mercadoPago);
+    setDemoCheckoutProvider(provider);
+    router.post(
+      DEMO_MERCADOPAGO_WEBHOOK_PATH,
+      makeLim(w, 300, cmMsg),
+      demoMercadoPagoWebhook(mercadoPago, provider),
+    );
+  }
   router.get('/status', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({ enabled: true });
@@ -142,6 +161,10 @@ export function createDemoRouter(o: DemoRouterOptions = {}): Router {
   for (const [path, pick] of READS) router.get(path, auth, run(pick));
   router.put('/cart', ...write, buyerOnly, cartVal, hCart);
   router.post('/orders', ...write, buyerOnly, ordVal, hOrd);
+  router.get('/orders/checkout/options', auth, buyerOnly, checkout.options);
+  router.post('/orders/checkout', ...write, buyerOnly, checkout.create);
+  router.get('/orders/:id/payment', auth, buyerOnly, checkout.show);
+  router.post('/orders/:id/payment/retry', ...write, buyerOnly, checkout.retry);
   router.post('/custom-commission-requests', ...write, cmLim, ...commVal, commErr, hComm);
   router.get(
     '/custom-commission-requests/mine',

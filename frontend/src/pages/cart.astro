@@ -1,6 +1,7 @@
 ---
 import Layout from '../layouts/Layout.astro';
-import { CartList } from '../domains/cart';
+import { CartList, DemoCheckout } from '../domains/cart';
+import '../styles/components/demo-checkout.css';
 ---
 
 <Layout title="Tu carrito — Mundo 3D">
@@ -20,6 +21,7 @@ import { CartList } from '../domains/cart';
     <section class="ws-band cart-page__band">
       <div class="cart">
         <CartList />
+        <DemoCheckout />
       </div>
     </section>
   </main>

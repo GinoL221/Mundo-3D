@@ -52,8 +52,50 @@ const SLOT_MIGRATIONS: readonly Mig[] = [
   require('../../../database/migrations/20261127000000-custom-commission-requests-user-and-phone'),
   require('../../../database/slot-migrations/20261102000000-demo-sandbox-fence'),
   require('../../../database/slot-migrations/20261103000000-demo-sandbox-reset-receipt'),
+  require('../../../database/slot-migrations/20261226000000-demo-checkout-payment'),
 ];
 const CONTROL_MIGRATION: Mig = require('../../../database/migrations/20261026000000-demo-sandbox-slots');
+// Allowlisted DDL: schema and account names are literals that must match the names derived above.
+const FIXTURE_SQL = {
+  isolation: {
+    createDatabases: [
+      'CREATE DATABASE `m3d_sandbox_cut2_control`',
+      'CREATE DATABASE `m3d_sandbox_cut2_slot_1`',
+      'CREATE DATABASE `m3d_sandbox_cut2_slot_2`',
+    ],
+    slotAccounts: [
+      {
+        createUser: "CREATE USER 'm3d_cut2_1'@'%' IDENTIFIED BY ?",
+        grant:
+          "GRANT SELECT, INSERT, UPDATE, DELETE ON `m3d_sandbox_cut2_slot_1`.* TO 'm3d_cut2_1'@'%'",
+      },
+      {
+        createUser: "CREATE USER 'm3d_cut2_2'@'%' IDENTIFIED BY ?",
+        grant:
+          "GRANT SELECT, INSERT, UPDATE, DELETE ON `m3d_sandbox_cut2_slot_2`.* TO 'm3d_cut2_2'@'%'",
+      },
+    ],
+  },
+  heartbeat: {
+    createDatabases: [
+      'CREATE DATABASE `m3d_sandbox_cut2_control_heartbeat`',
+      'CREATE DATABASE `m3d_sandbox_cut2_slot_1_heartbeat`',
+      'CREATE DATABASE `m3d_sandbox_cut2_slot_2_heartbeat`',
+    ],
+    slotAccounts: [
+      {
+        createUser: "CREATE USER 'm3d_cut2_1_heartbeat'@'%' IDENTIFIED BY ?",
+        grant:
+          "GRANT SELECT, INSERT, UPDATE, DELETE ON `m3d_sandbox_cut2_slot_1_heartbeat`.* TO 'm3d_cut2_1_heartbeat'@'%'",
+      },
+      {
+        createUser: "CREATE USER 'm3d_cut2_2_heartbeat'@'%' IDENTIFIED BY ?",
+        grant:
+          "GRANT SELECT, INSERT, UPDATE, DELETE ON `m3d_sandbox_cut2_slot_2_heartbeat`.* TO 'm3d_cut2_2_heartbeat'@'%'",
+      },
+    ],
+  },
+} as const;
 
 const opened: Sequelize[] = [];
 let controlDb: Sequelize;
@@ -172,9 +214,8 @@ async function setupFixture(scope: 'isolation' | 'heartbeat') {
       `Disposable fixture schemas already exist: ${existing.map((row) => row.schemaName).join(', ')}`,
     );
   }
-  for (const dbName of fixtureDatabases) {
-    await root.query(`CREATE DATABASE ${root.getQueryInterface().quoteIdentifier(dbName)}`);
-  }
+  const { createDatabases, slotAccounts } = FIXTURE_SQL[scope];
+  for (const statement of createDatabases) await root.query(statement);
   controlDb = adminConn(passwords[0], controlDatabase, 2);
   await CONTROL_MIGRATION.up({ context: controlDb.getQueryInterface() });
 
@@ -182,15 +223,11 @@ async function setupFixture(scope: 'isolation' | 'heartbeat') {
     const qi = adminConn(passwords[0], dbName).getQueryInterface();
     for (const mig of SLOT_MIGRATIONS) await mig.up({ context: qi });
     try {
-      await root.query(
-        `CREATE USER '${slotUsers[index]}'@'%' IDENTIFIED BY '${passwords[index + 1]}'`,
-      );
+      await root.query(slotAccounts[index].createUser, { replacements: [passwords[index + 1]] });
     } catch {
       throw new Error('Disposable slot account creation failed; credential SQL omitted');
     }
-    await root.query(
-      `GRANT SELECT, INSERT, UPDATE, DELETE ON \`${dbName}\`.* TO '${slotUsers[index]}'@'%'`,
-    );
+    await root.query(slotAccounts[index].grant);
   }
 
   connections = createDemoSandboxConnections({
@@ -256,6 +293,10 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
       send('put', '/api/demo/cart', { body: { items: [] } }),
       send('post', '/api/demo/orders'),
       send('post', '/api/demo/custom-commission-requests', { body: {} }),
+      send('get', '/api/demo/orders/checkout/options'),
+      send('post', '/api/demo/orders/checkout', { body: {} }),
+      send('get', '/api/demo/orders/1/payment'),
+      send('post', '/api/demo/orders/1/payment/retry', { body: {} }),
     ];
     for (const pending of checks) expect((await pending).status).toBe(404);
   });
@@ -630,6 +671,161 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
 
     const sesB = await send('get', '/api/demo/session', { ck: `${A}=${visitorB.auth}` });
     expect(sesB.status).toBe(200);
+  }, 30_000);
+
+  it('5. runs a demo-only shipping checkout with retry and replay, isolates it, and resets it away', async () => {
+    setActiveDemoSandboxRuntime(runtime);
+    const buyer = await openVisitor('198.51.100.13');
+    expect(buyer.slotId).not.toBe(visitorB.slotId);
+    const auth = [`${A}=${buyer.auth}`, `${C}=${buyer.csrf}`];
+    const authB = [`${A}=${visitorB.auth}`, `${C}=${visitorB.csrf}`];
+    const write = { ck: auth, csrf: buyer.csrf };
+    const [conn, sibling] = [connections.get(buyer.slotId), connections.get(visitorB.slotId)];
+    const product = async (db: Sequelize) => {
+      const [row] = await sel<{ price: string; stock: number }>(
+        db,
+        'SELECT price, stock FROM `Product` WHERE id_product = 1',
+      );
+      return { price: Number(row.price), stock: Number(row.stock) };
+    };
+    const orderCounts = async (db: Sequelize) => [
+      await countRows(db, 'Order'),
+      await countRows(db, 'OrderItem'),
+      await countRows(db, 'DemoCheckoutPayment'),
+    ];
+    const [seed, siblingSeed] = [await product(conn), await product(sibling)];
+    const items = [{ productId: 1, quantity: 2 }];
+    const shipping = 3500;
+    const total = Math.round((seed.price * 2 + shipping) * 100) / 100;
+    const body = {
+      delivery: 'shipping',
+      address: 'centro',
+      method: 'card',
+      outcome: 'rejected',
+      items,
+    };
+
+    const prodTok = jwt.sign(
+      { userId: 1, idRole: Role.USER, typ: 'access' },
+      getJwtSecret(),
+      accessTokenSignOptions(900),
+    );
+    const foreign = await send('post', '/api/demo/orders/checkout', {
+      ck: [`${AUTH_COOKIE}=${prodTok}`, `${A}=${prodTok}`, `${C}=${buyer.csrf}`],
+      csrf: buyer.csrf,
+      idem: 'demo-checkout-foreign',
+      body,
+    });
+    expect(foreign.status).toBe(401);
+
+    const options = await send('get', '/api/demo/orders/checkout/options', { ck: auth });
+    expect([options.status, options.body]).toEqual([200, { mercadoPago: false }]);
+    const cart = await send('put', '/api/demo/cart', { ...write, body: { items } });
+    expect(cart.status).toBe(200);
+
+    const checkout = () =>
+      send('post', '/api/demo/orders/checkout', { ...write, idem: 'demo-checkout-1', body });
+    const rejected = await checkout();
+    expect([rejected.status, rejected.body]).toEqual([
+      201,
+      {
+        orderId: expect.any(Number),
+        status: 'rejected',
+        delivery: 'shipping',
+        address: 'centro',
+        method: 'card',
+        shipping,
+        total,
+      },
+    ]);
+    const orderId = rejected.body.orderId as number;
+    const replay = await checkout();
+    expect([replay.status, replay.body]).toEqual([201, rejected.body]);
+    // One product line (two units) plus a non-stock shipping line.
+    const placed = [COUNTS.orders + 1, COUNTS.orderItems + 2, 1];
+    expect(await orderCounts(conn)).toEqual(placed);
+    expect((await product(conn)).stock).toBe(seed.stock - 2);
+
+    const retry = (idem: string) =>
+      send('post', `/api/demo/orders/${orderId}/payment/retry`, {
+        ...write,
+        idem,
+        body: { outcome: 'approved' },
+      });
+    const approved = await retry('demo-retry-1');
+    expect([approved.status, approved.body]).toEqual([
+      200,
+      { ...rejected.body, status: 'approved' },
+    ]);
+    const retryReplay = await retry('demo-retry-1');
+    expect([retryReplay.status, retryReplay.body]).toEqual([200, approved.body]);
+    const secondRetry = await retry('demo-retry-2');
+    expect([secondRetry.status, secondRetry.body.code]).toEqual([409, 'PAYMENT_NOT_RETRYABLE']);
+    const lateReplay = await checkout();
+    expect([lateReplay.status, lateReplay.body]).toEqual([201, approved.body]);
+
+    expect(await orderCounts(conn)).toEqual(placed);
+    expect((await product(conn)).stock).toBe(seed.stock - 2);
+    const rows = await sel<Record<string, unknown>>(
+      conn,
+      'SELECT o.order_status, p.payment_status, p.attempt, p.shipping, p.total, p.lease_id ' +
+        'FROM `Order` o JOIN `DemoCheckoutPayment` p ON p.id_order = o.id_order ' +
+        'WHERE o.id_order = ?',
+      [orderId],
+    );
+    expect(rows).toEqual([
+      {
+        order_status: 'PAID',
+        payment_status: 'approved',
+        attempt: 2,
+        shipping: shipping.toFixed(2),
+        total: total.toFixed(2),
+        lease_id: buyer.leaseId,
+      },
+    ]);
+
+    // The order's own total must include shipping and agree with the payment total.
+    const [detail, mine] = await Promise.all([
+      send('get', `/api/demo/orders/${orderId}`, { ck: auth }),
+      send('get', '/api/demo/orders/mine', { ck: auth }),
+    ]);
+    const listed = (mine.body.orders as { idOrder: number; totalAmount: number }[]).find(
+      (order) => order.idOrder === orderId,
+    );
+    expect([detail.status, detail.body.status, detail.body.totalAmount]).toEqual([
+      200,
+      'PAID',
+      approved.body.total,
+    ]);
+    expect(detail.body.items).toHaveLength(2);
+    expect(detail.body.items).toContainEqual(
+      expect.objectContaining({
+        idProduct: null,
+        productName: 'Envío',
+        quantity: 1,
+        unitPrice: shipping,
+      }),
+    );
+    expect([mine.status, listed?.totalAmount]).toEqual([200, approved.body.total]);
+
+    const absent = await send('get', `/api/demo/orders/${orderId}/payment`, { ck: authB });
+    expect([absent.status, absent.body.code]).toEqual([404, 'PAYMENT_NOT_FOUND']);
+    expect(await orderCounts(sibling)).toEqual([COUNTS.orders, COUNTS.orderItems, 0]);
+    expect(await product(sibling)).toEqual(siblingSeed);
+
+    const closed = await send('delete', '/api/demo/session', write);
+    expect(closed.status).toBe(204);
+    const reset = new ResetDemoSandboxSlotUseCase(
+      slotRepo,
+      resetAdapter,
+      { now: () => new Date() },
+      { next: () => crypto.randomUUID() },
+    );
+    await expect(reset.execute(buyer.slotId, buyer.leaseId)).resolves.toBe('available');
+    expect(await orderCounts(conn)).toEqual([COUNTS.orders, COUNTS.orderItems, 0]);
+    expect(await product(conn)).toEqual(seed);
+    const afterReset = await send('get', `/api/demo/orders/${orderId}/payment`, { ck: auth });
+    expect(afterReset.status).toBe(401);
   }, 30_000);
 });
 

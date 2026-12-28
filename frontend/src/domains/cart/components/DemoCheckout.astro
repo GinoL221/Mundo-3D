@@ -1,0 +1,331 @@
+---
+// Checkout step of the demo cart: review, processing and result.
+---
+
+<div class="demo-checkout" id="demo-checkout" hidden>
+  <form class="demo-checkout__form" id="demo-checkout-form" aria-labelledby="demo-checkout-title">
+    <div class="demo-checkout__review">
+      <h2 id="demo-checkout-title" tabindex="-1">Revisá tu compra</h2>
+
+      <fieldset class="demo-checkout__group">
+        <legend>Entrega</legend>
+        <label class="demo-checkout__option">
+          <input type="radio" name="delivery" value="pickup" checked />
+          <span>Retiro en el taller <small>Gratis</small></span>
+        </label>
+        <label class="demo-checkout__option">
+          <input type="radio" name="delivery" value="shipping" />
+          <span>Envío simulado <small id="demo-shipping-price"></small></span>
+        </label>
+      </fieldset>
+
+      <fieldset class="demo-checkout__group" id="demo-address" hidden>
+        <legend>Domicilio ficticio de envío</legend>
+        <label class="demo-checkout__option">
+          <input type="radio" name="address" value="centro" checked />
+          <span>Centro <small>Calle Ficticia 123, Ciudad Demo</small></span>
+        </label>
+        <label class="demo-checkout__option">
+          <input type="radio" name="address" value="norte" />
+          <span>Norte <small>Avenida Simulada 456, Ciudad Demo</small></span>
+        </label>
+      </fieldset>
+
+      <fieldset class="demo-checkout__group">
+        <legend>Medio de pago</legend>
+        <label class="demo-checkout__option">
+          <input type="radio" name="method" value="card" checked />
+          <span>Tarjeta de crédito o débito <small>Simulada: no pedimos datos</small></span>
+        </label>
+        <label class="demo-checkout__option">
+          <input type="radio" name="method" value="transfer" />
+          <span>Transferencia bancaria <small>Simulada</small></span>
+        </label>
+        <label class="demo-checkout__option">
+          <input type="radio" name="method" value="cash" aria-describedby="demo-cash-hint" />
+          <span>Efectivo al retirar <small id="demo-cash-hint">Solo con retiro en el taller</small></span>
+        </label>
+        <label class="demo-checkout__option" id="demo-mercadopago" hidden>
+          <input type="radio" name="method" value="mercadopago" />
+          <span>Mercado Pago <small>Modo de prueba, en su sitio</small></span>
+        </label>
+      </fieldset>
+
+      <fieldset class="demo-checkout__group" id="demo-outcome">
+        <legend>Resultado que querés probar</legend>
+        <label class="demo-checkout__option">
+          <input type="radio" name="outcome" value="approved" checked />
+          <span>Pago aprobado</span>
+        </label>
+        <label class="demo-checkout__option">
+          <input type="radio" name="outcome" value="pending" />
+          <span>Pago pendiente</span>
+        </label>
+        <label class="demo-checkout__option">
+          <input type="radio" name="outcome" value="rejected" />
+          <span>Pago rechazado</span>
+        </label>
+      </fieldset>
+    </div>
+
+    <section class="demo-checkout__summary" aria-labelledby="demo-summary-title">
+      <h2 id="demo-summary-title">Tu pedido</h2>
+      <ul class="demo-checkout__lines" id="demo-lines"></ul>
+      <dl class="demo-checkout__totals">
+        <div><dt>Subtotal</dt><dd id="demo-subtotal"></dd></div>
+        <div><dt>Envío</dt><dd id="demo-shipping"></dd></div>
+        <div class="demo-checkout__total"><dt>Total</dt><dd id="demo-total"></dd></div>
+      </dl>
+      <p class="demo-checkout__note">Compra simulada: no se cobra dinero real.</p>
+      <div class="ui-callout ui-callout--danger" id="demo-error" role="alert" hidden>
+        <div class="ui-callout__content">
+          <p class="ui-callout__text" id="demo-error-text"></p>
+        </div>
+      </div>
+      <p class="demo-checkout__status" id="demo-status" role="status"></p>
+      <button type="submit" class="ui-btn ui-btn--primary" id="demo-submit">
+        Confirmar pedido
+      </button>
+      <button type="button" class="demo-checkout__back" id="demo-back">Volver al carrito</button>
+    </section>
+  </form>
+
+  <section class="demo-checkout__result" id="demo-result" aria-labelledby="demo-result-title" hidden>
+    <h2 id="demo-result-title" tabindex="-1"></h2>
+    <p id="demo-result-text"></p>
+    <dl class="demo-checkout__totals">
+      <div><dt>Pedido</dt><dd id="demo-result-order"></dd></div>
+      <div><dt>Entrega</dt><dd id="demo-result-delivery"></dd></div>
+      <div><dt>Medio de pago</dt><dd id="demo-result-method"></dd></div>
+      <div><dt>Envío</dt><dd id="demo-result-shipping"></dd></div>
+      <div class="demo-checkout__total"><dt>Total</dt><dd id="demo-result-total"></dd></div>
+    </dl>
+    <div class="demo-checkout__actions">
+      <a class="ui-btn ui-btn--primary" id="demo-order-link" href="/orders">Seguir mi pedido</a>
+      <a class="demo-checkout__gateway" id="demo-gateway-link" href="/cart" hidden>
+        Ir a Mercado Pago
+      </a>
+    </div>
+  </section>
+</div>
+
+<script>
+  import { cartItems, cartTotal } from '../services/CartService';
+  import {
+    demoCheckout,
+    demoShippingCost,
+    fetchDemoCheckoutOptions,
+    getUnresolvedDemoChoices,
+    hasSimulatedOutcome,
+    safeMercadoPagoUrl,
+    type DemoCheckoutChoices,
+    type DemoCheckoutOrder,
+    type DemoDelivery,
+    type DemoMethod,
+    type DemoOutcome,
+    type DemoPaymentStatus,
+  } from '../services/demoCheckout';
+  import { formatPrice } from '../../../lib/format/price';
+
+  const ADDRESS_NAMES = { centro: 'Centro', norte: 'Norte' } as const;
+  const METHOD_NAMES: Record<DemoMethod, string> = {
+    card: 'Tarjeta',
+    transfer: 'Transferencia bancaria',
+    cash: 'Efectivo al retirar',
+    mercadopago: 'Mercado Pago',
+  };
+  const STATUS_TITLES: Record<DemoPaymentStatus, string> = {
+    approved: 'Pago aprobado',
+    pending: 'Pago pendiente',
+    rejected: 'Pago rechazado',
+    cancelled: 'Pedido cancelado',
+  };
+  const STATUS_TEXTS: Record<DemoPaymentStatus, string> = {
+    approved: 'Registramos tu pedido y el pago simulado.',
+    pending: 'Registramos tu pedido. El pago todavía no está confirmado.',
+    rejected: 'El pedido quedó registrado sin pago. Revisalo desde el detalle del pedido.',
+    cancelled: 'Este pedido está cancelado.',
+  };
+
+  const byId = <T extends HTMLElement = HTMLElement>(id: string): T | null =>
+    document.getElementById(id) as T | null;
+  const setText = (id: string, text: string): void => {
+    const element = byId(id);
+    if (element) element.textContent = text;
+  };
+  const setHidden = (id: string, hidden: boolean): void => {
+    const element = byId(id);
+    if (element) element.hidden = hidden;
+  };
+
+  const root = byId('demo-checkout');
+  const form = byId<HTMLFormElement>('demo-checkout-form');
+  let busy = false;
+  let finished = false;
+
+  function radio(name: string, value: string): HTMLInputElement | null {
+    return form?.querySelector<HTMLInputElement>(`input[name="${name}"][value="${value}"]`) ?? null;
+  }
+
+  function readChoices(): DemoCheckoutChoices {
+    const data = new FormData(form ?? undefined);
+    const delivery = (data.get('delivery') ?? 'pickup') as DemoDelivery;
+    const method = (data.get('method') ?? 'card') as DemoMethod;
+    return {
+      delivery,
+      address: (data.get('address') ?? 'centro') as DemoCheckoutChoices['address'],
+      method,
+      outcome: (data.get('outcome') ?? 'approved') as DemoOutcome,
+    };
+  }
+
+  // Reflects the current choices: dependent groups, totals, button and lock.
+  function render(): void {
+    const unresolved = getUnresolvedDemoChoices();
+    if (unresolved) {
+      for (const [name, value] of Object.entries(unresolved)) {
+        const input = radio(name, String(value));
+        if (input) input.checked = true;
+      }
+    }
+    const shipping = radio('delivery', 'shipping')?.checked === true;
+    const cash = radio('method', 'cash');
+    const card = radio('method', 'card');
+    if (shipping && cash?.checked && card) card.checked = true;
+
+    // Values are read before the fieldsets are disabled: FormData skips disabled ones.
+    form?.querySelectorAll('fieldset').forEach((group) => (group.disabled = false));
+    const choices = readChoices();
+    const locked = busy || unresolved !== null;
+    form?.querySelectorAll('fieldset').forEach((group) => (group.disabled = locked));
+    if (cash) cash.disabled = shipping;
+    setHidden('demo-address', !shipping);
+    setHidden('demo-outcome', !hasSimulatedOutcome(choices.method));
+
+    const cost = demoShippingCost(choices.delivery);
+    const total = cartTotal.get() + cost;
+    byId('demo-lines')?.replaceChildren(
+      ...cartItems.get().map((item) => {
+        const line = document.createElement('li');
+        const name = document.createElement('span');
+        const amount = document.createElement('span');
+        name.textContent = `${item.quantity} × ${item.name}`;
+        amount.textContent = formatPrice(item.unitPrice * item.quantity);
+        line.append(name, amount);
+        return line;
+      }),
+    );
+    setText('demo-subtotal', formatPrice(cartTotal.get()));
+    setText('demo-shipping', cost ? formatPrice(cost) : 'Gratis');
+    setText('demo-total', formatPrice(total));
+
+    const submit = byId<HTMLButtonElement>('demo-submit');
+    const back = byId<HTMLButtonElement>('demo-back');
+    if (submit) {
+      submit.disabled = busy;
+      if (busy) submit.textContent = 'Procesando…';
+      else if (unresolved) submit.textContent = 'Reintentar';
+      else if (choices.method === 'card') submit.textContent = `Pagar ${formatPrice(total)}`;
+      else if (choices.method === 'mercadopago') submit.textContent = 'Continuar a Mercado Pago';
+      else submit.textContent = 'Confirmar pedido';
+    }
+    if (back) back.disabled = busy;
+    form?.setAttribute('aria-busy', String(busy));
+    setText('demo-status', busy ? 'Procesando tu pedido. No cierres esta página.' : '');
+  }
+
+  function showStep(open: boolean): void {
+    if (root) root.hidden = !open;
+    setHidden('cart-container', open);
+  }
+
+  async function open(): Promise<void> {
+    finished = false;
+    form?.reset();
+    setHidden('demo-checkout-form', false);
+    setHidden('demo-result', true);
+    setHidden('demo-error', true);
+    setHidden('demo-mercadopago', true);
+    setText('demo-shipping-price', formatPrice(demoShippingCost('shipping')));
+    showStep(true);
+    render();
+    byId('demo-checkout-title')?.focus();
+    const { mercadoPago } = await fetchDemoCheckoutOptions();
+    setHidden('demo-mercadopago', !mercadoPago);
+  }
+
+  function close(): void {
+    showStep(false);
+    document.querySelector<HTMLButtonElement>('.cart__btn-checkout')?.focus();
+  }
+
+  function showResult(order: DemoCheckoutOrder): void {
+    finished = true;
+    const gateway =
+      order.method === 'mercadopago' && order.status === 'pending' ? order.redirectUrl : undefined;
+    const safeUrl = safeMercadoPagoUrl(gateway);
+
+    let text = STATUS_TEXTS[order.status];
+    if (order.status === 'pending' && order.method === 'cash') {
+      text = 'Registramos tu pedido. Pagás en efectivo cuando lo retires.';
+    }
+    if (safeUrl) text = 'Te estamos llevando a Mercado Pago para completar el pago de prueba.';
+    else if (gateway) {
+      text =
+        'Registramos tu pedido, pero el enlace de pago no es de Mercado Pago y no lo abrimos. Revisá el estado desde el pedido.';
+    }
+
+    setText('demo-result-title', STATUS_TITLES[order.status]);
+    setText('demo-result-text', text);
+    setText('demo-result-order', `#${order.orderId}`);
+    const address = order.address ? ADDRESS_NAMES[order.address] : undefined;
+    setText(
+      'demo-result-delivery',
+      order.delivery === 'pickup'
+        ? 'Retiro en el taller'
+        : `Envío simulado${address ? ` a ${address}` : ''}`,
+    );
+    setText('demo-result-method', METHOD_NAMES[order.method]);
+    setText('demo-result-shipping', order.shipping ? formatPrice(order.shipping) : 'Gratis');
+    setText('demo-result-total', formatPrice(order.total));
+    const link = byId<HTMLAnchorElement>('demo-order-link');
+    if (link) link.href = `/order?id=${order.orderId}`;
+    const gatewayLink = byId<HTMLAnchorElement>('demo-gateway-link');
+    if (gatewayLink && safeUrl) gatewayLink.href = safeUrl;
+    setHidden('demo-gateway-link', !safeUrl);
+
+    setHidden('demo-checkout-form', true);
+    setHidden('demo-result', false);
+    byId('demo-result-title')?.focus();
+    if (safeUrl) window.location.assign(safeUrl);
+  }
+
+  window.addEventListener('demo-checkout-open', () => void open());
+  form?.addEventListener('change', render);
+  byId('demo-back')?.addEventListener('click', close);
+
+  cartItems.subscribe(() => {
+    if (!root || root.hidden || finished || busy) return;
+    if (cartItems.get().length === 0) close();
+    else render();
+  });
+
+  form?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    const choices = getUnresolvedDemoChoices() ?? readChoices();
+    busy = true;
+    setHidden('demo-error', true);
+    render();
+    const result = await demoCheckout(choices);
+    busy = false;
+    if (result.ok) {
+      showResult(result.order);
+      return;
+    }
+    setText('demo-error-text', result.message);
+    setHidden('demo-error', false);
+    if (cartItems.get().length === 0) close();
+    else render();
+  });
+</script>

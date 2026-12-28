@@ -130,7 +130,7 @@
   } from '../services/cartDisplay';
   import { resolveImageUrl } from '../../../lib/imageUrl';
   import { formatPrice } from '../../../lib/format/price';
-  import { getSessionUser, isOperationalRole } from '../../../config';
+  import { getSessionUser, isDemoSessionActive, isOperationalRole } from '../../../config';
 
   const setHidden = (element: HTMLElement | null, hidden: boolean): void => {
     if (element) element.hidden = hidden;
@@ -298,6 +298,11 @@
   }
 
   document.querySelector('.cart__btn-checkout')?.addEventListener('click', async () => {
+    // Demo buyers review delivery and payment first; DemoCheckout.astro owns that step.
+    if (isDemoSessionActive()) {
+      window.dispatchEvent(new CustomEvent('demo-checkout-open'));
+      return;
+    }
     if (!CartService.hasToken()) {
       window.location.href = '/login';
       return;

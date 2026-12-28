@@ -44,6 +44,7 @@ const CONTROL_MIGRATION: MigrationModule = require('../../../database/migrations
 const SLOT_CONTROL_MIGRATIONS: readonly MigrationModule[] = [
   require('../../../database/slot-migrations/20261102000000-demo-sandbox-fence'),
   require('../../../database/slot-migrations/20261103000000-demo-sandbox-reset-receipt'),
+  require('../../../database/slot-migrations/20261226000000-demo-checkout-payment'),
 ];
 
 const opened: Sequelize[] = [];
@@ -102,6 +103,15 @@ async function countTable(conn: Sequelize, table: string): Promise<number> {
     type: QueryTypes.SELECT,
   });
   return Number(rows[0].n);
+}
+
+async function insertCheckoutPayment(conn: Sequelize, orderId: number): Promise<void> {
+  await conn.query(
+    'INSERT INTO `DemoCheckoutPayment` (id_order, lease_id, delivery, address, method, ' +
+      'payment_status, shipping, total, attempt, retry_keys) VALUES ' +
+      "(?, 'lease', 'shipping', 'centro', 'card', 'rejected', 3500, 3599, 1, '[]')",
+    { replacements: [orderId] },
+  );
 }
 
 beforeAll(async () => {
@@ -183,13 +193,14 @@ describe('SequelizeDemoSandboxResetAdapter on disposable MySQL 8.0', () => {
     // Seed slot-b and place a sentinel order to prove slot-a reset never touches slot-b.
     await resetAdapter.reset('slot-b', 0, crypto.randomUUID());
     const modelsB = initializeModelsForConnection(connections.get('slot-b'));
-    await modelsB.Order.create({
+    const sentinel = await modelsB.Order.create({
       idUser: 1,
       idempotencyKey: 'slot-b-sentinel',
       orderStatus: 'AWAITING_PAYMENT',
       paymentReference: null,
       createdAt: start,
     });
+    await insertCheckoutPayment(connections.get('slot-b'), sentinel.idOrder);
 
     // Dirty every business table in slot-a, including an injected ADMIN user.
     const modelsA = initializeModelsForConnection(connections.get('slot-a'));
@@ -235,6 +246,7 @@ describe('SequelizeDemoSandboxResetAdapter on disposable MySQL 8.0', () => {
       quantity: 1,
       unitPrice: 99,
     });
+    await insertCheckoutPayment(connections.get('slot-a'), order.idOrder);
     await modelsA.CustomCommissionRequest.create({
       name: 'Visitor',
       email: 'visitor@example.invalid',
@@ -263,6 +275,8 @@ describe('SequelizeDemoSandboxResetAdapter on disposable MySQL 8.0', () => {
       createdAt: start,
     });
 
+    expect(await countTable(connections.get('slot-a'), 'DemoCheckoutPayment')).toBe(1);
+
     const expiredAt = new Date(start.getTime() + 120_000);
     const expired = await new ExpireDemoSandboxLeasesUseCase(slotRepo, {
       now: () => expiredAt,
@@ -288,7 +302,12 @@ describe('SequelizeDemoSandboxResetAdapter on disposable MySQL 8.0', () => {
     expect(await countTable(connA, 'CustomCommissionRequest')).toBe(
       DEMO_SANDBOX_EXPECTED_COUNTS.customCommissionRequests,
     );
-    for (const emptyTable of ['ShoppingCart', 'RememberToken', 'EmailConfirmationToken']) {
+    for (const emptyTable of [
+      'ShoppingCart',
+      'RememberToken',
+      'EmailConfirmationToken',
+      'DemoCheckoutPayment',
+    ]) {
       expect(await countTable(connA, emptyTable)).toBe(0);
     }
 
@@ -325,7 +344,14 @@ describe('SequelizeDemoSandboxResetAdapter on disposable MySQL 8.0', () => {
       },
     ]);
 
+    // A leftover checkout payment must fail the adapter's own clean-state check.
+    await insertCheckoutPayment(connA, 1);
+    await expect(resetAdapter.verify('slot-a', 0, attemptA)).resolves.toBe(false);
+    await connA.query('DELETE FROM `DemoCheckoutPayment`');
+    await expect(resetAdapter.verify('slot-a', 0, attemptA)).resolves.toBe(true);
+
     // Sibling slot-b remained isolated with its seeded order + sentinel order intact.
+    expect(await countTable(connections.get('slot-b'), 'DemoCheckoutPayment')).toBe(1);
     expect(await countTable(connections.get('slot-b'), 'Order')).toBe(
       DEMO_SANDBOX_EXPECTED_COUNTS.orders + 1,
     );

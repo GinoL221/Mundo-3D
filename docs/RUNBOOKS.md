@@ -315,3 +315,24 @@ Set the `sync: false` keys declared in `render.yaml` in the Render dashboard **b
 - **Instant kill-switch rollback**: set `DEMO_SANDBOX_ENABLED=false` in Render and restart. Demo endpoints immediately return `404` (verify with `SMOKE_EXPECT_DEMO_ENABLED=false`) while production traffic continues normally.
 - **Secret rotation**: see "Rotating a leaked secret" above for `DEMO_SANDBOX_JWT_SECRET` and slot DB password rotation.
 - **Local environment caveats**: under `NODE_ENV=test`, `backend/index.js:151-159` short-circuits boot and skips `startDemoSandboxRuntime`; under `NODE_ENV=development`, Sequelize's development config ignores `DB_PORT` (defaults to `3306`), so use explicit `DEMO_SANDBOX_DB_PORT` or `NODE_ENV=production` when targeting TiDB port `4000`.
+
+### 6. Upgrade existing slots for demo checkout (VPS)
+
+Existing slots need `20261226000000-demo-checkout-payment` **before** the new backend serves the demo: its reset deletes from and counts `DemoCheckoutPayment`, so a reset fails on an unmigrated slot. This is a slot migration only; the control database needs none (`db:migrate` does not discover it).
+
+> **Destructive for demo data:** `db:sandbox:bootstrap` wipes and reseeds **every** slot in `DEMO_SANDBOX_SLOTS_JSON`. Get approval first, and confirm the host and that each listed schema is a disposable sandbox slot.
+
+1. **Disable before merging to `main`.** The merge publishes the frontend through Cloudflare Pages immediately, but the old backend lacks `/api/demo/orders/checkout`. Do not merge until the disabled status is verified. On the VPS, a person sets `DEMO_SANDBOX_ENABLED=false` and `DEMO_SANDBOX_RECOVER_ON_BOOT=false` in `.env`, then runs `docker compose up -d` in `~/stacks/mundo-3d`. From the workstation, confirm the demo returns `404`:
+   ```sh
+   SMOKE_TEST_BASE_URL=https://mundo3d-api.ginolencina.com.ar SMOKE_EXPECT_DEMO_ENABLED=false pnpm --filter backend deploy:smoke-test
+   ```
+2. **Quiesce.** Confirm no other host runs the sandbox scheduler against these slots (including the Render fallback) and no other bootstrap is running. Wait 45 minutes, the maximum demo session lifetime, so no earlier session can return to a reseeded slot.
+3. **Bootstrap.** From a clean checkout of the merged commit with dependencies installed, export the variables listed in [section 2](#2-bootstrap-slots-with-dbsandboxbootstrap) for the current slots, then check that the dry-run lists the expected slots and the new migration before applying:
+   ```sh
+   pnpm --filter backend db:sandbox:bootstrap --dry-run
+   pnpm --filter backend db:sandbox:bootstrap
+   ```
+4. **Verify.** Require `DML user verified & seed clean` for every slot and the final `Completed bootstrap` line. On any failure, keep the demo disabled, fix the cause and check which slots already applied the migration before rerunning. MySQL/TiDB DDL is not rolled back, and the migration has no `down`.
+5. **Deploy and re-enable.** Deploy the new image by digest with the demo still disabled ([`deploy/vps/README.md`](../deploy/vps/README.md)). Then set `DEMO_SANDBOX_ENABLED=true`, run `docker compose up -d`, repeat the smoke test with `SMOKE_EXPECT_DEMO_ENABLED=true`, and check one simulated demo purchase.
+
+The existing database-wide `SELECT, INSERT, UPDATE, DELETE` slot grants cover the new table. Do not add privileges. Rolling the image back can leave the table in place: its `Order` foreign key cascades deletes.

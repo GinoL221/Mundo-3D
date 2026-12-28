@@ -1,4 +1,10 @@
-import type { ModelStatic, Sequelize, Transaction } from 'sequelize';
+import {
+  DataTypes,
+  type Model,
+  type ModelStatic,
+  type Sequelize,
+  type Transaction,
+} from 'sequelize';
 import {
   RunFencedSandboxReset,
   type SandboxResetIdentity,
@@ -32,16 +38,31 @@ import { SequelizeSandboxReceiptWriter } from './SequelizeSandboxReceiptWriter';
 import { SequelizeSandboxResetFence } from './SequelizeSandboxResetFence';
 
 export interface SandboxSlotModelGraph {
-  readonly models: ReturnType<typeof initializeModelsForConnection>;
+  readonly models: ReturnType<typeof initializeModelsForConnection> & {
+    readonly DemoCheckoutPayment: ModelStatic<Model>;
+  };
   readonly fenceModel: ModelStatic<DemoSandboxFenceRecord>;
   readonly receiptModel: ModelStatic<DemoSandboxResetReceiptRecord>;
 }
 
 type SlotGraphFactory = (connection: Sequelize) => SandboxSlotModelGraph;
 
+// Wipe/count only, so it maps just the key. The distinct model name avoids replacing
+// the checkout store's model on the same slot connection.
+function defineCheckoutPaymentResetModel(connection: Sequelize): ModelStatic<Model> {
+  return connection.define(
+    'DemoCheckoutPaymentReset',
+    { orderId: { field: 'id_order', type: DataTypes.INTEGER, primaryKey: true } },
+    { tableName: 'DemoCheckoutPayment', timestamps: false, freezeTableName: true },
+  );
+}
+
 function defaultGraphFactory(connection: Sequelize): SandboxSlotModelGraph {
   return {
-    models: initializeModelsForConnection(connection),
+    models: {
+      ...initializeModelsForConnection(connection),
+      DemoCheckoutPayment: defineCheckoutPaymentResetModel(connection),
+    },
     fenceModel: createDemoSandboxFenceModel(connection),
     receiptModel: createDemoSandboxResetReceiptModel(connection),
   };
@@ -173,6 +194,7 @@ export class SequelizeDemoSandboxResetAdapter implements DemoSandboxResetPort {
     const seed = buildDemoSandboxSeedData(slotId);
 
     // Child-to-parent FK order using transactional DELETE (never TRUNCATE/DDL).
+    await models.DemoCheckoutPayment.destroy({ where: {}, transaction });
     await models.OrderItem.destroy({ where: {}, transaction });
     await models.Order.destroy({ where: {}, transaction });
     await models.ShoppingCart.destroy({ where: {}, transaction });
@@ -200,6 +222,7 @@ export class SequelizeDemoSandboxResetAdapter implements DemoSandboxResetPort {
   ): Promise<boolean> {
     const opts = transaction ? { transaction } : {};
     const residualCounts = await Promise.all([
+      models.DemoCheckoutPayment.count(opts),
       models.ShoppingCart.count(opts),
       models.EmailConfirmationToken.count(opts),
       models.RememberToken.count(opts),
