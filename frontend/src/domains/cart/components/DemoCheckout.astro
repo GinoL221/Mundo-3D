@@ -59,6 +59,10 @@
           <input type="radio" name="method" value="cash" aria-describedby="demo-cash-hint" />
           <span>Efectivo al retirar <small id="demo-cash-hint">Solo con retiro en el taller</small></span>
         </label>
+        <label class="demo-checkout__option">
+          <input type="radio" name="method" value="qr" />
+          <span>Pago con QR <small>Solo demo: sin dinero real</small></span>
+        </label>
         <label class="demo-checkout__option" id="demo-mercadopago" hidden>
           <input type="radio" name="method" value="mercadopago" />
           <span>Mercado Pago <small>Modo de prueba, en su sitio</small></span>
@@ -128,6 +132,7 @@
   import {
     demoCheckout,
     acknowledgeUnverifiableDemoAttempt,
+    demoOrderLinkText,
     demoResultText,
     demoShippingCost,
     fetchDemoCheckoutOptions,
@@ -157,6 +162,7 @@
     transfer: 'Transferencia bancaria',
     cash: 'Efectivo al retirar',
     mercadopago: 'Mercado Pago',
+    qr: 'Pago con QR',
   };
   const STATUS_TITLES: Record<DemoPaymentStatus, string> = {
     approved: 'Pago aprobado',
@@ -336,7 +342,10 @@
     setText('demo-result-shipping', order.shipping ? formatPrice(order.shipping) : 'Gratis');
     setText('demo-result-total', formatPrice(order.total));
     const link = byId<HTMLAnchorElement>('demo-order-link');
-    if (link) link.href = `/order?id=${order.orderId}`;
+    if (link) {
+      link.href = `/order?id=${order.orderId}`;
+      link.textContent = demoOrderLinkText(order);
+    }
     const gatewayLink = byId<HTMLAnchorElement>('demo-gateway-link');
     if (gatewayLink && safeUrl) gatewayLink.href = safeUrl;
     setHidden('demo-gateway-link', !safeUrl);
