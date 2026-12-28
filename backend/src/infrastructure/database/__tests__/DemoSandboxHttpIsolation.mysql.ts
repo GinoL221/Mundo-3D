@@ -870,6 +870,112 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
     expect(afterReset.status).toBe(401);
   }, 30_000);
 
+  it('5b. settles a buyer QR anonymously once without affecting the other slot', async () => {
+    setActiveDemoSandboxRuntime(runtime);
+    const buyer = await openVisitor('198.51.100.15');
+    expect(buyer.slotId).not.toBe(visitorB.slotId);
+    const auth = [`${A}=${buyer.auth}`, `${C}=${buyer.csrf}`];
+    const write = { ck: auth, csrf: buyer.csrf };
+    const [conn, sibling] = [connections.get(buyer.slotId), connections.get(visitorB.slotId)];
+    const snapshot = async (db: Sequelize) => {
+      const [product] = await sel<{ stock: number; price: string }>(
+        db,
+        'SELECT stock, price FROM `Product` WHERE id_product = 1',
+      );
+      return {
+        stock: Number(product.stock),
+        price: Number(product.price),
+        orders: await countRows(db, 'Order'),
+        items: await countRows(db, 'OrderItem'),
+        payments: await countRows(db, 'DemoCheckoutPayment'),
+      };
+    };
+    const seed = await snapshot(conn);
+    const siblingSeed = await snapshot(sibling);
+    const items = [{ productId: 1, quantity: 2 }];
+    expect((await send('put', '/api/demo/cart', { ...write, body: { items } })).status).toBe(200);
+    const checkout = await send('post', '/api/demo/orders/checkout', {
+      ...write,
+      idem: 'demo-qr-checkout',
+      body: { delivery: 'pickup', method: 'qr', items },
+    });
+    expect(checkout.status).toBe(201);
+    expect(checkout.body).toMatchObject({
+      orderId: expect.any(Number),
+      status: 'pending',
+      method: 'qr',
+      total: seed.price * 2,
+    });
+    const orderId = checkout.body.orderId as number;
+    const placed = await snapshot(conn);
+    expect(placed).toEqual({
+      ...seed,
+      stock: seed.stock - 2,
+      orders: seed.orders + 1,
+      items: seed.items + 1,
+      payments: seed.payments + 1,
+    });
+
+    const issuePath = `/api/demo/orders/${orderId}/payment/qr`;
+    expect((await send('post', issuePath, { ck: auth })).status).toBe(403);
+    const issued = await send('post', issuePath, write);
+    expect(issued.status).toBe(200);
+    expect(issued.body.token).toEqual(expect.any(String));
+    expect(issued.body.token.length).toBeGreaterThan(0);
+    expect(Date.parse(issued.body.expiresAt)).toBeGreaterThan(Date.now());
+    const token = issued.body.token as string;
+    const preview = await send('post', '/api/demo/qr/preview', { body: { token } });
+    expect([preview.status, preview.body]).toEqual([
+      200,
+      {
+        orderId,
+        amount: checkout.body.total.toFixed(2),
+        expiresAt: issued.body.expiresAt,
+        serverNow: expect.any(String),
+      },
+    ]);
+    const resolve = (outcome: string) =>
+      send('post', '/api/demo/qr/resolve', { body: { token, outcome } });
+    const approved = await resolve('approved');
+    expect([approved.status, approved.body]).toEqual([200, { status: 'approved' }]);
+    const second = await resolve('rejected');
+    expect(second.status).toBeGreaterThanOrEqual(400);
+    expect(second.status).toBeLessThan(500);
+
+    const [detail, payment] = await Promise.all([
+      send('get', `/api/demo/orders/${orderId}`, { ck: auth }),
+      send('get', `/api/demo/orders/${orderId}/payment`, { ck: auth }),
+    ]);
+    expect([detail.status, detail.body.status, payment.status, payment.body.status]).toEqual([
+      200,
+      'PAID',
+      200,
+      'approved',
+    ]);
+    const [row] = await sel<{ order_status: string; payment_status: string }>(
+      conn,
+      'SELECT o.order_status, p.payment_status FROM `Order` o ' +
+        'JOIN `DemoCheckoutPayment` p ON p.id_order = o.id_order WHERE o.id_order = ?',
+      [orderId],
+    );
+    expect(row).toEqual({ order_status: 'PAID', payment_status: 'approved' });
+    expect(await snapshot(conn)).toEqual(placed);
+    expect(await snapshot(sibling)).toEqual(siblingSeed);
+    expect((await send('get', '/api/demo/session', { ck: `${A}=${visitorB.auth}` })).status).toBe(
+      200,
+    );
+
+    expect((await send('delete', '/api/demo/session', write)).status).toBe(204);
+    const reset = new ResetDemoSandboxSlotUseCase(
+      slotRepo,
+      resetAdapter,
+      { now: () => new Date() },
+      { next: () => crypto.randomUUID() },
+    );
+    await expect(reset.execute(buyer.slotId, buyer.leaseId)).resolves.toBe('available');
+    expect(await snapshot(conn)).toEqual(seed);
+  }, 30_000);
+
   it('6. claims one hosted preference within one grace window and replays without repeating it', async () => {
     setActiveDemoSandboxRuntime(runtime);
     const buyer = await openVisitor('198.51.100.14');

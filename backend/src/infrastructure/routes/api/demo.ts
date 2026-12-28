@@ -3,6 +3,7 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { validationResult } from 'express-validator';
 import { Role } from '../../../domain/Role';
 import { demoCheckoutController as checkout } from '../../controllers/demoCheckoutController';
+import { demoQrController as qr } from '../../controllers/demoQrController';
 import { DemoSandboxSessionController } from '../../controllers/DemoSandboxSessionController';
 import {
   createDemoSandboxBuyerControllers as getBuyer,
@@ -138,7 +139,16 @@ export function createDemoRouter(o: DemoRouterOptions = {}): Router {
     run((b) => b.orders.create),
     run((b) => b.commissions.create),
   ];
+  const qrNoStore: RequestHandler = (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  };
+  const qrLimit = makeLim(w, 60, cmMsg);
+  router.post(['/qr/preview', '/qr/resolve', '/orders/:id/payment/qr'], qrNoStore);
   router.use(ses.requireDemoSandboxEnabled);
+  router.post('/qr/preview', qrLimit, qr.preview);
+  router.post('/qr/resolve', qrLimit, qr.resolve);
+  router.post('/orders/:id/payment/qr', qrLimit, ...write, buyerOnly, qr.issue);
   const mercadoPago = loadDemoMercadoPagoConfig(o.env ?? process.env);
   if (mercadoPago) {
     const provider = createDemoMercadoPagoProvider(mercadoPago);
