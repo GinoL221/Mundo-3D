@@ -1,6 +1,7 @@
 ---
 // Order-detail view. Self-contained component that reads `?id=` and
 // coordinates loading, unauthenticated, not-found, error, and detail states.
+import OrderQr from './OrderQr.astro';
 ---
 
 <section id="order-region" class="orders-region" aria-busy="true" aria-label="Detalle del pedido">
@@ -105,6 +106,7 @@
         <span>Total</span>
         <strong id="order-total" class="orders-tabular"></strong>
       </p>
+      <OrderQr />
       <div id="order-payment-actions" class="demo-payment__actions" hidden>
         <p id="order-payment-error" class="demo-payment__error" role="alert" hidden></p>
         <p id="order-payment-status" class="demo-payment__status" role="status"></p>
@@ -164,6 +166,8 @@
   import { demoCredentialGeneration, hydrateDemoSession, isDemoSessionActive } from '../../../config';
   import { formatPrice } from '../../../lib/format/price';
   import { fetchOrder } from '../services/order.service';
+  import { mountOrderQr } from '../services/orderQrView';
+  import { createPaymentReadFence } from '../services/orderQr';
   import type { OrderViewModel } from '../services/order.service';
   import { formatOrderStatus, presentOrder } from '../services/orderPresenter';
   import {
@@ -230,10 +234,26 @@
     setHidden(freshBtn, snapshot === null);
   }
   let reviewedLease: ReturnType<typeof captureDemoPaymentLease> = null;
+  const paymentReadFence = createPaymentReadFence();
+  const orderQr = mountOrderQr({
+    onSettled: (settled) => void applySettled(settled),
+    onRestore: () => void loadOrder(),
+  });
+
+  // The QR was confirmed or rejected elsewhere while this page watched.
+  async function applySettled(settled: DemoPayment): Promise<void> {
+    if (settled.orderId !== getOrderId() || !requireReviewedLease()) return;
+    renderPayment({ kind: 'ok', payment: settled });
+    const { title } = presentDemoPayment(settled, formatPrice);
+    setText('order-payment-status', `Estado consultado: ${title}.`);
+    byId('order-payment-title')?.focus();
+    await refreshOrderStatus(settled.orderId);
+  }
 
   function requireReviewedLease(): boolean {
     if (isDemoPaymentLeaseCurrent(reviewedLease)) return true;
     payment = null;
+    orderQr.stop();
     setHidden(byId('order-payment-gateway'), true);
     setHidden(retryForm, true);
     setHidden(checkBtn, true);
@@ -269,8 +289,11 @@
   }
 
   function renderPayment(lookup: DemoPaymentLookup): void {
+    paymentReadFence.changed();
     setRecovery(null);
     payment = lookup.kind === 'ok' ? lookup.payment : null;
+    if (payment?.method === 'qr' && payment.status === 'pending') orderQr.show(payment.orderId);
+    else if (lookup.kind !== 'unknown') orderQr.stop();
     setHidden(byId('order-payment'), lookup.kind === 'none');
     setHidden(byId('order-payment-actions'), lookup.kind === 'none');
     if (lookup.kind === 'none') return;
@@ -298,9 +321,13 @@
     setHidden(byId('order-payment-gateway'), !view?.gatewayUrl);
   }
 
-  // The order's own state changes along with its payment.
+  // Only the latest badge read for the displayed order may update it.
+  let badgeRevision = 0;
   async function refreshOrderStatus(idOrder: number): Promise<void> {
+    const revision = ++badgeRevision;
+    const binding = reviewedLease;
     const result = await fetchOrder(idOrder);
+    if (revision !== badgeRevision || reviewedLease !== binding || getOrderId() !== idOrder) return;
     if (requireReviewedLease() && result.ok) setText('order-status', formatOrderStatus(result.order.status));
   }
 
@@ -400,6 +427,8 @@
     }
 
     showLoading();
+    paymentReadFence.changed();
+    orderQr.stop();
     reviewedLease = null;
     if (isDemoSessionActive()) await hydrateDemoSession();
     const demoActive = isDemoSessionActive();
@@ -439,11 +468,18 @@
     if (checkBtn) checkBtn.disabled = true;
     showPaymentError('');
     setText('order-payment-status', 'Consultando el estado del pago…');
-    const lookup = await fetchDemoPayment(idOrder);
-    if (!requireReviewedLease()) return;
+    const binding = reviewedLease;
+    const lookup = await paymentReadFence.read(
+      fetchDemoPayment(idOrder),
+      () => reviewedLease === binding && isDemoPaymentLeaseCurrent(binding) && getOrderId() === idOrder,
+    );
     refreshBtn.disabled = false;
     if (checkBtn) checkBtn.disabled = false;
-    if (lookup.kind !== 'ok') {
+    if (!lookup) {
+      if (reviewedLease === binding) requireReviewedLease();
+      return;
+    }
+    if (lookup.kind !== 'ok' || lookup.payment.orderId !== idOrder) {
       setText('order-payment-status', '');
       showPaymentError('No pudimos actualizar el estado. Probá de nuevo en unos instantes.');
       return;

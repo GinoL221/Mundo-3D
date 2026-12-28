@@ -1,0 +1,21 @@
+---
+import '../../../styles/components/order-qr.css';
+---
+
+<div id="order-qr" class="order-qr" hidden>
+  <div id="order-qr-code" class="order-qr__code" hidden>
+    <svg role="img" aria-label="Código QR del pago simulado" shape-rendering="crispEdges">
+      <path></path>
+    </svg>
+  </div>
+  <p id="order-qr-status" role="status"></p>
+  <p id="order-qr-expiry" class="order-qr__expiry" hidden>
+    El código vence a las <time class="orders-tabular"></time>.
+  </p>
+  <a id="order-qr-link" target="_blank" rel="noopener noreferrer" hidden>
+    Abrir la billetera en este dispositivo (pestaña nueva)
+  </a>
+  <button id="order-qr-renew" type="button" class="ui-btn ui-btn--secondary">
+    Generar un código nuevo
+  </button>
+</div>

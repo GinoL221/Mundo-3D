@@ -21,7 +21,7 @@ export interface DemoPayment {
   status: DemoPaymentStatus;
   delivery: 'pickup' | 'shipping';
   address?: 'centro' | 'norte';
-  method: 'card' | 'transfer' | 'cash' | 'mercadopago';
+  method: 'card' | 'transfer' | 'cash' | 'mercadopago' | 'qr';
   shipping: number;
   /** Shipping included. */
   total: number;
@@ -67,6 +67,7 @@ const METHOD_NAMES: Record<DemoPayment['method'], string> = {
   transfer: 'Transferencia bancaria',
   cash: 'Efectivo al retirar',
   mercadopago: 'Mercado Pago',
+  qr: 'Pago con QR',
 };
 
 const ADDRESS_NAMES = { centro: 'Centro', norte: 'Norte' } as const;
@@ -393,6 +394,9 @@ export function presentDemoPayment(payment: DemoPayment, formatAmount: AmountFor
 
   let text = STATUS_TEXTS[status];
   if (status === 'pending' && method === 'cash') text = 'Pagás en efectivo cuando lo retires.';
+  if (status === 'pending' && method === 'qr') {
+    text = 'Pagá con el código QR desde la billetera de demostración. No se mueve dinero real.';
+  }
   if (method === 'mercadopago' && status === 'pending' && !gatewayUrl) {
     const problem = pendingUrl
       ? 'El enlace de pago no es de Mercado Pago y no lo abrimos.'
