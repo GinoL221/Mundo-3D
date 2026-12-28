@@ -24,6 +24,8 @@ export interface DemoSandboxSlotSnapshot {
   quarantineReason: string | null;
 }
 
+const checkoutIdleCapMs = 10 * 60_000;
+
 const activeStatuses = new Set<DemoSandboxSlotStatus>(['leased', 'draining', 'resetting']);
 const statuses = new Set<DemoSandboxSlotStatus>([
   'available',
@@ -62,6 +64,10 @@ function expirationFrom(now: Date, durationMs: number): Date {
 
 function minDate(left: Date, right: Date): Date {
   return left.getTime() <= right.getTime() ? left : right;
+}
+
+function maxDate(left: Date, right: Date): Date {
+  return left.getTime() >= right.getTime() ? left : right;
 }
 
 export class DemoSandboxSlot {
@@ -181,9 +187,39 @@ export class DemoSandboxSlot {
     this.state = {
       ...this.state,
       lastActivityAt: cloneDate(now),
-      idleExpiresAt: minDate(expirationFrom(now, policy.idleTimeoutMs), absoluteExpiresAt),
+      // A heartbeat never shortens a longer idle deadline, such as a checkout extension.
+      idleExpiresAt: minDate(
+        maxDate(idleExpiresAt, expirationFrom(now, policy.idleTimeoutMs)),
+        absoluteExpiresAt,
+      ),
     };
     return true;
+  }
+
+  /**
+   * Holds the idle deadline open until `deadline`, at most ten minutes ahead and never past the
+   * absolute one. Returns the resulting idle deadline, or null when the lease is not active.
+   */
+  extendCheckoutIdle(leaseId: string, deadline: Date, now: Date): Date | null {
+    assertDate(deadline);
+    assertDate(now);
+    if (this.state.status !== 'leased' || this.state.leaseId !== leaseId) {
+      return null;
+    }
+
+    const idleExpiresAt = this.state.idleExpiresAt;
+    const absoluteExpiresAt = this.state.absoluteExpiresAt;
+    if (!idleExpiresAt || !absoluteExpiresAt) {
+      throw new Error('Leased demo sandbox slot is missing expiry timestamps');
+    }
+    if (now.getTime() >= idleExpiresAt.getTime() || now.getTime() >= absoluteExpiresAt.getTime()) {
+      return null;
+    }
+
+    const requested = minDate(deadline, expirationFrom(now, checkoutIdleCapMs));
+    const extended = minDate(maxDate(idleExpiresAt, requested), absoluteExpiresAt);
+    this.state = { ...this.state, idleExpiresAt: new Date(extended.getTime()) };
+    return new Date(extended.getTime());
   }
 
   expireIfDue(now: Date): boolean {

@@ -159,15 +159,19 @@ describe('demoCheckout', () => {
             : 'Esperá',
       });
       expect(cartItems.get()).toEqual(CART);
-      // The failed refresh expired the demo cookie; the attempt returns with it.
+      // A disappeared cookie is a new generation even if the same bytes return.
       document.cookie = 'm3d_demo_csrf=demo.sig';
-      expect(getUnresolvedDemoChoices()).toEqual(CHOICES);
-      await demoCheckout(changed);
+      if (status === 401) {
+        expect(getUnresolvedDemoChoices()).toBeNull();
+      } else {
+        expect(getUnresolvedDemoChoices()).toEqual(CHOICES);
+        await demoCheckout(changed);
+      }
 
       const [first, ...retries] = fetchMock.mock.calls
         .filter(([url]) => String(url).endsWith('/checkout'))
         .map((call) => call[1]);
-      expect(retries).toHaveLength(2);
+      expect(retries).toHaveLength(status === 401 ? 1 : 2);
       for (const retry of retries) {
         expect(retry.headers['Idempotency-Key']).toBe(first.headers['Idempotency-Key']);
         expect(retry.body).toBe(first.body);
@@ -250,18 +254,18 @@ describe('demoCheckout', () => {
     expect(fetchMock.mock.calls[0][0]).toContain('/api/demo/orders/checkout/options');
   });
 
-  it('accepts only https://www.mercadopago.com.ar redirect URLs', () => {
-    const valid = 'https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=1';
-    expect(safeMercadoPagoUrl(valid)).toBe(valid);
+  it('guards redirect URLs with the shared Mercado Pago rule', () => {
+    for (const valid of [
+      'https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=1',
+      'https://www.mercadopago.com/mla/checkout/start?pref_id=1',
+    ]) {
+      expect(safeMercadoPagoUrl(valid)).toBe(valid);
+    }
     for (const url of [
       'http://www.mercadopago.com.ar/x',
-      'https://mercadopago.com.ar/x',
+      'https://www.mercadopago.com/x',
       'https://www.mercadopago.com.ar.evil.example/x',
-      'https://user@www.mercadopago.com.ar/x',
-      'https://www.mercadopago.com.ar:8443/x',
-      'javascript:alert(1)',
-      '//www.mercadopago.com.ar/x',
-      '',
+      'https://user@www.mercadopago.com/mla/checkout/start',
       undefined,
     ]) {
       expect(safeMercadoPagoUrl(url)).toBeNull();

@@ -3,19 +3,23 @@ import { createDemoSandboxFenceModel } from '../../database/models/DemoSandboxFe
 import type { initializeModelsForConnection } from '../../database/models/registerModels';
 import type { OrderStatus } from '../../domain/entities/Order';
 import { DemoCheckoutException } from '../../domain/exceptions/DemoCheckoutException';
-import type {
-  DemoCheckoutEntry,
-  DemoCheckoutFenceSnapshot,
-  DemoCheckoutPayment,
-  DemoCheckoutStorePort,
+import {
+  DEMO_CHECKOUT_MAX_ATTEMPTS,
+  type DemoCheckoutAttempt,
+  type DemoCheckoutEntry,
+  type DemoCheckoutFenceSnapshot,
+  type DemoCheckoutPayment,
+  type DemoCheckoutStorePort,
 } from '../../domain/ports/DemoCheckoutPorts';
 import type { TransactionContext } from '../../domain/ports/UnitOfWorkPort';
 import { resolveScopedTransaction } from './scopedTransactionContext';
 
-type Row = Omit<DemoCheckoutPayment, 'retryKeys' | 'shipping' | 'total'> & {
+type Row = Omit<DemoCheckoutPayment, 'retryKeys' | 'shipping' | 'total' | 'attempts'> & {
   retryKeys: string;
   shipping: number | string;
   total: number | string;
+  // MySQL drivers return JSON columns parsed; MariaDB returns text.
+  attempts?: unknown;
 };
 type PaymentRecord = Model<Row> & Row;
 
@@ -41,15 +45,94 @@ function definePaymentModel(connection: Sequelize): ModelStatic<PaymentRecord> {
       retryKeys: { field: 'retry_keys', type: DataTypes.TEXT, allowNull: false },
       reference: text('provider_reference', 255, true),
       redirectUrl: text('redirect_url', 2048, true),
+      // Column type is JSON; serialization and validation happen in this store.
+      attempts: { field: 'attempts', type: DataTypes.TEXT('long'), allowNull: true },
     },
     { tableName: 'DemoCheckoutPayment', timestamps: false, freezeTableName: true },
   );
 }
 
-const toRow = (payment: DemoCheckoutPayment): Row => ({
-  ...payment,
-  retryKeys: JSON.stringify(payment.retryKeys),
-});
+type Check = (value: unknown) => boolean;
+
+const nullable =
+  (check: Check): Check =>
+  (value) =>
+    value === null || check(value);
+const boundedText =
+  (length: number): Check =>
+  (value) =>
+    typeof value === 'string' && value.length > 0 && value.length <= length;
+const isOutcome: Check = (value) =>
+  value === 'approved' || value === 'pending' || value === 'rejected';
+const isTimestamp: Check = (value) => {
+  if (typeof value !== 'string') return false;
+  const date = new Date(value);
+  return !Number.isNaN(date.getTime()) && date.toISOString() === value;
+};
+
+const ATTEMPT_FIELDS: Record<keyof DemoCheckoutAttempt, Check> = {
+  attempt: (value) =>
+    Number.isInteger(value) && Number(value) >= 1 && Number(value) <= DEMO_CHECKOUT_MAX_ATTEMPTS,
+  retryKey: nullable(boundedText(255)),
+  requestedOutcome: nullable(isOutcome),
+  status: isOutcome,
+  preferenceId: nullable(boundedText(255)),
+  paymentId: nullable(boundedText(255)),
+  redirectUrl: nullable(boundedText(2048)),
+  preferenceStartsAt: nullable(isTimestamp),
+  preferenceExpiresAt: nullable(isTimestamp),
+  claimToken: nullable(boundedText(255)),
+  claimExpiresAt: nullable(isTimestamp),
+};
+
+function isAttempt(value: unknown): value is DemoCheckoutAttempt {
+  if (typeof value !== 'object' || value === null) return false;
+  const entry = value as Record<string, unknown>;
+  const fields = Object.entries(ATTEMPT_FIELDS);
+  if (Object.keys(entry).length !== fields.length) return false;
+  if (!fields.every(([name, check]) => check(entry[name]))) return false;
+  const { preferenceStartsAt: start, preferenceExpiresAt: end } =
+    entry as unknown as DemoCheckoutAttempt;
+  return (
+    (entry.attempt === 1) === (entry.retryKey === null) &&
+    (start === null ? end === null : end !== null && Date.parse(end) > Date.parse(start)) &&
+    (entry.claimToken === null) === (entry.claimExpiresAt === null)
+  );
+}
+
+function assertJournal(value: unknown): asserts value is DemoCheckoutAttempt[] {
+  const valid =
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= DEMO_CHECKOUT_MAX_ATTEMPTS &&
+    value.every(isAttempt) &&
+    value.every((entry, i) => i === 0 || entry.attempt > value[i - 1]!.attempt) &&
+    new Set(value.map((entry) => entry.retryKey ?? entry.attempt)).size === value.length;
+  if (!valid) throw new Error('Invalid demo checkout attempt journal');
+}
+
+function parseJournal(stored: unknown): DemoCheckoutAttempt[] {
+  let value = stored;
+  if (typeof stored === 'string') {
+    try {
+      value = JSON.parse(stored);
+    } catch {
+      value = undefined;
+    }
+  }
+  assertJournal(value);
+  return value;
+}
+
+// An absent journal is omitted, so an update never erases a stored one.
+function toRow({ attempts, ...payment }: DemoCheckoutPayment): Row {
+  if (attempts !== undefined) assertJournal(attempts);
+  return {
+    ...payment,
+    retryKeys: JSON.stringify(payment.retryKeys),
+    ...(attempts !== undefined && { attempts: JSON.stringify(attempts) }),
+  };
+}
 
 /** Slot-scoped store: every model is bound to one slot connection. */
 export class SequelizeDemoCheckoutStore implements DemoCheckoutStorePort {
@@ -135,7 +218,7 @@ export class SequelizeDemoCheckoutStore implements DemoCheckoutStorePort {
     if (!order) return null;
     const row = await this.payments.findByPk(orderId, options);
     if (!row) return null;
-    const { retryKeys, shipping, total, ...rest } = row.get({ plain: true }) as Row;
+    const { retryKeys, shipping, total, attempts, ...rest } = row.get({ plain: true }) as Row;
     return {
       userId: Number(order.idUser),
       orderStatus: order.orderStatus as OrderStatus,
@@ -144,6 +227,7 @@ export class SequelizeDemoCheckoutStore implements DemoCheckoutStorePort {
         retryKeys: JSON.parse(retryKeys) as string[],
         shipping: Number(shipping),
         total: Number(total),
+        ...(attempts != null && { attempts: parseJournal(attempts) }),
       },
     };
   }

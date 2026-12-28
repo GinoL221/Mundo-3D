@@ -5,7 +5,10 @@ import { ExpireDemoSandboxLeasesUseCase } from '../../../application/use-cases/E
 import { ResetDemoSandboxSlotUseCase } from '../../../application/use-cases/ResetDemoSandboxSlotUseCase';
 import { initializeModelsForConnection } from '../../../database/models/registerModels';
 import { Role } from '../../../domain/Role';
+import { ScopedSequelizeUnitOfWork } from '../../persistence/ScopedSequelizeUnitOfWork';
+import { SequelizeDemoCheckoutGrace } from '../../persistence/SequelizeDemoCheckoutGrace';
 import { SequelizeDemoSandboxResetAdapter } from '../../persistence/SequelizeDemoSandboxResetAdapter';
+import { resolveScopedTransaction } from '../../persistence/scopedTransactionContext';
 import { SequelizeDemoSandboxSlotRepository } from '../../repositories/SequelizeDemoSandboxSlotRepository';
 import {
   createDemoSandboxConnections,
@@ -45,6 +48,8 @@ const SLOT_CONTROL_MIGRATIONS: readonly MigrationModule[] = [
   require('../../../database/slot-migrations/20261102000000-demo-sandbox-fence'),
   require('../../../database/slot-migrations/20261103000000-demo-sandbox-reset-receipt'),
   require('../../../database/slot-migrations/20261226000000-demo-checkout-payment'),
+  require('../../../database/slot-migrations/20261227000000-demo-checkout-grace'),
+  require('../../../database/slot-migrations/20261227000001-demo-checkout-attempts'),
 ];
 
 const opened: Sequelize[] = [];
@@ -111,6 +116,13 @@ async function insertCheckoutPayment(conn: Sequelize, orderId: number): Promise<
       'payment_status, shipping, total, attempt, retry_keys) VALUES ' +
       "(?, 'lease', 'shipping', 'centro', 'card', 'rejected', 3500, 3599, 1, '[]')",
     { replacements: [orderId] },
+  );
+}
+
+function reserveGrace(conn: Sequelize, leaseId: string, deadline: Date): Promise<Date> {
+  const grace = new SequelizeDemoCheckoutGrace(conn);
+  return new ScopedSequelizeUnitOfWork(conn).runInTransaction((tx) =>
+    grace.reserve(leaseId, deadline, tx),
   );
 }
 
@@ -201,6 +213,7 @@ describe('SequelizeDemoSandboxResetAdapter on disposable MySQL 8.0', () => {
       createdAt: start,
     });
     await insertCheckoutPayment(connections.get('slot-b'), sentinel.idOrder);
+    await reserveGrace(connections.get('slot-b'), 'lease-b', start);
 
     // Dirty every business table in slot-a, including an injected ADMIN user.
     const modelsA = initializeModelsForConnection(connections.get('slot-a'));
@@ -275,7 +288,9 @@ describe('SequelizeDemoSandboxResetAdapter on disposable MySQL 8.0', () => {
       createdAt: start,
     });
 
+    await reserveGrace(connections.get('slot-a'), 'lease-a', start);
     expect(await countTable(connections.get('slot-a'), 'DemoCheckoutPayment')).toBe(1);
+    expect(await countTable(connections.get('slot-a'), 'DemoCheckoutGrace')).toBe(1);
 
     const expiredAt = new Date(start.getTime() + 120_000);
     const expired = await new ExpireDemoSandboxLeasesUseCase(slotRepo, {
@@ -307,6 +322,7 @@ describe('SequelizeDemoSandboxResetAdapter on disposable MySQL 8.0', () => {
       'RememberToken',
       'EmailConfirmationToken',
       'DemoCheckoutPayment',
+      'DemoCheckoutGrace',
     ]) {
       expect(await countTable(connA, emptyTable)).toBe(0);
     }
@@ -350,8 +366,15 @@ describe('SequelizeDemoSandboxResetAdapter on disposable MySQL 8.0', () => {
     await connA.query('DELETE FROM `DemoCheckoutPayment`');
     await expect(resetAdapter.verify('slot-a', 0, attemptA)).resolves.toBe(true);
 
+    // So must a leftover grace reservation.
+    await reserveGrace(connA, 'lease-a', start);
+    await expect(resetAdapter.verify('slot-a', 0, attemptA)).resolves.toBe(false);
+    await connA.query('DELETE FROM `DemoCheckoutGrace`');
+    await expect(resetAdapter.verify('slot-a', 0, attemptA)).resolves.toBe(true);
+
     // Sibling slot-b remained isolated with its seeded order + sentinel order intact.
     expect(await countTable(connections.get('slot-b'), 'DemoCheckoutPayment')).toBe(1);
+    expect(await countTable(connections.get('slot-b'), 'DemoCheckoutGrace')).toBe(1);
     expect(await countTable(connections.get('slot-b'), 'Order')).toBe(
       DEMO_SANDBOX_EXPECTED_COUNTS.orders + 1,
     );
@@ -391,6 +414,55 @@ describe('SequelizeDemoSandboxResetAdapter on disposable MySQL 8.0', () => {
     );
     expect(fenceRows).toEqual([{ generation: 2, state: 'open' }]);
   }, 30_000);
+
+  it('keeps the first committed grace deadline across concurrent transactions and retries', async () => {
+    const { passwords } = readConfig();
+    // Slot pools hold one connection, so real concurrency needs two of them.
+    const open = () =>
+      createDemoSandboxConnections({
+        host: '127.0.0.1',
+        port: 33317,
+        controlPlaneDatabase: CONTROL_DB,
+        slots: [
+          {
+            slotId: 'slot-a',
+            database: SLOT_DBS[0],
+            username: SLOT_USERS[0],
+            password: passwords[1],
+          },
+        ],
+      });
+    const pools = [open(), open()];
+    const leaseId = crypto.randomUUID();
+    const deadlines = [new Date('2026-11-23T12:10:00.123Z'), new Date('2026-11-23T12:19:00.456Z')];
+    let arrived = 0;
+    let release!: () => void;
+    const bothSnapshotted = new Promise<void>((resolve) => (release = resolve));
+    try {
+      const results = await Promise.all(
+        pools.map((pool, index) => {
+          const conn = pool.get('slot-a');
+          const grace = new SequelizeDemoCheckoutGrace(conn);
+          return new ScopedSequelizeUnitOfWork(conn).runInTransaction(async (tx) => {
+            // Both transactions read before either inserts, as a checkout would.
+            await conn.query('SELECT COUNT(*) FROM `DemoCheckoutGrace`', {
+              transaction: resolveScopedTransaction(tx, conn),
+            });
+            if (++arrived === pools.length) release();
+            await bothSnapshotted;
+            return grace.reserve(leaseId, deadlines[index], tx);
+          });
+        }),
+      );
+      expect(results[1]).toEqual(results[0]);
+      expect(deadlines).toContainEqual(results[0]);
+      await expect(
+        reserveGrace(pools[0].get('slot-a'), leaseId, new Date('2026-11-23T12:30:00.000Z')),
+      ).resolves.toEqual(results[0]);
+    } finally {
+      await Promise.all(pools.map((pool) => pool.closeAll()));
+    }
+  });
 
   it('rejects stale generations fail-closed without mutating data or writing a receipt', async () => {
     const staleAttempt = crypto.randomUUID();

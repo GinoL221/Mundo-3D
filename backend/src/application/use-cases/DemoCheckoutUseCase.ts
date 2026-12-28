@@ -1,20 +1,28 @@
-import { OrderStatus, type Order } from '../../domain/entities/Order';
+import type { Order } from '../../domain/entities/Order';
 import { DemoCheckoutException } from '../../domain/exceptions/DemoCheckoutException';
-import { IllegalOrderTransitionException } from '../../domain/exceptions/IllegalOrderTransitionException';
-import type {
-  DemoCheckoutAddress,
-  DemoCheckoutDelivery,
-  DemoCheckoutEntry,
-  DemoCheckoutFenceSnapshot,
-  DemoCheckoutMethod,
-  DemoCheckoutOrderPlacerPort,
-  DemoCheckoutOutcome,
-  DemoCheckoutPayment,
-  DemoCheckoutProviderPort,
-  DemoCheckoutStatus,
-  DemoCheckoutStorePort,
+import {
+  currentAttempt,
+  effectiveStatus,
+  findAttempt,
+  hasEarlierPending,
+  isStalePending,
+  markOrderPaid,
+  newAttempt,
+  withAttemptResult,
+  type DemoCheckoutAttempt,
+  type DemoCheckoutAddress,
+  type DemoCheckoutDelivery,
+  type DemoCheckoutEntry,
+  type DemoCheckoutFenceSnapshot,
+  type DemoCheckoutMethod,
+  type DemoCheckoutOrderPlacerPort,
+  type DemoCheckoutOutcome,
+  type DemoCheckoutPayment,
+  type DemoCheckoutPreferencePort,
+  type DemoCheckoutProviderPort,
+  type DemoCheckoutStatus,
+  type DemoCheckoutStorePort,
 } from '../../domain/ports/DemoCheckoutPorts';
-import type { LoggerPort } from '../../domain/ports/LoggerPort';
 import type { OrderRepositoryPort } from '../../domain/ports/OrderRepositoryPort';
 import type { TransactionContext, UnitOfWorkPort } from '../../domain/ports/UnitOfWorkPort';
 
@@ -53,9 +61,16 @@ export type DemoCheckoutSettlementResult = 'applied' | 'unchanged' | 'stale' | '
 
 const cents = (value: number): number => Math.round(value * 100);
 
-function effectiveStatus({ orderStatus, payment }: DemoCheckoutEntry): DemoCheckoutStatus {
-  if (orderStatus === OrderStatus.CANCELLED) return 'cancelled';
-  return orderStatus === OrderStatus.PAID ? 'approved' : payment.status;
+// Notifications arrive out of order. Approved beats pending beats rejected, and only
+// the payment known to be pending may reject its attempt.
+function supersedes(event: DemoCheckoutSettlement, target: DemoCheckoutAttempt): boolean {
+  if (target.status === 'approved') return false;
+  if (event.status === 'approved') return true;
+  if (isStalePending(target, event.status, event.reference)) return false;
+  if (event.status === 'pending') {
+    return target.status === 'rejected' || (!target.paymentId && !!event.reference);
+  }
+  return target.status === 'pending' && (!target.paymentId || target.paymentId === event.reference);
 }
 
 // The simulator approves cards immediately; transfer and cash wait for a manual confirmation.
@@ -100,7 +115,7 @@ export class DemoCheckoutUseCase {
     private readonly orders: Pick<OrderRepositoryPort, 'findById' | 'transitionStatus'>,
     private readonly placer: DemoCheckoutOrderPlacerPort,
     private readonly provider: DemoCheckoutProviderPort,
-    private readonly logger: LoggerPort,
+    private readonly preference: DemoCheckoutPreferencePort,
   ) {}
 
   async checkout(
@@ -135,16 +150,17 @@ export class DemoCheckoutUseCase {
             retryKeys: [],
             reference: null,
             redirectUrl: null,
+            attempts: [newAttempt(1, null, input.outcome ?? null, status)],
           },
           tx,
         );
         // `order` predates this line, so the payment total above counts shipping once.
         if (shipping > 0) await this.store.addShippingLine(order.idOrder, shipping, tx);
-        if (status === 'approved') await this.markPaid(order.idOrder, tx);
+        if (status === 'approved') await markOrderPaid(this.orders, order.idOrder, tx);
       },
     });
     await this.assertSameRequest(orderId, input);
-    await this.ensureRedirect(orderId, fence);
+    await this.preference.execute(orderId, fence);
     return this.get(userId, orderId);
   }
 
@@ -152,6 +168,8 @@ export class DemoCheckoutUseCase {
     const entry = this.owned(userId, await this.store.find(orderId));
     const { payment } = entry;
     const status = effectiveStatus(entry);
+    const { preferenceExpiresAt } = currentAttempt(payment);
+    const expired = preferenceExpiresAt !== null && Date.parse(preferenceExpiresAt) <= Date.now();
     return {
       orderId,
       status,
@@ -160,8 +178,30 @@ export class DemoCheckoutUseCase {
       method: payment.method,
       shipping: payment.shipping,
       total: payment.total,
-      ...(status === 'pending' && payment.redirectUrl && { redirectUrl: payment.redirectUrl }),
+      ...(status === 'pending' &&
+        payment.status === 'pending' &&
+        !hasEarlierPending(payment) &&
+        !expired &&
+        payment.redirectUrl && { redirectUrl: payment.redirectUrl }),
     };
+  }
+
+  async verifyRetry(
+    userId: number,
+    orderId: number,
+    idempotencyKey: string,
+    outcome: DemoCheckoutOutcome | undefined,
+  ): Promise<boolean> {
+    const { payment } = this.owned(userId, await this.store.find(orderId));
+    return (
+      payment.leaseId === this.lease.leaseId &&
+      payment.retryKeys.includes(idempotencyKey) &&
+      (payment.attempts?.some(
+        (attempt) =>
+          attempt.retryKey === idempotencyKey && attempt.requestedOutcome === (outcome ?? null),
+      ) ??
+        false)
+    );
   }
 
   async retry(
@@ -174,7 +214,14 @@ export class DemoCheckoutUseCase {
     await this.fenced(fence, async (tx) => {
       const entry = this.owned(userId, await this.store.lock(orderId, tx));
       const { payment } = entry;
-      if (payment.retryKeys.includes(idempotencyKey)) return;
+      if (payment.retryKeys.includes(idempotencyKey)) {
+        // Attempts stored without a journal have no outcome to compare.
+        const replayed = payment.attempts?.find((item) => item.retryKey === idempotencyKey);
+        if (replayed && replayed.requestedOutcome !== (outcome ?? null)) {
+          throw new DemoCheckoutException('IDEMPOTENCY_KEY_CONFLICT');
+        }
+        return;
+      }
       if (effectiveStatus(entry) !== 'rejected' || payment.retryKeys.length >= MAX_RETRIES) {
         throw new DemoCheckoutException('PAYMENT_NOT_RETRYABLE');
       }
@@ -188,12 +235,16 @@ export class DemoCheckoutUseCase {
           retryKeys: [...payment.retryKeys, idempotencyKey],
           reference: null,
           redirectUrl: null,
+          attempts: [
+            ...(payment.attempts ?? []),
+            newAttempt(payment.attempt + 1, idempotencyKey, outcome ?? null, status),
+          ],
         },
         tx,
       );
-      if (status === 'approved') await this.markPaid(orderId, tx);
+      if (status === 'approved') await markOrderPaid(this.orders, orderId, tx);
     });
-    await this.ensureRedirect(orderId, fence);
+    await this.preference.execute(orderId, fence);
     return this.get(userId, orderId);
   }
 
@@ -201,26 +252,36 @@ export class DemoCheckoutUseCase {
   async settle(
     event: DemoCheckoutSettlement,
     fence: DemoCheckoutFenceSnapshot,
+    stillLeased: () => Promise<boolean>,
   ): Promise<DemoCheckoutSettlementResult> {
     return this.fenced(fence, async (tx) => {
       const entry = await this.store.lock(event.orderId, tx);
-      if (!entry || !this.isCurrentAttempt(entry.payment, event.attempt)) return 'stale';
-      const { payment } = entry;
+      if (!(await stillLeased())) return 'stale';
+      const payment = entry?.payment;
+      const target = payment && findAttempt(payment, event.attempt);
+      if (
+        !payment ||
+        !target ||
+        payment.method !== 'mercadopago' ||
+        payment.leaseId !== this.lease.leaseId
+      ) {
+        return 'stale';
+      }
       if (event.currency !== 'ARS' || cents(event.amount) !== cents(payment.total)) {
         return 'amount_mismatch';
       }
       const current = effectiveStatus(entry);
       if (current === 'cancelled') return 'stale';
-      // Notifications arrive out of order: never downgrade to pending or leave approved.
-      if (current === 'approved' || current === event.status || event.status === 'pending') {
-        return 'unchanged';
-      }
+      if (current === 'approved' || !supersedes(event, target)) return 'unchanged';
       await this.store.save(
-        { ...payment, status: event.status, reference: event.reference ?? payment.reference },
+        withAttemptResult(payment, event.attempt, {
+          status: event.status,
+          paymentId: event.reference ?? null,
+        }),
         tx,
       );
-      if (event.status === 'approved') await this.markPaid(event.orderId, tx);
-      return 'applied';
+      if (event.status === 'approved') await markOrderPaid(this.orders, event.orderId, tx);
+      return event.status === target.status ? 'unchanged' : 'applied';
     });
   }
 
@@ -239,55 +300,6 @@ export class DemoCheckoutUseCase {
     }
   }
 
-  private isCurrentAttempt(payment: DemoCheckoutPayment, attempt: number): boolean {
-    return (
-      payment.method === 'mercadopago' &&
-      payment.leaseId === this.lease.leaseId &&
-      payment.attempt === attempt
-    );
-  }
-
-  private awaitsRedirect(entry: DemoCheckoutEntry | null, attempt: number): boolean {
-    return (
-      entry !== null &&
-      this.isCurrentAttempt(entry.payment, attempt) &&
-      effectiveStatus(entry) === 'pending' &&
-      !entry.payment.redirectUrl
-    );
-  }
-
-  // Runs after commit so no row lock is held during the provider call. A replay
-  // re-enters here, which recovers an attempt interrupted before its URL was saved.
-  private async ensureRedirect(orderId: number, fence: DemoCheckoutFenceSnapshot): Promise<void> {
-    const entry = await this.store.find(orderId);
-    if (!this.provider.isEnabled() || !entry) return;
-    const { attempt, total } = entry.payment;
-    if (!this.awaitsRedirect(entry, attempt)) return;
-    let patch: Partial<DemoCheckoutPayment>;
-    try {
-      const { reference, redirectUrl } = await this.provider.createCheckout({
-        ...this.lease,
-        orderId,
-        attempt,
-        amount: total,
-        currency: 'ARS',
-      });
-      patch = { reference, redirectUrl };
-    } catch (error) {
-      this.logger.warn(
-        { event: 'demo_checkout_initiate_failed', orderId, error: (error as Error).message },
-        'Demo checkout provider initiation failed; payment marked rejected for retry',
-      );
-      patch = { status: 'rejected' };
-    }
-    await this.fenced(fence, async (tx) => {
-      const locked = await this.store.lock(orderId, tx);
-      if (locked && this.awaitsRedirect(locked, attempt)) {
-        await this.store.save({ ...locked.payment, ...patch }, tx);
-      }
-    });
-  }
-
   private fenced<T>(
     fence: DemoCheckoutFenceSnapshot,
     work: (tx: TransactionContext) => Promise<T>,
@@ -296,16 +308,6 @@ export class DemoCheckoutUseCase {
       await this.store.assertFence(fence, tx);
       return work(tx);
     });
-  }
-
-  private async markPaid(orderId: number, tx: TransactionContext): Promise<void> {
-    const paid = await this.orders.transitionStatus(
-      orderId,
-      OrderStatus.AWAITING_PAYMENT,
-      OrderStatus.PAID,
-      tx,
-    );
-    if (!paid) throw new IllegalOrderTransitionException();
   }
 
   private requireProvider(method: DemoCheckoutMethod): void {

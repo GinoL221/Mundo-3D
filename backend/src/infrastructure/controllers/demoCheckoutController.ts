@@ -14,6 +14,7 @@ import { InsufficientStockException } from '../../domain/exceptions/Insufficient
 import type { DemoCheckoutFenceSnapshot } from '../../domain/ports/DemoCheckoutPorts';
 import { createDemoCheckout } from '../demoCheckout/composition';
 import { getDemoCheckoutProvider } from '../demoCheckout/provider';
+import { isLeaseActive } from '../demoCheckout/settle';
 import * as rtMod from '../maintenance/demoSandboxRuntime';
 import { validateActiveSandboxLease } from '../middlewares/demoSandboxSession';
 
@@ -97,6 +98,10 @@ type Action = (
   res: Response,
   useCase: DemoCheckoutUseCase,
   fence: () => Promise<DemoCheckoutFenceSnapshot | null>,
+  lookup: {
+    reconciliation: ReturnType<typeof createDemoCheckout>['reconciliation'];
+    stillLeased: () => Promise<boolean>;
+  },
 ) => Promise<void>;
 
 function route(action: Action): RequestHandler {
@@ -105,15 +110,19 @@ function route(action: Action): RequestHandler {
     const lease = req.sandbox;
     if (!runtime || !lease) return void res.status(404).json({ message: 'Not found' });
     try {
-      const { store, useCase } = createDemoCheckout(runtime.repositories, lease);
+      const { store, useCase, reconciliation } = createDemoCheckout(runtime, lease);
+      const stillLeased = async () => !!(await validateActiveSandboxLease(runtime, lease));
       // Capture before re-checking the lease, so a reset between the two is detected.
       const fence = async () => {
         const snapshot = await store.captureFence();
-        if (await validateActiveSandboxLease(runtime, lease)) return snapshot;
+        if (await stillLeased()) return snapshot;
         res.status(401).json({ error: 'Demo sandbox lease invalid or expired' });
         return null;
       };
-      await action(req, res, useCase, fence);
+      await action(req, res, useCase, fence, {
+        reconciliation,
+        stillLeased: () => isLeaseActive(runtime, lease.slotId, lease.leaseId),
+      });
     } catch (error) {
       if (!handled(error, res)) next(error);
     }
@@ -143,6 +152,28 @@ export const demoCheckoutController = {
 
   show: route(async (req, res, useCase) => {
     res.json(await useCase.get(req.user!.userId, orderIdOf(req)));
+  }),
+
+  verifyRetry: route(async (req, res, useCase) => {
+    const key = idempotencyKey(req, res);
+    if (key === null) return;
+    const separator = req.originalUrl.indexOf('?');
+    const query = separator < 0 ? '' : req.originalUrl.slice(separator + 1);
+    const outcomes = new URLSearchParams(query).getAll('outcome');
+    if (outcomes.length > 1 || (outcomes.length === 1 && !oneOf(OUTCOMES, outcomes[0]))) {
+      return invalid(res, 'El resultado solicitado no es válido', 'INVALID_CHECKOUT');
+    }
+    const outcome = outcomes[0] as DemoCheckoutInput['outcome'];
+    const matched = await useCase.verifyRetry(req.user!.userId, orderIdOf(req), key, outcome);
+    res.status(200).json({ matched });
+  }),
+
+  reconcile: route(async (req, res, useCase, fence, { reconciliation, stillLeased }) => {
+    const orderId = orderIdOf(req);
+    const snapshot = await fence();
+    if (!snapshot) return;
+    await reconciliation.execute(req.user!.userId, orderId, snapshot, stillLeased);
+    res.json(await useCase.get(req.user!.userId, orderId));
   }),
 
   retry: route(async (req, res, useCase, fence) => {

@@ -104,6 +104,279 @@ describe('authFetch', () => {
     vi.clearAllMocks();
   });
 
+  it.each([
+    '/api/demo/orders/checkout',
+    '/api/demo/orders/41/payment/retry',
+    '/api/demo/orders/41/payment/reconcile',
+  ])('does not replay %s after refresh replaces the demo identity', async (url) => {
+    const { doc } = stubCookieJar('m3d_demo_csrf=old.sig');
+    const unauthorized = new Response(null, { status: 401 });
+    const fetchMock = vi.fn().mockImplementation((target: string) => {
+      if (target.includes('/session/refresh')) {
+        doc.cookie = 'm3d_demo_csrf=new.sig';
+        return Promise.resolve(new Response('{}', { status: 200 }));
+      }
+      return Promise.resolve(unauthorized);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { authFetch } = await import('./authFetch');
+    await authFetch(url, { method: 'POST' });
+    expect(fetchMock.mock.calls.filter(([target]) => target === url)).toHaveLength(1);
+  });
+
+  it.each(['/api/demo/orders/41/payment/retry', '/api/demo/orders/41/payment/reconcile'])(
+    'replays %s with rotated credentials only for the confirmed buyer',
+    async (url) => {
+      const { doc } = stubCookieJar('m3d_demo_csrf=old.sig');
+      const session = {
+        active: true,
+        role: 'USER',
+        user: { idUser: 1, firstName: 'Buyer' },
+        lease: { absoluteExpiresAt: '2027-01-01T12:00:00.000Z' },
+      };
+      vi.stubGlobal('sessionStorage', { getItem: () => JSON.stringify(session), setItem: vi.fn() });
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockImplementationOnce(() => {
+          doc.cookie = 'm3d_demo_csrf=rotated.sig';
+          return Promise.resolve(Response.json(session));
+        })
+        .mockResolvedValueOnce(new Response(null, { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+      const { authFetch } = await import('./authFetch');
+      const init = url.endsWith('retry')
+        ? { method: 'POST', headers: { 'Idempotency-Key': 'original' }, body: '{}' }
+        : { method: 'POST' };
+      expect((await authFetch(url, init)).status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock).toHaveBeenNthCalledWith(3, url, {
+        ...init,
+        credentials: 'include',
+        headers: { ...init.headers, 'X-CSRF-Token': 'rotated.sig' },
+      });
+    },
+  );
+
+  it('does not adopt another tab’s cookie while decoding a successful renewal', async () => {
+    const { doc } = stubCookieJar('m3d_demo_csrf=old.sig');
+    const session = {
+      active: true,
+      role: 'USER',
+      user: { idUser: 1, firstName: 'Demo' },
+      lease: { absoluteExpiresAt: '2027-01-01T12:00:00.000Z' },
+    };
+    const setItem = vi.fn();
+    vi.stubGlobal('sessionStorage', { getItem: () => JSON.stringify(session), setItem });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockImplementationOnce(() => {
+        doc.cookie = 'm3d_demo_csrf=renewal.sig';
+        return Promise.resolve({
+          ok: true,
+          json: async () => {
+            doc.cookie = 'm3d_demo_csrf=replacement.sig';
+            return session;
+          },
+        });
+      })
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { authFetch } = await import('./authFetch');
+    const result = await authFetch('/api/demo/orders/checkout', { method: 'POST' });
+    expect(result.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(setItem).not.toHaveBeenCalled();
+    expect(doc.cookie).toBe('m3d_demo_csrf=replacement.sig');
+  });
+
+  it.each([true, false])(
+    'shares a pending renewal without losing its credential (replacement: %s)',
+    async (replacement) => {
+      const { doc } = stubCookieJar('m3d_demo_csrf=old.sig');
+      const session = {
+        active: true,
+        role: 'USER',
+        user: { idUser: 1, firstName: 'Demo' },
+        lease: { absoluteExpiresAt: '2027-01-01T12:00:00.000Z' },
+      };
+      vi.stubGlobal('sessionStorage', {
+        getItem: () => JSON.stringify(session),
+        setItem: vi.fn(),
+        removeItem: vi.fn(),
+      });
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let ready!: () => void;
+      const decoding = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      let second401!: () => void;
+      const secondResponse = new Promise<Response>((resolve) => {
+        second401 = () => resolve(new Response(null, { status: 401 }));
+      });
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockReturnValueOnce(secondResponse)
+        .mockImplementationOnce(() => {
+          doc.cookie = 'm3d_demo_csrf=renewal.sig';
+          return Promise.resolve({
+            ok: true,
+            json: async () => {
+              ready();
+              await hold;
+              return session;
+            },
+          });
+        })
+        .mockResolvedValue(new Response(null, { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+      const { authFetch } = await import('./authFetch');
+      const first = authFetch('/api/demo/orders/checkout', { method: 'POST' });
+      const second = authFetch(
+        replacement ? '/api/demo/cart' : '/api/demo/orders/41/payment/reconcile',
+        { method: replacement ? 'GET' : 'POST' },
+      );
+      await decoding;
+      second401();
+      await Promise.resolve();
+      if (replacement) doc.cookie = 'm3d_demo_csrf=replacement.sig';
+      release();
+      const results = await Promise.all([first, second]);
+      expect(doc.cookie).toBe(
+        replacement ? 'm3d_demo_csrf=replacement.sig' : 'm3d_demo_csrf=renewal.sig',
+      );
+      expect(results.map((r) => r.status)).toEqual(replacement ? [401, 401] : [200, 200]);
+      expect(fetchMock).toHaveBeenCalledTimes(replacement ? 3 : 5);
+    },
+  );
+
+  it('preserves a replacement during role-switch renewal', async () => {
+    const { doc } = stubCookieJar('m3d_demo_csrf=original.sig');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockImplementationOnce(() => {
+        doc.cookie = 'm3d_demo_csrf=renewed.sig';
+        return Promise.resolve({
+          ok: true,
+          json: async () => {
+            doc.cookie = 'm3d_demo_csrf=replacement.sig';
+            return {};
+          },
+        });
+      });
+    vi.stubGlobal('fetch', fetchMock);
+    const { switchDemoRole } = await import('./demoSessionClient');
+    expect((await switchDemoRole('STAFF')).ok).toBe(false);
+    expect(doc.cookie).toBe('m3d_demo_csrf=replacement.sig');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a valid renewal when another request starts during decoding', async () => {
+    const { doc } = stubCookieJar('m3d_demo_csrf=original.sig');
+    const session = {
+      active: true,
+      role: 'USER',
+      user: { idUser: 1, firstName: 'Demo' },
+      lease: { absoluteExpiresAt: '2027-01-01T12:00:00.000Z' },
+    };
+    vi.stubGlobal('sessionStorage', { getItem: () => JSON.stringify(session), setItem: vi.fn() });
+    const { authFetch } = await import('./authFetch');
+    let second!: Promise<Response>;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockImplementationOnce(() => {
+        doc.cookie = 'm3d_demo_csrf=renewed.sig';
+        return Promise.resolve({
+          ok: true,
+          json: async () => {
+            second = authFetch('/api/demo/cart');
+            return session;
+          },
+        });
+      })
+      .mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect((await authFetch('/api/demo/orders/checkout', { method: 'POST' })).status).toBe(200);
+    expect((await second).status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('hydrates a cold tab after a successful rotating refresh', async () => {
+    const { doc } = stubCookieJar('m3d_demo_csrf=cold.sig');
+    const session = {
+      active: true,
+      role: 'USER',
+      user: { idUser: 1, firstName: 'Demo' },
+      lease: { absoluteExpiresAt: '2027-01-01T12:00:00.000Z' },
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockImplementationOnce(() => {
+        doc.cookie = 'm3d_demo_csrf=renewed.sig';
+        return Promise.resolve(Response.json(session));
+      })
+      .mockResolvedValueOnce(Response.json(session));
+    vi.stubGlobal('fetch', fetchMock);
+    const { hydrateDemoSession } = await import('./demoSessionClient');
+    expect(await hydrateDemoSession()).toEqual({ status: 'active', session });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not clear a replacement cookie when a sensitive refresh fails', async () => {
+    const { doc } = stubCookieJar('m3d_demo_csrf=old.sig');
+    const fetchMock = vi.fn().mockImplementation((target: string) => {
+      if (target.includes('/session/refresh')) {
+        doc.cookie = 'm3d_demo_csrf=new.sig';
+      }
+      return Promise.resolve(new Response(null, { status: 401 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { authFetch } = await import('./authFetch');
+    await authFetch('/api/demo/orders/checkout', { method: 'POST' });
+    expect(doc.cookie).toBe('m3d_demo_csrf=new.sig');
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url === '/api/demo/orders/checkout'),
+    ).toHaveLength(1);
+  });
+
+  it('does not read demo storage for unrelated requests', async () => {
+    stubCookie('m3d_demo_csrf=old.sig');
+    const getItem = vi.fn();
+    vi.stubGlobal('sessionStorage', { getItem });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 200 })));
+    const { authFetch } = await import('./authFetch');
+    await authFetch('/api/demo/products', { method: 'GET' });
+    expect(getItem).not.toHaveBeenCalled();
+  });
+
+  it('retries a cookie-only demo payment when the cookie is unchanged', async () => {
+    stubCookie('m3d_demo_csrf=old.sig');
+    const fetchMock = vi.fn().mockImplementation((target: string) => {
+      if (target.includes('/session/refresh'))
+        return Promise.resolve(new Response('{}', { status: 200 }));
+      return Promise.resolve(
+        new Response(null, {
+          status: fetchMock.mock.calls.filter(([url]) => url === target).length === 1 ? 401 : 200,
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { authFetch } = await import('./authFetch');
+    const result = await authFetch('/api/demo/orders/checkout', { method: 'POST' });
+    expect(result.status).toBe(200);
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url === '/api/demo/orders/checkout'),
+    ).toHaveLength(2);
+  });
+
   it('passes through untouched on a non-401 response', async () => {
     stubCookie('');
     const ok = new Response(null, { status: 200 });

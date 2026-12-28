@@ -1,6 +1,17 @@
 // Payment of a demo order. It has its own state, apart from the order's.
-import { API_URL, authFetch, readApiErrorMessage } from '../../../config';
+import {
+  API_URL,
+  authFetch,
+  readApiErrorMessage,
+  safeMercadoPagoUrl,
+  demoCredentialGeneration,
+  hasLiveDemoLease,
+  getDemoSession,
+  isDemoSessionActive,
+} from '../../../config';
 import type { AmountFormatter } from './orderPresenter';
+
+export { safeMercadoPagoUrl };
 
 export type DemoPaymentStatus = 'approved' | 'pending' | 'rejected' | 'cancelled';
 export type DemoRetryOutcome = 'approved' | 'pending' | 'rejected';
@@ -26,7 +37,11 @@ export type DemoPaymentLookup =
 export type DemoRetryResult =
   | { ok: true; payment: DemoPayment }
   // `unresolved`: the attempt may have been applied, so only it may be repeated.
-  | { ok: false; unresolved: boolean; message: string };
+  | { ok: false; unresolved: boolean; message: string; recovery?: boolean };
+
+export type DemoReconcileResult =
+  | { ok: true; payment: DemoPayment }
+  | { ok: false; message: string };
 
 export interface DemoRetryAttempt {
   key: string;
@@ -58,27 +73,57 @@ const ADDRESS_NAMES = { centro: 'Centro', norte: 'Norte' } as const;
 
 const INCONCLUSIVE_STATUSES: readonly number[] = [401, 403, 408, 425, 429];
 
+const CHECK_TIMEOUT_MS = 10_000;
+
+const SESSION_EXPIRED = 'Tu sesión demo venció. Iniciá una nueva demo para seguir probando.';
+const CHECK_FAILED =
+  'No pudimos comprobar el pago. Probá de nuevo en unos instantes, sin crear otro pedido.';
+const CHECK_ERRORS: Record<number, string> = {
+  401: SESSION_EXPIRED,
+  403: 'No pudimos comprobar el pago con esta cuenta. Volvé al rol Comprador y probá de nuevo.',
+  404: 'No encontramos el pago de este pedido. Revisalo desde Mis pedidos.',
+  429: 'Hiciste muchas comprobaciones seguidas. Esperá unos minutos y volvé a comprobar.',
+};
+
 // Fallback for when sessionStorage is unavailable.
-const memoryAttempts = new Map<number, DemoRetryAttempt>();
+interface DemoLeaseBinding {
+  identity: string;
+  generation: number;
+}
+interface StoredRetry extends DemoRetryAttempt {
+  identity?: string;
+}
+const memoryAttempts = new Map<number, StoredRetry>();
+
+export function captureDemoPaymentLease(): DemoLeaseBinding | null {
+  const generation = demoCredentialGeneration();
+  if (!isDemoSessionActive() || !hasLiveDemoLease()) return null;
+  const session = getDemoSession();
+  const expiry = session?.lease?.absoluteExpiresAt;
+  if (!expiry || !session || !Number.isFinite(session.user.idUser)) return null;
+  return {
+    identity: JSON.stringify([
+      session.lease.allocatedAt ?? null,
+      expiry,
+      session.user.idUser,
+      session.role,
+    ]),
+    generation,
+  };
+}
+
+export function isDemoPaymentLeaseCurrent(binding: DemoLeaseBinding | null): boolean {
+  const current = captureDemoPaymentLease();
+  return (
+    !!binding &&
+    !!current &&
+    binding.generation === current.generation &&
+    binding.identity === current.identity
+  );
+}
 
 const paymentUrl = (orderId: number): string => `${API_URL}/api/demo/orders/${orderId}/payment`;
 const storageKey = (orderId: number): string => `m3d_demo_payment_retry_${orderId}`;
-
-/** The redirect URL when it points to Mercado Pago over HTTPS, otherwise null. */
-export function safeMercadoPagoUrl(value: string | undefined): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    const trusted =
-      url.protocol === 'https:' &&
-      url.host === 'www.mercadopago.com.ar' &&
-      url.username === '' &&
-      url.password === '';
-    return trusted ? url.href : null;
-  } catch {
-    return null;
-  }
-}
 
 function isPayment(value: unknown): value is DemoPayment {
   if (typeof value !== 'object' || value === null) return false;
@@ -106,18 +151,68 @@ export async function fetchDemoPayment(orderId: number): Promise<DemoPaymentLook
   }
 }
 
-/** The retry whose answer never arrived, which the next one must repeat. */
-export function getUnresolvedDemoRetry(orderId: number): DemoRetryAttempt | null {
-  const memory = memoryAttempts.get(orderId);
-  if (memory) return memory;
+/** Asks the server to check a hosted payment with its provider. Never retried automatically. */
+export async function reconcileDemoPayment(orderId: number): Promise<DemoReconcileResult> {
+  const binding = captureDemoPaymentLease();
+  if (!binding) return { ok: false, message: SESSION_EXPIRED };
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Raced as well as aborted: a session refresh inside authFetch ignores the signal.
+  const timedOut = new Promise<DemoReconcileResult>((resolve) => {
+    timer = setTimeout(() => {
+      abort.abort();
+      resolve({
+        ok: false,
+        message:
+          'La comprobación tardó demasiado. Esperá un momento y volvé a comprobar, sin crear otro pedido.',
+      });
+    }, CHECK_TIMEOUT_MS);
+  });
+  const request = async (): Promise<DemoReconcileResult> => {
+    try {
+      const res = await authFetch(`${paymentUrl(orderId)}/reconcile`, {
+        method: 'POST',
+        signal: abort.signal,
+      });
+      if (!isDemoPaymentLeaseCurrent(binding)) return { ok: false, message: SESSION_EXPIRED };
+      if (!res.ok) return { ok: false, message: CHECK_ERRORS[res.status] ?? CHECK_FAILED };
+      const payment: unknown = await res.json();
+      if (!isDemoPaymentLeaseCurrent(binding)) return { ok: false, message: SESSION_EXPIRED };
+      return isPayment(payment) ? { ok: true, payment } : { ok: false, message: CHECK_FAILED };
+    } catch {
+      return { ok: false, message: CHECK_FAILED };
+    }
+  };
   try {
-    const stored = JSON.parse(
-      sessionStorage.getItem(storageKey(orderId)) ?? 'null',
-    ) as DemoRetryAttempt | null;
-    return typeof stored?.key === 'string' ? stored : null;
-  } catch {
-    return null;
+    return await Promise.race([request(), timedOut]);
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+function readStoredRetry(orderId: number): StoredRetry | null {
+  let stored: StoredRetry | null = memoryAttempts.get(orderId) ?? null;
+  if (!stored) {
+    try {
+      stored = JSON.parse(
+        sessionStorage.getItem(storageKey(orderId)) ?? 'null',
+      ) as StoredRetry | null;
+    } catch {
+      return null;
+    }
+  }
+  return stored && typeof stored.key === 'string' ? stored : null;
+}
+
+/** Only a verified owner can replay the original key and outcome. */
+export function getUnresolvedDemoRetry(orderId: number): DemoRetryAttempt | null {
+  const binding = captureDemoPaymentLease();
+  if (!binding) return null;
+  const stored = readStoredRetry(orderId);
+  if (stored?.identity !== binding.identity) return null;
+  if (stored.outcome !== undefined && !['approved', 'pending', 'rejected'].includes(stored.outcome))
+    return null;
+  return { key: stored.key, outcome: stored.outcome };
 }
 
 export function clearDemoRetry(orderId: number): void {
@@ -129,12 +224,23 @@ export function clearDemoRetry(orderId: number): void {
   }
 }
 
-function rememberRetry(orderId: number, attempt: DemoRetryAttempt): void {
-  memoryAttempts.set(orderId, attempt);
+function rememberRetry(orderId: number, attempt: DemoRetryAttempt, identity: string): void {
+  const stored = { ...attempt, identity };
+  memoryAttempts.set(orderId, stored);
   try {
-    sessionStorage.setItem(storageKey(orderId), JSON.stringify(attempt));
+    sessionStorage.setItem(storageKey(orderId), JSON.stringify(stored));
   } catch {
     // The in-memory copy still covers retries without a reload.
+  }
+}
+
+export function legacyRetrySnapshot(orderId: number): string | null {
+  const stored = readStoredRetry(orderId);
+  if (stored) return !stored.identity ? JSON.stringify(stored) : null;
+  try {
+    return sessionStorage.getItem(storageKey(orderId));
+  } catch {
+    return null;
   }
 }
 
@@ -151,9 +257,87 @@ function unresolved(): DemoRetryResult {
 export async function retryDemoPayment(
   orderId: number,
   outcome?: DemoRetryOutcome,
+  fresh?: { binding: DemoLeaseBinding; stored: string | null },
 ): Promise<DemoRetryResult> {
+  const binding = captureDemoPaymentLease();
+  if (!binding) return { ok: false, unresolved: true, message: SESSION_EXPIRED };
+  const stored = readStoredRetry(orderId);
+  const legacySnapshot = legacyRetrySnapshot(orderId);
+  if (fresh && (!isDemoPaymentLeaseCurrent(fresh.binding) || fresh.stored !== legacySnapshot)) {
+    return { ok: false, unresolved: true, message: SESSION_EXPIRED };
+  }
+  if (legacySnapshot !== null && !stored) {
+    if (fresh && isDemoPaymentLeaseCurrent(fresh.binding) && fresh.stored === legacySnapshot) {
+      clearDemoRetry(orderId);
+    } else {
+      return {
+        ok: false,
+        unresolved: true,
+        recovery: true,
+        message:
+          'No pudimos verificar el reintento anterior. Revisá el estado actual del pedido antes de decidir iniciar un pago nuevo.',
+      };
+    }
+  }
+  if (stored && !stored.identity) {
+    const snapshot = JSON.stringify(stored);
+    if (fresh && isDemoPaymentLeaseCurrent(fresh.binding) && fresh.stored === snapshot) {
+      clearDemoRetry(orderId);
+    } else {
+      const legacyKey = stored.key;
+      const validOutcome =
+        stored.outcome === undefined ||
+        ['approved', 'pending', 'rejected'].includes(stored.outcome);
+      let matched = false;
+      if (validOutcome) {
+        try {
+          const query = stored.outcome ? `?outcome=${encodeURIComponent(stored.outcome)}` : '';
+          const abort = new AbortController();
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const timeout = new Promise<null>((resolve) => {
+            timer = setTimeout(() => {
+              abort.abort();
+              resolve(null);
+            }, CHECK_TIMEOUT_MS);
+          });
+          const request = async (): Promise<unknown> => {
+            const res = await authFetch(`${paymentUrl(orderId)}/retry-verification${query}`, {
+              method: 'GET',
+              headers: { 'Idempotency-Key': legacyKey },
+              signal: abort.signal,
+            });
+            return res.ok ? res.json() : null;
+          };
+          let body: unknown;
+          try {
+            body = await Promise.race([request(), timeout]);
+          } finally {
+            clearTimeout(timer);
+          }
+          matched =
+            typeof body === 'object' &&
+            body !== null &&
+            (body as Record<string, unknown>).matched === true;
+        } catch {
+          matched = false;
+        }
+      }
+      if (!isDemoPaymentLeaseCurrent(binding))
+        return { ok: false, unresolved: true, message: SESSION_EXPIRED };
+      if (!matched || JSON.stringify(readStoredRetry(orderId)) !== snapshot) {
+        return {
+          ok: false,
+          unresolved: true,
+          recovery: true,
+          message:
+            'No pudimos verificar el reintento anterior. Revisá el estado actual del pedido antes de decidir iniciar un pago nuevo.',
+        };
+      }
+      rememberRetry(orderId, stored, binding.identity);
+    }
+  }
   const attempt = getUnresolvedDemoRetry(orderId) ?? { key: crypto.randomUUID(), outcome };
-  rememberRetry(orderId, attempt);
+  rememberRetry(orderId, attempt, binding.identity);
 
   let res: Response;
   try {
@@ -166,12 +350,14 @@ export async function retryDemoPayment(
     return unresolved();
   }
 
+  if (!isDemoPaymentLeaseCurrent(binding))
+    return { ok: false, unresolved: true, message: SESSION_EXPIRED };
   if (res.status >= 500) return unresolved();
   if (res.status === 401) {
     return {
       ok: false,
       unresolved: true,
-      message: 'Tu sesión demo venció. Iniciá una nueva demo para seguir probando.',
+      message: SESSION_EXPIRED,
     };
   }
   if (INCONCLUSIVE_STATUSES.includes(res.status)) return unresolved();
@@ -183,6 +369,8 @@ export async function retryDemoPayment(
     body = null;
   }
 
+  if (!isDemoPaymentLeaseCurrent(binding))
+    return { ok: false, unresolved: true, message: SESSION_EXPIRED };
   if (!res.ok) {
     clearDemoRetry(orderId);
     return {
@@ -205,8 +393,11 @@ export function presentDemoPayment(payment: DemoPayment, formatAmount: AmountFor
 
   let text = STATUS_TEXTS[status];
   if (status === 'pending' && method === 'cash') text = 'Pagás en efectivo cuando lo retires.';
-  if (pendingUrl && !gatewayUrl) {
-    text = 'El enlace de pago no es de Mercado Pago y no lo abrimos.';
+  if (method === 'mercadopago' && status === 'pending' && !gatewayUrl) {
+    const problem = pendingUrl
+      ? 'El enlace de pago no es de Mercado Pago y no lo abrimos.'
+      : 'No tenemos un enlace para pagar.';
+    text = `${problem} Tocá «Comprobar pago con Mercado Pago»; si sigue pendiente, volvé más tarde sin crear otro pedido.`;
   }
 
   const address = payment.address ? ADDRESS_NAMES[payment.address] : undefined;
@@ -222,5 +413,6 @@ export function presentDemoPayment(payment: DemoPayment, formatAmount: AmountFor
     shippingLabel: payment.shipping ? formatAmount(payment.shipping) : 'Gratis',
     totalLabel: formatAmount(payment.total),
     gatewayUrl,
+    canCheck: method === 'mercadopago' && (status === 'pending' || status === 'rejected'),
   };
 }

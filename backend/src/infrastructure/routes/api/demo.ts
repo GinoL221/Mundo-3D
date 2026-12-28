@@ -54,6 +54,8 @@ export interface DemoRouterOptions {
   roleSwitchLimiterMax?: number;
   staffWriteLimiterWindowMs?: number;
   staffWriteLimiterMax?: number;
+  reconcileLimiterWindowMs?: number;
+  reconcileLimiterMax?: number;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -124,6 +126,12 @@ export function createDemoRouter(o: DemoRouterOptions = {}): Router {
   const roleLim = makeLim(o.roleSwitchLimiterWindowMs ?? w, o.roleSwitchLimiterMax ?? 30, roleMsg);
   const swLim = makeLim(o.staffWriteLimiterWindowMs ?? w, o.staffWriteLimiterMax ?? 60, swMsg);
   const adminWrite = [...write, adminOnly, swLim];
+  // Each lookup calls the payment provider.
+  const recLim = makeLim(
+    o.reconcileLimiterWindowMs ?? w,
+    o.reconcileLimiterMax ?? 30,
+    'Too many demo payment lookups. Please try again later.',
+  );
   const [hSearch, hMine] = [run((b) => b.products.search), run((b) => b.orders.listMine)];
   const [hCart, hOrd, hComm] = [
     run((b) => b.cart.syncCart),
@@ -135,6 +143,7 @@ export function createDemoRouter(o: DemoRouterOptions = {}): Router {
   if (mercadoPago) {
     const provider = createDemoMercadoPagoProvider(mercadoPago);
     setDemoCheckoutProvider(provider);
+    void provider.verify();
     router.post(
       DEMO_MERCADOPAGO_WEBHOOK_PATH,
       makeLim(w, 300, cmMsg),
@@ -163,8 +172,19 @@ export function createDemoRouter(o: DemoRouterOptions = {}): Router {
   router.post('/orders', ...write, buyerOnly, ordVal, hOrd);
   router.get('/orders/checkout/options', auth, buyerOnly, checkout.options);
   router.post('/orders/checkout', ...write, buyerOnly, checkout.create);
+  router.get(
+    '/orders/:id/payment/retry-verification',
+    (_req, res, next) => {
+      res.setHeader('Cache-Control', 'no-store');
+      next();
+    },
+    auth,
+    buyerOnly,
+    checkout.verifyRetry,
+  );
   router.get('/orders/:id/payment', auth, buyerOnly, checkout.show);
   router.post('/orders/:id/payment/retry', ...write, buyerOnly, checkout.retry);
+  router.post('/orders/:id/payment/reconcile', ...write, buyerOnly, recLim, checkout.reconcile);
   router.post('/custom-commission-requests', ...write, cmLim, ...commVal, commErr, hComm);
   router.get(
     '/custom-commission-requests/mine',

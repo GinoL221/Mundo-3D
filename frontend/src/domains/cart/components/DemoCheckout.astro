@@ -2,6 +2,20 @@
 // Checkout step of the demo cart: review, processing and result.
 ---
 
+<div class="ui-callout ui-callout--danger" id="demo-checkout-notice" role="alert" tabindex="-1" hidden>
+  <div class="ui-callout__content">
+    <p class="ui-callout__text" id="demo-checkout-notice-text"></p>
+    <div class="ui-callout__actions" id="demo-checkout-notice-actions" hidden>
+      <a class="ui-btn ui-btn--secondary ui-btn--sm" id="demo-checkout-notice-orders" href="/orders">
+        Ver mis pedidos
+      </a>
+      <button type="button" class="ui-btn ui-btn--secondary ui-btn--sm" id="demo-checkout-notice-continue" hidden>
+        Ya revisé mis pedidos, continuar
+      </button>
+    </div>
+  </div>
+</div>
+
 <div class="demo-checkout" id="demo-checkout" hidden>
   <form class="demo-checkout__form" id="demo-checkout-form" aria-labelledby="demo-checkout-title">
     <div class="demo-checkout__review">
@@ -113,19 +127,29 @@
   import { cartItems, cartTotal } from '../services/CartService';
   import {
     demoCheckout,
+    acknowledgeUnverifiableDemoAttempt,
+    demoResultText,
     demoShippingCost,
     fetchDemoCheckoutOptions,
+    getDemoInterruption,
+    getDemoLease,
+    getOrphanedDemoNotice,
     getUnresolvedDemoChoices,
+    getUnverifiableDemoNotice,
     hasSimulatedOutcome,
+    isSameDemoLease,
     safeMercadoPagoUrl,
     type DemoCheckoutChoices,
     type DemoCheckoutOrder,
     type DemoDelivery,
     type DemoMethod,
+    type DemoLease,
+    type DemoNotice,
     type DemoOutcome,
     type DemoPaymentStatus,
   } from '../services/demoCheckout';
   import { formatPrice } from '../../../lib/format/price';
+  import { DEMO_SESSION_EVENT } from '../../../config';
 
   const ADDRESS_NAMES = { centro: 'Centro', norte: 'Norte' } as const;
   const METHOD_NAMES: Record<DemoMethod, string> = {
@@ -140,13 +164,6 @@
     rejected: 'Pago rechazado',
     cancelled: 'Pedido cancelado',
   };
-  const STATUS_TEXTS: Record<DemoPaymentStatus, string> = {
-    approved: 'Registramos tu pedido y el pago simulado.',
-    pending: 'Registramos tu pedido. El pago todavía no está confirmado.',
-    rejected: 'El pedido quedó registrado sin pago. Revisalo desde el detalle del pedido.',
-    cancelled: 'Este pedido está cancelado.',
-  };
-
   const byId = <T extends HTMLElement = HTMLElement>(id: string): T | null =>
     document.getElementById(id) as T | null;
   const setText = (id: string, text: string): void => {
@@ -162,6 +179,11 @@
   const form = byId<HTMLFormElement>('demo-checkout-form');
   let busy = false;
   let finished = false;
+  let openedLease: DemoLease | null = null;
+  let noticeLease: DemoLease | null = null;
+  let reviewedCart = cartItems.get();
+  // Only that notice goes away when the cart gets items again.
+  let orphanShown = false;
 
   function radio(name: string, value: string): HTMLInputElement | null {
     return form?.querySelector<HTMLInputElement>(`input[name="${name}"][value="${value}"]`) ?? null;
@@ -239,8 +261,43 @@
     setHidden('cart-container', open);
   }
 
+  function showNotice(notice: DemoNotice | null, orphan = false): void {
+    orphanShown = orphan;
+    setText('demo-checkout-notice-text', notice?.message ?? '');
+    setHidden('demo-checkout-notice-actions', !notice?.ordersLink);
+    setHidden('demo-checkout-notice-continue', !notice || !getUnverifiableDemoNotice());
+    setHidden('demo-checkout-notice', !notice);
+  }
+
+  // Closing the step must not take the explanation with it.
+  function interrupt(notice: DemoNotice): void {
+    close();
+    window.dispatchEvent(new CustomEvent('demo-checkout-interrupted', { detail: { lease: openedLease, items: reviewedCart } }));
+    showNotice(notice);
+    byId('demo-checkout-notice')?.focus();
+  }
+
+  // The demo can expire or be replaced from the server or from another tab.
+  function checkLease(): boolean {
+    if (!root || root.hidden || busy) return false;
+    const notice = getDemoInterruption(openedLease, null, false);
+    if (notice) interrupt(notice);
+    else openedLease ||= getDemoLease();
+    return notice !== null;
+  }
+
   async function open(): Promise<void> {
+    const unverifiable = getUnverifiableDemoNotice();
+    if (unverifiable) {
+      noticeLease = getDemoLease();
+      showNotice(unverifiable);
+      byId('demo-checkout-notice')?.focus();
+      return;
+    }
     finished = false;
+    openedLease = getDemoLease();
+    reviewedCart = cartItems.get();
+    showNotice(null);
     form?.reset();
     setHidden('demo-checkout-form', false);
     setHidden('demo-result', true);
@@ -265,18 +322,8 @@
       order.method === 'mercadopago' && order.status === 'pending' ? order.redirectUrl : undefined;
     const safeUrl = safeMercadoPagoUrl(gateway);
 
-    let text = STATUS_TEXTS[order.status];
-    if (order.status === 'pending' && order.method === 'cash') {
-      text = 'Registramos tu pedido. Pagás en efectivo cuando lo retires.';
-    }
-    if (safeUrl) text = 'Te estamos llevando a Mercado Pago para completar el pago de prueba.';
-    else if (gateway) {
-      text =
-        'Registramos tu pedido, pero el enlace de pago no es de Mercado Pago y no lo abrimos. Revisá el estado desde el pedido.';
-    }
-
     setText('demo-result-title', STATUS_TITLES[order.status]);
-    setText('demo-result-text', text);
+    setText('demo-result-text', demoResultText(order));
     setText('demo-result-order', `#${order.orderId}`);
     const address = order.address ? ADDRESS_NAMES[order.address] : undefined;
     setText(
@@ -303,29 +350,63 @@
   window.addEventListener('demo-checkout-open', () => void open());
   form?.addEventListener('change', render);
   byId('demo-back')?.addEventListener('click', close);
+  byId('demo-checkout-notice-continue')?.addEventListener('click', () => {
+    if (!acknowledgeUnverifiableDemoAttempt(noticeLease)) {
+      const notice = getDemoInterruption(noticeLease, null, false);
+      if (notice) {
+        showNotice(notice);
+        byId('demo-checkout-notice')?.focus();
+      }
+      return;
+    }
+    showNotice(null);
+    document.querySelector<HTMLButtonElement>('.cart__btn-checkout')?.click();
+  });
+
+  window.addEventListener(DEMO_SESSION_EVENT, checkLease);
+  window.addEventListener('session-changed', checkLease);
+
+  // `listen`, not `subscribe`: the cart is not loaded yet when this script starts.
+  cartItems.listen(() => {
+    if (busy) return;
+    // Deferred: a buyer's own edit drops the attempt right after changing the cart.
+    queueMicrotask(() => {
+      const orphan = getOrphanedDemoNotice();
+      if (orphan) showNotice(orphan, true);
+      else if (orphanShown && cartItems.get().length > 0) showNotice(null);
+    });
+  });
 
   cartItems.subscribe(() => {
-    if (!root || root.hidden || finished || busy) return;
+    if (checkLease() || !root || root.hidden || finished || busy) return;
     if (cartItems.get().length === 0) close();
-    else render();
+    else {
+      reviewedCart = cartItems.get();
+      render();
+    }
   });
 
   form?.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (busy) return;
+    // A lease switch nobody announced must not receive what was reviewed before.
+    if (busy || checkLease() || !isSameDemoLease(openedLease)) return;
     const choices = getUnresolvedDemoChoices() ?? readChoices();
     busy = true;
     setHidden('demo-error', true);
     render();
-    const result = await demoCheckout(choices);
+    const result = await demoCheckout(choices, openedLease);
     busy = false;
+    const notice = getDemoInterruption(openedLease, result, cartItems.get().length === 0);
+    if (notice) {
+      interrupt(notice);
+      return;
+    }
     if (result.ok) {
       showResult(result.order);
       return;
     }
     setText('demo-error-text', result.message);
     setHidden('demo-error', false);
-    if (cartItems.get().length === 0) close();
-    else render();
+    render();
   });
 </script>

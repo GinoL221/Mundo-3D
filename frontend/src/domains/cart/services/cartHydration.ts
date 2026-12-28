@@ -1,7 +1,13 @@
-import { API_URL, authFetch, getSessionUser, isOperationalRole } from '../../../config';
-import { cartItems, persistCart, type CartItem } from './cartState';
+import {
+  API_URL,
+  authFetch,
+  demoCredentialGeneration,
+  getSessionUser,
+  isOperationalRole,
+} from '../../../config';
+import { cartItems, claimCart, persistCart, type CartItem } from './cartState';
 import { flushCartSync, hasPendingSync, scheduleSync } from './cartSync';
-import { clearCheckoutAttempt, getUnresolvedCheckoutKey } from './checkoutAttempt';
+import { invalidateCheckoutAttempt, getUnresolvedCheckoutKey } from './checkoutAttempt';
 
 // The frontend cannot import from backend/; this mirrors backend
 // ShoppingCartDTO / GetCartResult and is kept in sync by hand.
@@ -118,6 +124,14 @@ export async function hydrateFromServer(options?: {
   // snapshot used for the merge/shouldMerge decision and for drift
   // detection, per design's "mode is an explicit flag" decision.
   const initialLocal = cartItems.get();
+  const credentialGeneration = demoCredentialGeneration();
+  const superseded = (): HydrationResult => ({
+    ok: false,
+    items: cartItems.get(),
+    priceDrifts: [],
+    syncScheduled: false,
+    reason: 'superseded',
+  });
 
   try {
     const sessionUser = getSessionUser();
@@ -145,7 +159,9 @@ export async function hydrateFromServer(options?: {
     // guarantee it has landed server-side — without this await, a burst
     // flushed here could still be in flight when the GET resolves, and its
     // (stale) response would overwrite the very state we just flushed.
-    await flushCartSync();
+    const flushed = await flushCartSync();
+    if (!flushed && hasPendingSync()) return superseded();
+    if (demoCredentialGeneration() !== credentialGeneration) return superseded();
 
     let res: Response;
     try {
@@ -186,6 +202,10 @@ export async function hydrateFromServer(options?: {
       };
     }
 
+    // A response (including its asynchronously parsed body) belongs only to
+    // the demo credential generation that initiated this hydration.
+    if (demoCredentialGeneration() !== credentialGeneration) return superseded();
+
     // The server already confirmed the cart of an unresolved checkout. Merging
     // it again would double it, or bring back a cart that was ordered.
     const shouldMerge =
@@ -209,15 +229,17 @@ export async function hydrateFromServer(options?: {
 
       // An active cart on the server was not ordered, so its next checkout is a
       // new attempt and must not replay an earlier order.
-      if (server.length > 0) clearCheckoutAttempt();
+      if (server.length > 0) invalidateCheckoutAttempt();
 
       const priceDrifts = detectPriceDrift(initialLocal, server);
+      claimCart(server);
       cartItems.set(server);
       persistCart(server);
       return { ok: true, items: server, priceDrifts, syncScheduled: false };
     }
 
     const merged = mergeCartItems(initialLocal, server);
+    claimCart();
     cartItems.set(merged);
     persistCart(merged);
     // Never call syncToBackend() directly — scheduleSync + flushCartSync is

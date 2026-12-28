@@ -12,7 +12,9 @@ import jwt from 'jsonwebtoken';
 import { QueryTypes, Sequelize } from 'sequelize';
 import request from 'supertest';
 import { ResetDemoSandboxSlotUseCase } from '../../../application/use-cases/ResetDemoSandboxSlotUseCase';
+import type { DemoCheckoutProviderPort } from '../../../domain/ports/DemoCheckoutPorts';
 import { Role } from '../../../domain/Role';
+import { getDemoCheckoutProvider, setDemoCheckoutProvider } from '../../demoCheckout/provider';
 import {
   type DemoSandboxRuntimeHandle,
   setActiveDemoSandboxRuntime,
@@ -53,6 +55,8 @@ const SLOT_MIGRATIONS: readonly Mig[] = [
   require('../../../database/slot-migrations/20261102000000-demo-sandbox-fence'),
   require('../../../database/slot-migrations/20261103000000-demo-sandbox-reset-receipt'),
   require('../../../database/slot-migrations/20261226000000-demo-checkout-payment'),
+  require('../../../database/slot-migrations/20261227000000-demo-checkout-grace'),
+  require('../../../database/slot-migrations/20261227000001-demo-checkout-attempts'),
 ];
 const CONTROL_MIGRATION: Mig = require('../../../database/migrations/20261026000000-demo-sandbox-slots');
 // Allowlisted DDL: schema and account names are literals that must match the names derived above.
@@ -759,6 +763,16 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
     ]);
     const retryReplay = await retry('demo-retry-1');
     expect([retryReplay.status, retryReplay.body]).toEqual([200, approved.body]);
+    // Reads the stored journal back: the same key with another outcome is a conflict.
+    const changedReplay = await send('post', `/api/demo/orders/${orderId}/payment/retry`, {
+      ...write,
+      idem: 'demo-retry-1',
+      body: { outcome: 'rejected' },
+    });
+    expect([changedReplay.status, changedReplay.body.code]).toEqual([
+      409,
+      'IDEMPOTENCY_KEY_CONFLICT',
+    ]);
     const secondRetry = await retry('demo-retry-2');
     expect([secondRetry.status, secondRetry.body.code]).toEqual([409, 'PAYMENT_NOT_RETRYABLE']);
     const lateReplay = await checkout();
@@ -768,21 +782,49 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
     expect((await product(conn)).stock).toBe(seed.stock - 2);
     const rows = await sel<Record<string, unknown>>(
       conn,
-      'SELECT o.order_status, p.payment_status, p.attempt, p.shipping, p.total, p.lease_id ' +
+      'SELECT o.order_status, p.payment_status, p.attempt, p.shipping, p.total, p.lease_id, ' +
+        'p.attempts ' +
         'FROM `Order` o JOIN `DemoCheckoutPayment` p ON p.id_order = o.id_order ' +
         'WHERE o.id_order = ?',
       [orderId],
     );
-    expect(rows).toEqual([
+    const { attempts, ...paymentRow } = rows[0]!;
+    expect(rows).toHaveLength(1);
+    // MySQL returns the JSON column parsed, MariaDB as text.
+    const journal = typeof attempts === 'string' ? JSON.parse(attempts) : attempts;
+    const unhosted = {
+      preferenceId: null,
+      paymentId: null,
+      redirectUrl: null,
+      preferenceStartsAt: null,
+      preferenceExpiresAt: null,
+      claimToken: null,
+      claimExpiresAt: null,
+    };
+    expect(journal).toEqual([
       {
-        order_status: 'PAID',
-        payment_status: 'approved',
+        ...unhosted,
+        attempt: 1,
+        retryKey: null,
+        requestedOutcome: 'rejected',
+        status: 'rejected',
+      },
+      {
+        ...unhosted,
         attempt: 2,
-        shipping: shipping.toFixed(2),
-        total: total.toFixed(2),
-        lease_id: buyer.leaseId,
+        retryKey: 'demo-retry-1',
+        requestedOutcome: 'approved',
+        status: 'approved',
       },
     ]);
+    expect(paymentRow).toEqual({
+      order_status: 'PAID',
+      payment_status: 'approved',
+      attempt: 2,
+      shipping: shipping.toFixed(2),
+      total: total.toFixed(2),
+      lease_id: buyer.leaseId,
+    });
 
     // The order's own total must include shipping and agree with the payment total.
     const [detail, mine] = await Promise.all([
@@ -826,6 +868,156 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
     expect(await product(conn)).toEqual(seed);
     const afterReset = await send('get', `/api/demo/orders/${orderId}/payment`, { ck: auth });
     expect(afterReset.status).toBe(401);
+  }, 30_000);
+
+  it('6. claims one hosted preference within one grace window and replays without repeating it', async () => {
+    setActiveDemoSandboxRuntime(runtime);
+    const buyer = await openVisitor('198.51.100.14');
+    const auth = [`${A}=${buyer.auth}`, `${C}=${buyer.csrf}`];
+    const write = { ck: auth, csrf: buyer.csrf };
+    const conn = connections.get(buyer.slotId);
+    const items = [{ productId: 1, quantity: 2 }];
+    const checkout = () =>
+      send('post', '/api/demo/orders/checkout', {
+        ...write,
+        idem: 'demo-hosted-1',
+        body: { delivery: 'pickup', method: 'mercadopago', items },
+      });
+    const state = async () => {
+      const [product] = await sel<{ stock: number }>(
+        conn,
+        'SELECT stock FROM `Product` WHERE id_product = 1',
+      );
+      const [slot] = await sel<{ idle: Date; absolute: Date }>(
+        controlDb,
+        'SELECT idle_expires_at AS idle, absolute_expires_at AS absolute ' +
+          'FROM `DemoSandboxSlot` WHERE slot_id = ?',
+        [buyer.slotId],
+      );
+      const payments = await sel<{ attempts: unknown }>(
+        conn,
+        'SELECT attempts FROM `DemoCheckoutPayment`',
+      );
+      return {
+        stock: Number(product.stock),
+        orders: await countRows(conn, 'Order'),
+        orderItems: await countRows(conn, 'OrderItem'),
+        graces: await sel<{ leaseId: string; deadline: Date }>(
+          conn,
+          'SELECT lease_id AS leaseId, deadline FROM `DemoCheckoutGrace`',
+        ),
+        idle: slot.idle.getTime(),
+        absolute: slot.absolute.getTime(),
+        // MySQL returns the JSON column parsed, MariaDB as text.
+        journals: payments.map(({ attempts }) =>
+          typeof attempts === 'string' ? JSON.parse(attempts) : attempts,
+        ),
+      };
+    };
+
+    const cart = await send('put', '/api/demo/cart', { ...write, body: { items } });
+    expect(cart.status).toBe(200);
+    const seed = await state();
+    expect([seed.graces, seed.journals]).toEqual([[], []]);
+
+    const preference = {
+      reference: 'pref-hosted-1',
+      redirectUrl: 'https://sandbox.example/hosted-1',
+    };
+    // Captured rather than asserted inside the provider: the use case swallows its errors.
+    let during: { state: Awaited<ReturnType<typeof state>>; replay: request.Response } | undefined;
+    const createCheckout = jest.fn<
+      ReturnType<DemoCheckoutProviderPort['createCheckout']>,
+      Parameters<DemoCheckoutProviderPort['createCheckout']>
+    >(async () => {
+      // The guard stops a broken claim from recursing through the in-flight replay.
+      if (createCheckout.mock.calls.length === 1) {
+        during = { state: await state(), replay: await checkout() };
+      }
+      return preference;
+    });
+    const previousProvider = getDemoCheckoutProvider();
+    setDemoCheckoutProvider({ isEnabled: () => true, createCheckout });
+    try {
+      const before = Date.now();
+      const first = await checkout();
+      const after = Date.now();
+      expect([first.status, first.body.status, first.body.redirectUrl]).toEqual([
+        201,
+        'pending',
+        preference.redirectUrl,
+      ]);
+      expect(createCheckout).toHaveBeenCalledTimes(1);
+      const [input] = createCheckout.mock.calls[0]!;
+      expect(input).toMatchObject({
+        slotId: buyer.slotId,
+        leaseId: buyer.leaseId,
+        orderId: first.body.orderId,
+        attempt: 1,
+      });
+
+      expect(during).toBeDefined();
+      const { state: claimed, replay: inFlight } = during!;
+      expect(claimed.journals).toEqual([
+        [
+          expect.objectContaining({
+            claimToken: expect.any(String),
+            claimExpiresAt: expect.any(String),
+            preferenceStartsAt: input.startsAt,
+            preferenceExpiresAt: input.expiresAt,
+            preferenceId: null,
+            redirectUrl: null,
+          }),
+        ],
+      ]);
+      expect([inFlight.status, inFlight.body.status, inFlight.body.redirectUrl]).toEqual([
+        201,
+        'pending',
+        undefined,
+      ]);
+
+      // One ten minute grace, which is both the idle deadline and the preference expiry.
+      expect(claimed.graces).toHaveLength(1);
+      expect(claimed.graces[0]!.leaseId).toBe(buyer.leaseId);
+      const deadline = claimed.graces[0]!.deadline.getTime();
+      expect(deadline).toBeGreaterThanOrEqual(before + 600_000);
+      expect(deadline).toBeLessThanOrEqual(after + 600_000);
+      expect(deadline).toBeLessThanOrEqual(claimed.absolute);
+      expect([claimed.idle, Date.parse(input.expiresAt)]).toEqual([deadline, deadline]);
+
+      const replay = await checkout();
+      expect([replay.status, replay.body]).toEqual([201, first.body]);
+      const linked = await send('get', `/api/demo/orders/${first.body.orderId}/payment`, {
+        ck: auth,
+      });
+      expect([linked.status, linked.body.redirectUrl]).toEqual([200, preference.redirectUrl]);
+      expect(createCheckout).toHaveBeenCalledTimes(1);
+
+      const settled = await state();
+      expect(settled.journals).toEqual([
+        [
+          expect.objectContaining({
+            preferenceId: preference.reference,
+            redirectUrl: preference.redirectUrl,
+            preferenceExpiresAt: input.expiresAt,
+            claimToken: null,
+            claimExpiresAt: null,
+          }),
+        ],
+      ]);
+      expect([settled.graces, settled.idle, settled.absolute]).toEqual([
+        claimed.graces,
+        deadline,
+        claimed.absolute,
+      ]);
+      expect([settled.stock, settled.orders, settled.orderItems]).toEqual([
+        seed.stock - 2,
+        seed.orders + 1,
+        seed.orderItems + 1,
+      ]);
+    } finally {
+      setDemoCheckoutProvider(previousProvider);
+    }
   }, 30_000);
 });
 

@@ -14,6 +14,7 @@ import {
   setDemoCheckoutProvider,
 } from '../../../demoCheckout/provider';
 import { encodeReference } from '../../../demoCheckout/mercadoPagoReference';
+import { PinoLogger } from '../../../logging/PinoLogger';
 import * as rtMod from '../../../maintenance/demoSandboxRuntime';
 import errorHandler from '../../../middlewares/errorHandler';
 import { createDemoRouter } from '../demo';
@@ -25,7 +26,11 @@ const ENV = {
   DEMO_MERCADOPAGO_WEBHOOK_SECRET: SECRET,
   DEMO_MERCADOPAGO_NOTIFICATION_URL: 'https://api.example.test/api/demo/webhooks/mercadopago',
   DEMO_MERCADOPAGO_RETURN_ORIGIN: 'https://shop.example.test',
+  DEMO_MERCADOPAGO_TEST_SELLER_ID: '4242',
 };
+const SELLER = { id: 4242, site_id: 'MLA', tags: ['test_user'] };
+const ME = 'https://api.mercadolibre.com/users/me';
+const PAYMENT = 'https://api.mercadopago.com/v1/payments/123';
 const lease = { slotId: 'slot-1', leaseId: 'lease-1' };
 
 function makeWorld() {
@@ -96,28 +101,33 @@ const appFor = (env: NodeJS.ProcessEnv) =>
     .use('/api/demo', createDemoRouter({ env }))
     .use(errorHandler);
 
+// No test may reach the network: every fetch is answered here.
 const provider = (
   over: Record<string, unknown> = {},
-  ref = encodeReference(SECRET, {
-    ...lease,
-    orderId: 1,
-    attempt: 1,
-  }),
+  identity: Record<string, unknown> = SELLER,
+  ref = encodeReference(SECRET, { ...lease, orderId: 1, attempt: 1 }),
 ) =>
   jest.spyOn(globalThis, 'fetch').mockImplementation(
-    async () =>
+    async (url) =>
       new Response(
-        JSON.stringify({
-          id: 123,
-          live_mode: false,
-          status: 'approved',
-          currency_id: 'ARS',
-          transaction_amount: 5000,
-          external_reference: ref,
-          ...over,
-        }),
+        JSON.stringify(
+          url === ME
+            ? identity
+            : {
+                id: 123,
+                collector_id: 4242,
+                live_mode: false,
+                status: 'approved',
+                currency_id: 'ARS',
+                transaction_amount: 5000,
+                external_reference: ref,
+                ...over,
+              },
+        ),
       ),
   );
+
+const urls = (fetch: ReturnType<typeof provider>) => fetch.mock.calls.map(([url]) => url);
 
 function notify(env: NodeJS.ProcessEnv = ENV, over: { secret?: string; query?: string } = {}) {
   const ts = Date.now();
@@ -152,7 +162,7 @@ describe('/api/demo/webhooks/mercadopago', () => {
     const fetch = provider();
     expect((await notify()).status).toBe(200);
     expect(getDemoCheckoutProvider().isEnabled()).toBe(true);
-    expect(fetch.mock.calls[0]![0]).toBe('https://api.mercadopago.com/v1/payments/123');
+    expect(urls(fetch)).toEqual([ME, PAYMENT]);
     expect(world.state.orderStatus).toBe(OrderStatus.PAID);
     expect(world.payment.status).toBe('approved');
     expect((await notify()).status).toBe(200);
@@ -166,22 +176,78 @@ describe('/api/demo/webhooks/mercadopago', () => {
     expect(world.payment.status).toBe('rejected');
   });
 
+  it.each(['5000', '5000.00'])('settles the text amount %s', async (transaction_amount) => {
+    const world = makeWorld();
+    provider({ transaction_amount });
+    expect((await notify()).status).toBe(200);
+    expect(world.payment.status).toBe('approved');
+  });
+
+  const ignored = (reason: string) => [
+    { event: 'demo_mercadopago_notification_ignored', reason },
+    'Demo Mercado Pago notification ignored',
+  ];
+
   it.each([
-    ['live mode', { live_mode: true }],
-    ['missing live_mode', { live_mode: undefined }],
-    ['another currency', { currency_id: 'USD' }],
-    ['another amount', { transaction_amount: 1 }],
-    ['text amount', { transaction_amount: '5000' }],
-    ['another payment id', { id: 456 }],
-    ['refund', { status: 'refunded' }],
-    ['forged reference', { external_reference: 'slot-1' }],
-  ])('ignores a payment with %s', async (_name, over) => {
+    ['live mode', { live_mode: true }, 'live_mode'],
+    ['missing live_mode', { live_mode: undefined }, 'live_mode'],
+    ['another currency', { currency_id: 'USD' }, 'currency'],
+    ['an imprecise amount', { transaction_amount: '5000.001' }, 'amount'],
+    ['another payment id', { id: 456 }, 'payment_id'],
+    ['another collector', { collector_id: 4243 }, 'collector'],
+    ['missing collector', { collector_id: undefined }, 'collector'],
+    ['text collector', { collector_id: '4242' }, 'collector'],
+    ['refund', { status: 'refunded' }, 'status'],
+    ['forged reference', { external_reference: 'slot-1' }, 'reference'],
+  ])('ignores a payment with %s', async (_name, over, reason) => {
+    const warn = jest.spyOn(PinoLogger.prototype, 'warn').mockImplementation(() => undefined);
     const world = makeWorld();
     provider(over);
     expect((await notify()).status).toBe(200);
     expect(world.store.save).not.toHaveBeenCalled();
     expect(world.state.orderStatus).toBe(OrderStatus.AWAITING_PAYMENT);
+    expect(warn.mock.calls).toEqual([ignored(reason)]);
   });
+
+  it('leaves another amount to settlement', async () => {
+    const warn = jest.spyOn(PinoLogger.prototype, 'warn').mockImplementation(() => undefined);
+    const world = makeWorld();
+    provider({ transaction_amount: 1 });
+    expect((await notify()).status).toBe(200);
+    expect(world.store.save).not.toHaveBeenCalled();
+    expect(warn.mock.calls).toEqual([
+      [
+        { event: 'demo_mercadopago_amount_mismatch', orderId: 1 },
+        'Demo Mercado Pago payment amount does not match the order',
+      ],
+    ]);
+  });
+
+  it('reports why a trusted or unrelated notification had no effect', async () => {
+    const warn = jest.spyOn(PinoLogger.prototype, 'warn').mockImplementation(() => undefined);
+    const world = makeWorld();
+    provider();
+    await notify(ENV, { query: 'data.id=123&type=merchant_order' });
+    world.state.leaseId = 'lease-2';
+    await notify();
+    world.state.leaseId = 'lease-1';
+    world.payment.attempt = 2;
+    await notify();
+    expect(warn.mock.calls).toEqual([ignored('topic'), ignored('lease'), ignored('stale')]);
+  });
+
+  it.each(['TEST-fake-token', 'APP_USR-fake-token'])(
+    'neither advertises nor settles for an unverified seller with %s',
+    async (token) => {
+      const world = makeWorld();
+      const fetch = provider({}, { ...SELLER, tags: ['normal'] });
+      const env = { ...ENV, DEMO_MERCADOPAGO_ACCESS_TOKEN: token };
+      expect((await notify(env)).status).toBe(503);
+      expect(getDemoCheckoutProvider().isEnabled()).toBe(false);
+      expect(urls(fetch)).toEqual([ME]);
+      expect(world.store.save).not.toHaveBeenCalled();
+    },
+  );
 
   it('does not apply a reference from another lease or a superseded attempt', async () => {
     const world = makeWorld();
@@ -200,12 +266,15 @@ describe('/api/demo/webhooks/mercadopago', () => {
     expect((await notify(ENV, { secret: 'wrong' })).status).toBe(401);
     expect((await notify(ENV, { query: 'data.id=124&type=payment' })).status).toBe(401);
     expect((await notify(ENV, { query: 'data.id=123&type=merchant_order' })).status).toBe(200);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(urls(fetch)).not.toContain(PAYMENT);
   });
 
   it('asks for redelivery when the payment cannot be fetched or stored', async () => {
     const world = makeWorld();
-    const fetch = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('timeout'));
+    const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (url === ME) return new Response(JSON.stringify(SELLER));
+      throw new Error('timeout');
+    });
     expect((await notify()).status).toBe(502);
     fetch.mockRestore();
     provider();

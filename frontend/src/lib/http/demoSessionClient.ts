@@ -1,6 +1,9 @@
 import { API_URL } from './apiBase';
 import {
   clearDemoSession,
+  demoCredentialGeneration,
+  getDemoSession,
+  recordDemoRefresh,
   isValidDemoSession,
   persistDemoSession,
   readDemoCsrfToken,
@@ -32,12 +35,26 @@ type DemoRefreshResult = 'refreshed' | 'rejected' | 'transient';
 const DEMO_REFRESH_TIMEOUT_MS = 10_000;
 const DEMO_HYDRATION_TIMEOUT_MS = 10_000;
 let demoRefreshInFlight: Promise<DemoRefreshResult> | null = null;
+let refreshGeneration = 0;
+let confirmedGeneration: number | undefined;
+
+export function pendingDemoRefresh(): Promise<number> | null {
+  const started = refreshGeneration;
+  // This is a first send, not a replay. A failed renewal alone says nothing
+  // about whether the unchanged credential can serve this request.
+  return demoRefreshInFlight?.then(() => started) ?? null;
+}
+
 let hydrationVersion = 0;
 let demoHydrateInFlight: Promise<HydrateDemoSessionResult> | null = null;
 
 function refreshDemoSession(): Promise<DemoRefreshResult> {
   if (demoRefreshInFlight) return demoRefreshInFlight;
   const version = hydrationVersion;
+  const generation = demoCredentialGeneration();
+  refreshGeneration = generation;
+  confirmedGeneration = undefined;
+  const previous = getDemoSession();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), DEMO_REFRESH_TIMEOUT_MS);
   demoRefreshInFlight = (async (): Promise<DemoRefreshResult> => {
@@ -48,9 +65,20 @@ function refreshDemoSession(): Promise<DemoRefreshResult> {
         signal: controller.signal,
       });
       if (!res.ok) return res.status === 401 || res.status === 403 ? 'rejected' : 'transient';
+      // Set-Cookie is applied before fetch resolves. A later change cannot be
+      // attributed to this response, even when its body describes our lease.
+      const responseCookie = readDemoCsrfToken();
       try {
         const body: unknown = await res.json();
-        if (version === hydrationVersion && isValidDemoSession(body)) persistDemoSession(body);
+        if (responseCookie !== readDemoCsrfToken()) {
+          demoCredentialGeneration();
+          return 'transient';
+        }
+        if (version === hydrationVersion && isValidDemoSession(body)) {
+          recordDemoRefresh(generation, previous, body);
+          confirmedGeneration = demoCredentialGeneration();
+          persistDemoSession(body);
+        }
       } catch {
         if (controller.signal.aborted) return 'transient';
         // A successful response may not have a usable session body.
@@ -66,7 +94,10 @@ function refreshDemoSession(): Promise<DemoRefreshResult> {
   return demoRefreshInFlight;
 }
 
-export async function ensureDemoRefreshed(): Promise<boolean> {
+export async function ensureDemoRefreshed(canStart?: () => boolean): Promise<boolean> {
+  // Join before checking the cookie: a renewal may already have set it while
+  // its body is still being validated. Each caller checks again before replay.
+  if (!demoRefreshInFlight && canStart && !canStart()) return false;
   return (await refreshDemoSession()) === 'refreshed';
 }
 
@@ -137,12 +168,16 @@ async function requestHydration(stale: () => boolean): Promise<{ res: Response; 
 
 async function fetchHydrateDemoSession(): Promise<HydrateDemoSessionResult> {
   const version = hydrationVersion;
-  const stale = () => version !== hydrationVersion;
+  let generation = demoCredentialGeneration();
+  const stale = () => version !== hydrationVersion || generation !== demoCredentialGeneration();
   try {
     let { res, body } = await requestHydration(stale);
     if (stale()) return { status: 'inactive' };
     if (res.status === 401) {
       const refresh = await refreshDemoSession();
+      // A cold tab has no previous lease to compare. Only a fresh GET may
+      // hydrate the new generation; never grant replay rights to old actions.
+      if (refresh === 'refreshed') generation = demoCredentialGeneration();
       if (stale()) return { status: 'inactive' };
       if (refresh === 'transient') return { status: 'error' };
       if (refresh === 'rejected') {
@@ -184,8 +219,25 @@ export function hydrateDemoSession(): Promise<HydrateDemoSessionResult> {
 }
 
 export async function switchDemoRole(role: DemoRole): Promise<SwitchDemoRoleResult> {
-  const pendingRefresh = invalidateHydration();
-  if (pendingRefresh) await pendingRefresh;
+  // Bind the action before waiting. A failed renewal may leave a new tab's
+  // credential in the cookie jar, which must never receive this role change.
+  const pendingRefresh = demoRefreshInFlight;
+  let generation = pendingRefresh ? refreshGeneration : demoCredentialGeneration();
+  if (pendingRefresh) {
+    const coldAtStart = !getDemoSession()?.lease?.absoluteExpiresAt;
+    const result = await pendingRefresh;
+    if (
+      coldAtStart &&
+      result === 'refreshed' &&
+      confirmedGeneration !== undefined &&
+      generation === refreshGeneration
+    ) {
+      generation = confirmedGeneration;
+    }
+    if (generation !== demoCredentialGeneration()) return { ok: false, reason: 'expired' };
+  }
+  if (demoRefreshInFlight) return { ok: false, reason: 'error' };
+  hydrationVersion += 1;
   const send = (): Promise<Response> => {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     const token = readDemoCsrfToken();
@@ -197,16 +249,28 @@ export async function switchDemoRole(role: DemoRole): Promise<SwitchDemoRoleResu
       body: JSON.stringify({ role }),
     });
   };
+  const cold = !getDemoSession()?.lease?.absoluteExpiresAt;
+  const sameSession = () => generation === demoCredentialGeneration();
   try {
     let res = await send();
     if (res.status === 401) {
-      const refreshed = await ensureDemoRefreshed();
+      const refreshed = await ensureDemoRefreshed(sameSession);
+      if (
+        refreshed &&
+        cold &&
+        generation === refreshGeneration &&
+        confirmedGeneration !== undefined
+      ) {
+        generation = confirmedGeneration;
+      }
+      if (!sameSession()) return { ok: false, reason: 'expired' };
       if (!refreshed) {
         clearDemoSession('expired');
         return { ok: false, reason: 'expired' };
       }
       res = await send();
     }
+    if (!res.ok && !sameSession()) return { ok: false, reason: 'expired' };
     if (res.status === 404) {
       clearDemoSession('disabled');
       return { ok: false, reason: 'disabled' };

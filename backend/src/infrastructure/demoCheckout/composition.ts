@@ -1,9 +1,17 @@
 import { CreateOrderUseCase } from '../../application/use-cases/CreateOrderUseCase';
+import { DemoCheckoutPreferenceUseCase } from '../../application/use-cases/DemoCheckoutPreferenceUseCase';
+import { DemoCheckoutReconcileUseCase } from '../../application/use-cases/DemoCheckoutReconcileUseCase';
 import { DemoCheckoutUseCase } from '../../application/use-cases/DemoCheckoutUseCase';
-import type { DemoCheckoutOrderPlacerPort } from '../../domain/ports/DemoCheckoutPorts';
+import type {
+  DemoCheckoutGracePort,
+  DemoCheckoutOrderPlacerPort,
+} from '../../domain/ports/DemoCheckoutPorts';
 import type { OrderRepositoryPort } from '../../domain/ports/OrderRepositoryPort';
+import type { DemoSandboxCheckoutIdlePort } from '../../domain/ports/DemoSandboxSlotRepositoryPort';
 import type { DemoSandboxProductRepositories } from '../database/DemoSandboxProductRepositories';
 import { PinoLogger } from '../logging/PinoLogger';
+import type { DemoSandboxRuntimeHandle } from '../maintenance/demoSandboxRuntime';
+import { SequelizeDemoCheckoutGrace } from '../persistence/SequelizeDemoCheckoutGrace';
 import { getDemoCheckoutProvider } from './provider';
 
 const logger = new PinoLogger();
@@ -57,20 +65,56 @@ function createPlacer(
   };
 }
 
+// A grace model is defined once per slot connection.
+const graces = new WeakMap<object, SequelizeDemoCheckoutGrace>();
+
+// Resolved on first use: settling a notification never touches the grace.
+function createGrace(runtime: DemoSandboxRuntimeHandle, slotId: string): DemoCheckoutGracePort {
+  return {
+    reserve(leaseId, deadline, tx) {
+      const connection = runtime.connections.get(slotId);
+      const grace = graces.get(connection) ?? new SequelizeDemoCheckoutGrace(connection);
+      graces.set(connection, grace);
+      return grace.reserve(leaseId, deadline, tx);
+    },
+  };
+}
+
 export function createDemoCheckout(
-  repositories: DemoSandboxProductRepositories,
+  runtime: DemoSandboxRuntimeHandle,
   lease: { slotId: string; leaseId: string },
 ) {
   const { slotId, leaseId } = lease;
+  const { repositories } = runtime;
+  // The runtime handle's type omits the checkout port its repository implements.
+  const idle = runtime.slotRepository as typeof runtime.slotRepository &
+    DemoSandboxCheckoutIdlePort;
   const store = repositories.getDemoCheckoutStore(slotId);
+  const uow = repositories.getUnitOfWork(slotId);
+  const provider = getDemoCheckoutProvider();
   const useCase = new DemoCheckoutUseCase(
     { slotId, leaseId },
     store,
-    repositories.getUnitOfWork(slotId),
+    uow,
     repositories.getOrderRepository(slotId),
     createPlacer(repositories, slotId),
-    getDemoCheckoutProvider(),
+    provider,
+    new DemoCheckoutPreferenceUseCase(
+      { slotId, leaseId },
+      store,
+      uow,
+      provider,
+      { grace: createGrace(runtime, slotId), idle },
+      logger,
+    ),
+  );
+  const reconciliation = new DemoCheckoutReconcileUseCase(
+    { slotId, leaseId },
+    store,
+    uow,
+    repositories.getOrderRepository(slotId),
+    provider,
     logger,
   );
-  return { store, useCase };
+  return { store, useCase, reconciliation };
 }
