@@ -17,6 +17,7 @@ import {
   type FetchProductsResult,
 } from '../domains/products/services/product.service';
 import { setCatalogPhoto } from '../lib/catalogPhoto';
+import { showCartNotice } from './cartNotice';
 import { resolveImageUrl } from '../lib/imageUrl';
 import {
   buildHomeSections,
@@ -107,18 +108,21 @@ function wireQuickAddButton(button: HTMLButtonElement, product: Product, isWide:
         price: product.price,
       },
       1,
+      () => {
+        showCartNotice(product, button);
+        button.classList.add('is-added');
+        const label = button.querySelector('.home-feat__add-label');
+        if (isWide && label) {
+          label.textContent = 'Agregado al carrito';
+        }
+        window.setTimeout(() => {
+          button.classList.remove('is-added');
+          if (isWide && label) {
+            label.textContent = 'Agregar al carrito';
+          }
+        }, 1200);
+      },
     );
-    button.classList.add('is-added');
-    const label = button.querySelector('.home-feat__add-label');
-    if (isWide && label) {
-      label.textContent = 'Agregado al carrito';
-    }
-    window.setTimeout(() => {
-      button.classList.remove('is-added');
-      if (isWide && label) {
-        label.textContent = 'Agregar al carrito';
-      }
-    }, 1200);
   });
 }
 

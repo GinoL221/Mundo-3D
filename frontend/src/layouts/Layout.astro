@@ -31,6 +31,7 @@ import '../styles/components/product-detail.css';
 import '../styles/components/product-detail-states.css';
 import '../styles/components/product-detail-responsive.css';
 import '../styles/components/cart.css';
+import '../styles/components/cart-notice.css';
 import '../styles/components/orders.css';
 import '../styles/components/auth.css';
 import '../styles/components/alerts.css';
@@ -90,6 +91,19 @@ const {
 		<a class="skip-link" href="#main-content">Saltar al contenido</a>
 		<HomeHeader pathname={Astro.url.pathname} />
 		<DemoSessionBar />
+		<div class="cart-notice">
+			<div class="cart-notice__card" role="group" aria-label="Aviso del carrito" hidden>
+				<span class="cart-notice__photo" aria-hidden="true"></span>
+				<p class="cart-notice__text"></p>
+				<a class="cart-notice__link" href="/cart">Ver carrito</a>
+				<button class="cart-notice__close" type="button" aria-label="Cerrar aviso">
+					<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+						<path d="M6 6l12 12M18 6L6 18" />
+					</svg>
+				</button>
+			</div>
+			<p class="sr-only" role="status" aria-live="polite" data-cart-notice-live></p>
+		</div>
 		<span id="main-content" class="skip-target" tabindex="-1"></span>
 		<slot />
 			<HomeFooter />
