@@ -4,6 +4,7 @@ import {
   createOrderQr,
   createPaymentReadFence,
   formatTimeLeft,
+  qrMark,
   qrPath,
   requestOrderQr,
   type OrderQrState,
@@ -360,6 +361,15 @@ describe('order QR', () => {
         [false, true],
       ]),
     ).toBe('M0 0h1v1h-1zM1 1h1v1h-1z');
+  });
+});
+
+describe('qrMark', () => {
+  it.each([29, 53, 85, 93])('covers whole centered modules of a %i-module code', (size) => {
+    const { start, side } = qrMark(size);
+    expect(start * 2 + side).toBe(size);
+    expect(Number.isInteger(start)).toBe(true);
+    expect(side).toBeLessThanOrEqual((size - 8) * 0.18 + 1);
   });
 });
 
