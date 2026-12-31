@@ -187,6 +187,13 @@ describe('CartService', () => {
       ]);
     });
 
+    it('reports the add once, after the item is in the cart', () => {
+      const seen: number[] = [];
+      CartService.addToCart(buildProduct(), 1, () => seen.push(cartItems.get().length));
+
+      expect(seen).toEqual([1]);
+    });
+
     it('adds a new item with a custom quantity', () => {
       CartService.addToCart(buildProduct(), 3);
 

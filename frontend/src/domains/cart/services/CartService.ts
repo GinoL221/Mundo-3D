@@ -54,15 +54,17 @@ export class CartService {
     return false;
   }
 
+  /** `onAdded` runs once the item is in the cart: a session check can delay or drop the add. */
   static addToCart(
     product: { id: number; name: string; image: string; price: number },
     qty = 1,
+    onAdded?: () => void,
   ): void {
     if (!CartService.ensureCurrentCart() && !isCartCurrent()) {
       const generation = demoCredentialGeneration();
       void verifyCartRenewal().then((verified) => {
         if (verified && generation === demoCredentialGeneration() && isCartCurrent()) {
-          CartService.addToCart(product, qty);
+          CartService.addToCart(product, qty, onAdded);
         }
       });
       return;
@@ -89,6 +91,7 @@ export class CartService {
     }
 
     CartService.applyMutation(updated, current);
+    onAdded?.();
   }
 
   static updateQuantity(productId: number, quantity: number): boolean {

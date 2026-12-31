@@ -377,6 +377,27 @@ describe('demo checkout recovery', () => {
         { productId: 5, quantity: 1 },
       ]);
     });
+
+    it('reports a delayed add only once it is in the cart', async () => {
+      rotate();
+      fetchMock.mockResolvedValueOnce(session).mockResolvedValueOnce(jsonResponse(200, {}));
+      const onAdded = vi.fn(() => cartItems.get().map((i) => i.productId));
+      CartService.addToCart({ id: 5, name: 'Nueva', image: 'n.jpg', price: 50 }, 1, onAdded);
+      expect(onAdded).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(350);
+      expect(onAdded).toHaveBeenCalledTimes(1);
+      expect(onAdded).toHaveReturnedWith([1, 5]);
+    });
+
+    it('never reports an add that is dropped', async () => {
+      rotate();
+      fetchMock.mockResolvedValue(jsonResponse(503, {}));
+      const onAdded = vi.fn();
+      CartService.addToCart({ id: 5, name: 'Nueva', image: 'n.jpg', price: 50 }, 1, onAdded);
+      await vi.advanceTimersByTimeAsync(350);
+      expect(cartItems.get()).toEqual(CART);
+      expect(onAdded).not.toHaveBeenCalled();
+    });
   });
 
   describe('when the demo ended without notice', () => {
