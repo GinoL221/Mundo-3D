@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { installHomeProductFixtures } from '../fixtures/homeProducts.js';
+import { homeProducts, installHomeProductFixtures } from '../fixtures/homeProducts.js';
 
 const jsonHeaders = {
   'cache-control': 'no-store',
@@ -11,6 +11,52 @@ async function openHome(page: Page): Promise<void> {
 }
 
 test.describe('Home product loading', () => {
+  test('reserves mobile hero geometry while the live featured product loads', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    let releaseProducts: () => void = () => {};
+    const pending = new Promise<void>((resolve) => {
+      releaseProducts = resolve;
+    });
+    const imageRequests: string[] = [];
+    page.on('request', (request) => {
+      if (request.resourceType() === 'image') imageRequests.push(request.url());
+    });
+    await page.route('**/api/products', async (route) => {
+      await pending;
+      await route.fulfill({
+        headers: jsonHeaders,
+        body: JSON.stringify({
+          products: homeProducts.map((product) =>
+            product.idProduct === 106
+              ? { ...product, material: 'PLA', height: 12, finish: 'Mate', productionTime: 3 }
+              : product,
+          ),
+        }),
+      });
+    });
+    await openHome(page);
+    await expect(page.locator('#home-featured-loading')).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const before = await page.evaluate(() => ({
+      title: document.querySelector('#home-hero-title')!.getBoundingClientRect().top,
+      action: document.querySelector('#home-hero-actions')!.getBoundingClientRect().top,
+      header: document.querySelector('.home-header')!.getBoundingClientRect().bottom,
+    }));
+    const loadingImageRequests = [...imageRequests];
+    releaseProducts();
+    await expect(page.locator('.hero-specimen__name')).toHaveText('Fixture Reserve');
+    const after = await page.evaluate(() => ({
+      title: document.querySelector('#home-hero-title')!.getBoundingClientRect().top,
+      action: document.querySelector('#home-hero-actions')!.getBoundingClientRect().top,
+    }));
+    expect(before.title).toBeGreaterThanOrEqual(before.header);
+    expect(Math.abs(after.title - before.title)).toBeLessThanOrEqual(2);
+    expect(Math.abs(after.action - before.action)).toBeLessThanOrEqual(10);
+    await expect(page.locator('#home-cover-img')).toHaveAttribute('src', /figura_mario\.jpg/);
+    await expect(page.locator('#home-cover-img')).toHaveAttribute('fetchpriority', 'high');
+    expect(loadingImageRequests.some((url) => url.includes('soporte_maceta_groot.jpg'))).toBe(false);
+  });
+
   test('renders routed product success in existing content regions', async ({ page }) => {
     let catalogRequestCount = 0;
     page.on('request', (request) => {
@@ -41,6 +87,22 @@ test.describe('Home product loading', () => {
     await expect(page.locator('#home-featured-content').getByRole('status')).toContainText(
       'Todavía no hay una pieza destacada.',
     );
+  });
+
+  test('retries the catalog after an error', async ({ page }) => {
+    let attempts = 0;
+    await page.route('**/api/products/latest', (route) => route.fulfill({ status: 500 }));
+    await page.route('**/api/products', (route) => {
+      attempts += 1;
+      return attempts === 1
+        ? route.fulfill({ status: 500 })
+        : route.fulfill({ headers: jsonHeaders, body: JSON.stringify({ products: homeProducts }) });
+    });
+    await openHome(page);
+    await page.locator('#home-products-state .home-state__retry').click();
+    await expect(page.locator('.hero-specimen__name')).toHaveText('Fixture Reserve');
+    await expect(page.locator('#home-cover-img')).toBeVisible();
+    await expect(page.locator('#home-products-content')).toBeVisible();
   });
 
   test('renders existing error states for unsuccessful product requests', async ({ page }) => {

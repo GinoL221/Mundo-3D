@@ -516,6 +516,10 @@ export function createHomeCatalogLoader(document: Document): HomeCatalogLoader {
   };
 
   const restoreFeaturedLoadingState = (): void => {
+    const media = document.getElementById('home-cover-media');
+    const image = document.getElementById('home-cover-img');
+    if (media) media.hidden = false;
+    if (image) image.hidden = true;
     const content = document.getElementById('home-featured-content');
     if (!content || document.getElementById('home-featured-loading')) return;
 
@@ -630,11 +634,21 @@ export function createHomeCatalogLoader(document: Document): HomeCatalogLoader {
 
     // Populate Hero backdrop image
     const coverMedia = document.getElementById('home-cover-media');
-    const coverImg = document.getElementById('home-cover-img') as HTMLImageElement | null;
-    if (coverImg) {
-      setProductImage(coverImg, product, 'home-cover__img--placeholder');
-    }
     if (coverMedia) {
+      let coverImg = document.getElementById('home-cover-img') as HTMLImageElement | null;
+      if (!coverImg) {
+        coverImg = document.createElement('img');
+        coverImg.id = 'home-cover-img';
+        coverImg.className = 'home-cover__img';
+        coverImg.width = 780;
+        coverImg.height = 620;
+        coverImg.loading = 'eager';
+        coverImg.fetchPriority = 'high';
+        coverImg.decoding = 'async';
+        coverMedia.append(coverImg);
+      }
+      setProductImage(coverImg, product, 'home-cover__img--placeholder');
+      coverImg.hidden = false;
       coverMedia.hidden = false;
     }
 
