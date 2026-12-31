@@ -2,6 +2,58 @@
    components/order-qr.css — QR code of a pending demo payment
    ============================================================ */
 
+/* While the payment is pending the page is one centred column: pay first, order below. */
+.orders-page--paying .orders-page__head {
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xs);
+  padding-block: var(--space-lg) var(--space-sm);
+  text-align: center;
+}
+
+/* The note under the code already says that this is a simulation. */
+.orders-page--paying .orders-page__head .ui-page-head__scope {
+  display: none;
+}
+
+.orders-page--paying .order-detail__container {
+  grid-template: none / minmax(0, 1fr);
+  inline-size: min(100%, 40rem);
+  margin-inline: auto;
+}
+
+.orders-page--paying .order-detail__container > :is(.order-detail__summary, .orders-table-wrap) {
+  grid-area: auto;
+}
+
+.orders-page--paying :is(#order-payment-title, #order-payment-text) {
+  display: none;
+}
+
+.order-pay {
+  display: grid;
+  gap: var(--space-md);
+  justify-items: center;
+  min-width: 0;
+  padding: var(--space-lg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  text-align: center;
+}
+
+.order-pay[hidden] {
+  display: none;
+}
+
+.order-pay > * {
+  inline-size: min(100%, 26rem);
+}
+
+.order-pay .ui-btn {
+  inline-size: 100%;
+}
+
 .order-qr {
   display: grid;
   justify-items: center;
@@ -41,7 +93,7 @@
 
 /* Scanners need dark modules on white in both themes. */
 .order-qr__code {
-  inline-size: min(100%, 17rem);
+  inline-size: min(100%, 20rem);
   margin-inline: auto;
   aspect-ratio: 1;
   border: 1px solid var(--border);
@@ -57,7 +109,26 @@
   fill: #000;
 }
 
-.order-qr__expiry,
+/* Holds the code's place, so the page does not jump when it arrives. */
+.order-qr[data-phase='loading']::before {
+  inline-size: min(100%, 20rem);
+  aspect-ratio: 1;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-plate);
+  background: var(--surface-subtle);
+  content: '';
+}
+
+.order-qr__total strong {
+  font-family: var(--font-heading);
+  font-size: var(--text-h2);
+  font-weight: 900;
+}
+
+.order-qr__expiry {
+  font-weight: 700;
+}
+
 .order-qr__note {
   color: var(--sys-text-muted);
   font-size: var(--text-small);
@@ -91,4 +162,15 @@
 .order-qr button[aria-disabled='true'] {
   cursor: default;
   opacity: 0.6;
+}
+
+/* Same breakpoint as `orderQrView.ts`: the wallet button leads, right after the amount. */
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+  .order-qr__total {
+    order: -1;
+  }
+
+  .order-qr[data-phase='loading']::before {
+    content: none;
+  }
 }

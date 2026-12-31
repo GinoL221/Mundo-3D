@@ -84,6 +84,9 @@ import OrderQr from './OrderQr.astro';
   </div>
 
   <div id="order-content" class="order-detail__container" hidden>
+    <section id="order-pay" class="order-pay" aria-label="Pago del pedido" hidden>
+      <OrderQr />
+    </section>
     <section class="order-detail__summary" aria-label="Resumen del pedido">
       <div class="order-detail__identity">
         <h2>Pedido #<span id="order-id" class="orders-tabular"></span></h2>
@@ -106,7 +109,6 @@ import OrderQr from './OrderQr.astro';
         <span>Total</span>
         <strong id="order-total" class="orders-tabular"></strong>
       </p>
-      <OrderQr />
       <div id="order-payment-actions" class="demo-payment__actions" hidden>
         <p id="order-payment-error" class="demo-payment__error" role="alert" hidden></p>
         <p id="order-payment-status" class="demo-payment__status" role="status"></p>
@@ -254,6 +256,7 @@ import OrderQr from './OrderQr.astro';
     if (isDemoPaymentLeaseCurrent(reviewedLease)) return true;
     payment = null;
     orderQr.stop();
+    setPaying(false);
     setHidden(byId('order-payment-gateway'), true);
     setHidden(retryForm, true);
     setHidden(checkBtn, true);
@@ -262,6 +265,19 @@ import OrderQr from './OrderQr.astro';
     setText('order-payment-status', '');
     showPaymentError('Tu sesión demo cambió o venció. Volvé a abrir el pedido para continuar.');
     return false;
+  }
+
+  // While a QR payment is pending the page is for paying: its panel leads and the order follows.
+  function setPaying(paying: boolean): void {
+    const pay = byId('order-pay');
+    const actions = byId('order-payment-actions');
+    setHidden(pay, !paying);
+    const page = contentEl?.closest('.orders-page');
+    page?.classList.toggle('orders-page--paying', paying);
+    const title = page?.querySelector('.ui-page-head__title');
+    if (title) title.textContent = paying ? 'Pagá tu pedido' : 'Resumen de tu pedido';
+    const home = paying ? pay : document.querySelector('.order-detail__summary');
+    if (actions && actions.parentElement !== home) home?.append(actions);
   }
 
   function renderRetryControls(current: DemoPayment): void {
@@ -292,8 +308,14 @@ import OrderQr from './OrderQr.astro';
     paymentReadFence.changed();
     setRecovery(null);
     payment = lookup.kind === 'ok' ? lookup.payment : null;
-    if (payment?.method === 'qr' && payment.status === 'pending') orderQr.show(payment.orderId);
-    else if (lookup.kind !== 'unknown') orderQr.stop();
+    if (payment?.method === 'qr' && payment.status === 'pending') {
+      setText('order-pay-total', formatPrice(payment.total));
+      setPaying(true);
+      orderQr.show(payment.orderId);
+    } else if (lookup.kind !== 'unknown') {
+      orderQr.stop();
+      setPaying(false);
+    }
     setHidden(byId('order-payment'), lookup.kind === 'none');
     setHidden(byId('order-payment-actions'), lookup.kind === 'none');
     if (lookup.kind === 'none') return;
@@ -429,6 +451,7 @@ import OrderQr from './OrderQr.astro';
     showLoading();
     paymentReadFence.changed();
     orderQr.stop();
+    setPaying(false);
     reviewedLease = null;
     if (isDemoSessionActive()) await hydrateDemoSession();
     const demoActive = isDemoSessionActive();
