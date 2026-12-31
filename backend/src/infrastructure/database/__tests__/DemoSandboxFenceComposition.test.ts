@@ -3,7 +3,7 @@ import { createDemoSandboxFenceTransaction } from '../DemoSandboxFenceCompositio
 
 describe('createDemoSandboxFenceTransaction', () => {
   it('composes the model, lock and unit of work on the supplied connection', async () => {
-    const transaction = { LOCK: { SHARE: 'SHARE' } } as unknown as Transaction;
+    const transaction = { LOCK: { UPDATE: 'UPDATE' } } as unknown as Transaction;
     const findOne = jest
       .fn()
       .mockResolvedValue({ slotId: 'slot-1', leaseId: 'lease-1', generation: 1, state: 'open' });
@@ -23,7 +23,7 @@ describe('createDemoSandboxFenceTransaction', () => {
     expect(findOne).toHaveBeenCalledWith({
       where: { slotId: 'slot-1' },
       transaction,
-      lock: 'SHARE',
+      lock: 'UPDATE',
     });
     expect(work).toHaveBeenCalledTimes(1);
 
@@ -33,7 +33,7 @@ describe('createDemoSandboxFenceTransaction', () => {
   });
 
   it('does not run business work for a different slot', async () => {
-    const transaction = { LOCK: { SHARE: 'SHARE' } } as unknown as Transaction;
+    const transaction = { LOCK: { UPDATE: 'UPDATE' } } as unknown as Transaction;
     const findOne = jest.fn();
     const connection = {
       define: jest.fn().mockReturnValue({ findOne }),

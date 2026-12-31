@@ -17,7 +17,7 @@ interface FenceModel {
   findOne(options: {
     where: { slotId: string };
     transaction: Transaction;
-    lock: Transaction['LOCK']['SHARE'];
+    lock: Transaction['LOCK']['UPDATE'];
   }): Promise<FenceRow | null>;
 }
 
@@ -36,7 +36,7 @@ export class SequelizeSandboxFence implements SandboxFenceCheck {
     const row = await this.model.findOne({
       where: { slotId: this.slotId },
       transaction,
-      lock: transaction.LOCK.SHARE,
+      lock: transaction.LOCK.UPDATE,
     });
     return (
       row !== null &&

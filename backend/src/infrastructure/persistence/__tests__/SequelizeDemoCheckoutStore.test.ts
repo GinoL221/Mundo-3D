@@ -51,14 +51,14 @@ const attempt = (number: number): DemoCheckoutAttempt => ({
 const journalOf = (length: number) => Array.from({ length }, (_, i) => attempt(i + 1));
 
 describe('SequelizeDemoCheckoutStore', () => {
-  it('holds a shared fence lock and rejects any reset since the snapshot', async () => {
+  it('locks the fence row for update (TiDB rejects shared locks) and rejects any reset since the snapshot', async () => {
     const { store, inTx, tx, fence, fenceModel } = makeStore();
     const snapshot = await store.captureFence();
     await inTx((t) => store.assertFence(snapshot, t));
     expect(fenceModel.findOne).toHaveBeenLastCalledWith({
       where: { slotId: 'slot-1' },
       transaction: tx,
-      lock: 'SHARE',
+      lock: 'UPDATE',
     });
     fence.resetAttemptId = 'attempt';
     await expect(inTx((t) => store.assertFence(snapshot, t))).rejects.toMatchObject({
