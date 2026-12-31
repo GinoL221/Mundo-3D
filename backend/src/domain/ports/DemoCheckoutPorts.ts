@@ -20,6 +20,8 @@ export const DEMO_CHECKOUT_MAX_ATTEMPTS = 21;
 /** Journal entry. Timestamps are ISO 8601 UTC, as written by `Date#toISOString`. */
 export interface DemoCheckoutAttempt {
   readonly attempt: number;
+  /** Immutable method selected when this attempt was created. */
+  readonly method: DemoCheckoutMethod;
   /** Null for the initial attempt. */
   readonly retryKey: string | null;
   /** Outcome as requested, kept to compare replays; null when none was sent. */
@@ -54,7 +56,7 @@ export interface DemoCheckoutPayment {
    * journal then starts at the first attempt written afterwards.
    *
    * Invariant for every writer: top-level fields and the last entry change in the
-   * same save. `attempt`, `status` and `redirectUrl` equal the entry's; `reference`
+   * same save. `attempt`, `method`, `status` and `redirectUrl` equal the entry's; `reference`
    * is its `paymentId`, or else its `preferenceId`; a new `retryKeys` key belongs
    * to a new entry. Manual order confirmation or cancellation does not touch either:
    * the order status overrides `status` when read.
@@ -106,9 +108,11 @@ export function newAttempt(
   retryKey: string | null,
   requestedOutcome: DemoCheckoutOutcome | null,
   status: DemoCheckoutOutcome,
+  method: DemoCheckoutMethod,
 ): DemoCheckoutAttempt {
   return {
     attempt,
+    method,
     retryKey,
     requestedOutcome,
     status,
@@ -127,7 +131,7 @@ export function currentAttempt(payment: DemoCheckoutPayment): DemoCheckoutAttemp
   const { attempt, attempts, retryKeys, status, redirectUrl } = payment;
   return (
     attempts?.find((entry) => entry.attempt === attempt) ?? {
-      ...newAttempt(attempt, retryKeys[attempt - 2] ?? null, null, status),
+      ...newAttempt(attempt, retryKeys[attempt - 2] ?? null, null, status, payment.method),
       redirectUrl,
     }
   );
@@ -135,7 +139,7 @@ export function currentAttempt(payment: DemoCheckoutPayment): DemoCheckoutAttemp
 
 export function withCurrentAttempt(
   payment: DemoCheckoutPayment,
-  patch: Partial<DemoCheckoutAttempt>,
+  patch: Partial<Omit<DemoCheckoutAttempt, 'attempt' | 'method' | 'retryKey' | 'requestedOutcome'>>,
 ): DemoCheckoutPayment {
   const earlier = (payment.attempts ?? []).filter((entry) => entry.attempt !== payment.attempt);
   return { ...payment, attempts: [...earlier, { ...currentAttempt(payment), ...patch }] };

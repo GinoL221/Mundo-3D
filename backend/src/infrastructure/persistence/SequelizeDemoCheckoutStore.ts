@@ -8,6 +8,7 @@ import {
   type DemoCheckoutAttempt,
   type DemoCheckoutEntry,
   type DemoCheckoutFenceSnapshot,
+  type DemoCheckoutMethod,
   type DemoCheckoutPayment,
   type DemoCheckoutStorePort,
 } from '../../domain/ports/DemoCheckoutPorts';
@@ -70,7 +71,15 @@ const isTimestamp: Check = (value) => {
   return !Number.isNaN(date.getTime()) && date.toISOString() === value;
 };
 
+const isMethod: Check = (value) =>
+  value === 'card' ||
+  value === 'transfer' ||
+  value === 'cash' ||
+  value === 'mercadopago' ||
+  value === 'qr';
+
 const ATTEMPT_FIELDS: Record<keyof DemoCheckoutAttempt, Check> = {
+  method: isMethod,
   attempt: (value) =>
     Number.isInteger(value) && Number(value) >= 1 && Number(value) <= DEMO_CHECKOUT_MAX_ATTEMPTS,
   retryKey: nullable(boundedText(255)),
@@ -91,6 +100,7 @@ function isAttempt(value: unknown): value is DemoCheckoutAttempt {
   const fields = Object.entries(ATTEMPT_FIELDS);
   if (Object.keys(entry).length !== fields.length) return false;
   if (!fields.every(([name, check]) => check(entry[name]))) return false;
+  // SAFETY: every field was checked against ATTEMPT_FIELDS above.
   const { preferenceStartsAt: start, preferenceExpiresAt: end } =
     entry as unknown as DemoCheckoutAttempt;
   return (
@@ -111,7 +121,7 @@ function assertJournal(value: unknown): asserts value is DemoCheckoutAttempt[] {
   if (!valid) throw new Error('Invalid demo checkout attempt journal');
 }
 
-function parseJournal(stored: unknown): DemoCheckoutAttempt[] {
+function parseJournal(stored: unknown, method: DemoCheckoutMethod): DemoCheckoutAttempt[] {
   let value = stored;
   if (typeof stored === 'string') {
     try {
@@ -119,6 +129,15 @@ function parseJournal(stored: unknown): DemoCheckoutAttempt[] {
     } catch {
       value = undefined;
     }
+  }
+  // Older journals predate per-attempt methods. Validate all original fields
+  // after filling only truly absent methods; explicit invalid values fail closed.
+  if (Array.isArray(value)) {
+    value = value.map((entry: unknown) =>
+      typeof entry === 'object' && entry !== null && !Object.hasOwn(entry, 'method')
+        ? { ...entry, method }
+        : entry,
+    );
   }
   assertJournal(value);
   return value;
@@ -220,15 +239,21 @@ export class SequelizeDemoCheckoutStore implements DemoCheckoutStorePort {
     const row = await this.payments.findByPk(orderId, options);
     if (!row) return null;
     const { retryKeys, shipping, total, attempts, ...rest } = row.get({ plain: true }) as Row;
+    let parsedRetryKeys: string[];
+    try {
+      parsedRetryKeys = JSON.parse(retryKeys) as string[];
+    } catch (error) {
+      throw new Error('Invalid demo checkout retry keys', { cause: error });
+    }
     return {
       userId: Number(order.idUser),
       orderStatus: order.orderStatus as OrderStatus,
       payment: {
         ...rest,
-        retryKeys: JSON.parse(retryKeys) as string[],
+        retryKeys: parsedRetryKeys,
         shipping: Number(shipping),
         total: Number(total),
-        ...(attempts != null && { attempts: parseJournal(attempts) }),
+        ...(attempts != null && { attempts: parseJournal(attempts, rest.method) }),
       },
     };
   }

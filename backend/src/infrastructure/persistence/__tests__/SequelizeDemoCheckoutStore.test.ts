@@ -9,6 +9,7 @@ function makeStore() {
   const payment: Record<string, unknown> = {
     orderId: 7,
     leaseId: 'lease-1',
+    method: 'mercadopago',
     retryKeys: '["a"]',
     shipping: '3500.00',
     total: '8500.00',
@@ -37,6 +38,7 @@ function makeStore() {
 
 const attempt = (number: number): DemoCheckoutAttempt => ({
   attempt: number,
+  method: 'mercadopago',
   retryKey: number === 1 ? null : `key-${number}`,
   requestedOutcome: null,
   status: 'pending',
@@ -114,6 +116,38 @@ describe('SequelizeDemoCheckoutStore', () => {
       await inTx((t) => store.save(entry!.payment, t));
       expect(paymentModel.update.mock.lastCall![0]).not.toHaveProperty('attempts');
     }
+  });
+
+  it('S1 normalizes legacy attempt methods and preserves explicit mixed methods', async () => {
+    const { store, inTx, payment, paymentModel } = makeStore();
+    payment.method = 'card';
+    const { method: _legacyMethod, ...legacy } = attempt(1);
+    const stored = [legacy, { ...attempt(2), method: 'qr' }];
+    for (const value of [stored, JSON.stringify(stored)]) {
+      payment.attempts = value;
+      const entry = await store.find(7);
+      expect(entry!.payment.attempts).toEqual([
+        { ...attempt(1), method: 'card' },
+        { ...attempt(2), method: 'qr' },
+      ]);
+      await inTx((t) => store.save(entry!.payment, t));
+      expect(JSON.parse(paymentModel.update.mock.lastCall![0].attempts)).toEqual(
+        entry!.payment.attempts,
+      );
+    }
+  });
+
+  it('S1 rejects an invalid explicit method rather than treating it as legacy', async () => {
+    const { store, payment } = makeStore();
+    payment.method = 'card';
+    for (const method of ['invalid', null, undefined]) {
+      payment.attempts = [{ ...attempt(1), method }];
+      await expect(store.find(7)).rejects.toThrow('Invalid demo checkout attempt journal');
+    }
+    const { method: _legacyMethod, ...legacy } = attempt(1);
+    payment.method = 'invalid';
+    payment.attempts = [legacy];
+    await expect(store.find(7)).rejects.toThrow('Invalid demo checkout attempt journal');
   });
 
   it('round-trips a full journal of 21 attempts, as text or driver-parsed JSON', async () => {

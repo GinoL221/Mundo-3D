@@ -504,6 +504,49 @@ describe('/api/demo checkout', () => {
     expect(world.state.stock).toBe(10);
   });
 
+  it('S1 records methods on attempts and replays the initial method rather than the current method', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('rejected'), 'original-method');
+    await post('/1/payment/retry', { outcome: 'rejected' }, 'method-retry');
+    const payment = world.payments.get(1)!;
+    expect(payment.attempts?.map((attempt) => attempt.method)).toEqual(['card', 'card']);
+    world.payments.set(1, {
+      ...payment,
+      method: 'transfer',
+      attempts: payment.attempts!.map((attempt) =>
+        attempt.attempt === 2 ? { ...attempt, method: 'transfer' } : attempt,
+      ),
+    });
+    expect((await post('/checkout', card('rejected'), 'original-method')).status).toBe(201);
+    expect(
+      (await post('/checkout', { delivery: 'pickup', method: 'transfer' }, 'original-method'))
+        .status,
+    ).toBe(409);
+  });
+
+  it('S1 journals the original attempt before retrying a null legacy history', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('rejected'), 'legacy-history');
+    const payment = world.payments.get(1)!;
+    world.payments.set(1, { ...payment, attempts: undefined });
+    expect((await post('/1/payment/retry', { outcome: 'rejected' }, 'legacy-retry')).status).toBe(
+      200,
+    );
+    expect(world.payments.get(1)!.attempts?.map((item) => [item.attempt, item.method])).toEqual([
+      [1, 'card'],
+      [2, 'card'],
+    ]);
+    world.payments.set(1, { ...world.payments.get(1)!, attempts: undefined });
+    expect((await post('/1/payment/retry', { outcome: 'rejected' }, 'legacy-retry-2')).status).toBe(
+      200,
+    );
+    expect(world.payments.get(1)!.attempts?.map((item) => [item.attempt, item.method])).toEqual([
+      [1, 'card'],
+      [3, 'card'],
+    ]);
+    expect((await post('/checkout', card('rejected'), 'legacy-history')).status).toBe(201);
+  });
+
   it('replays the identical initial request after retries and rejects a changed one', async () => {
     const world = makeWorld();
     const items = [{ productId: 1, quantity: 2 }];

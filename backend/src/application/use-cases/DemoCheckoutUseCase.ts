@@ -86,11 +86,13 @@ function initialStatus(
 // The initial outcome is not stored: simulated statuses only change through a retry,
 // which requires a rejected payment. Externally settled methods have no outcome to compare.
 function initialRequestMatches(input: DemoCheckoutInput, payment: DemoCheckoutPayment): boolean {
+  const initialMethod =
+    payment.attempts?.find((entry) => entry.attempt === 1)?.method ?? payment.method;
   return (
     input.delivery === payment.delivery &&
     (input.address ?? null) === payment.address &&
-    input.method === payment.method &&
-    (isExternallySettled(payment.method) ||
+    input.method === initialMethod &&
+    (isExternallySettled(initialMethod) ||
       initialStatus(input.method, input.outcome) ===
         (payment.attempt === 1 ? payment.status : 'rejected'))
   );
@@ -151,7 +153,7 @@ export class DemoCheckoutUseCase {
             retryKeys: [],
             reference: null,
             redirectUrl: null,
-            attempts: [newAttempt(1, null, input.outcome ?? null, status)],
+            attempts: [newAttempt(1, null, input.outcome ?? null, status, input.method)],
           },
           tx,
         );
@@ -228,6 +230,16 @@ export class DemoCheckoutUseCase {
       }
       this.requireProvider(payment.method);
       const status = initialStatus(payment.method, outcome);
+      // Legacy journals can be absent or start after attempt one. Preserve the
+      // original method before a future writer can change the current method.
+      const history = payment.attempts ?? [];
+      const initial = history.some((item) => item.attempt === 1)
+        ? []
+        : [
+            payment.attempt === 1
+              ? currentAttempt(payment)
+              : newAttempt(1, null, null, 'rejected', payment.method),
+          ];
       await this.store.save(
         {
           ...payment,
@@ -237,8 +249,15 @@ export class DemoCheckoutUseCase {
           reference: null,
           redirectUrl: null,
           attempts: [
-            ...(payment.attempts ?? []),
-            newAttempt(payment.attempt + 1, idempotencyKey, outcome ?? null, status),
+            ...initial,
+            ...history,
+            newAttempt(
+              payment.attempt + 1,
+              idempotencyKey,
+              outcome ?? null,
+              status,
+              payment.method,
+            ),
           ],
         },
         tx,
