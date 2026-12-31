@@ -74,6 +74,20 @@ function supersedes(event: DemoCheckoutSettlement, target: DemoCheckoutAttempt):
   return target.status === 'pending' && (!target.paymentId || target.paymentId === event.reference);
 }
 
+// A hosted link may still charge after a rejection, so those orders never change
+// circuit. Cash is paid at the workshop, so it needs pickup.
+function retryMethodFits(
+  method: DemoCheckoutMethod,
+  outcome: DemoCheckoutOutcome | undefined,
+  payment: DemoCheckoutPayment,
+): boolean {
+  return (
+    (method === 'mercadopago') === (payment.method === 'mercadopago') &&
+    !(method === 'cash' && payment.delivery !== 'pickup') &&
+    (outcome === undefined || !isExternallySettled(method))
+  );
+}
+
 // The simulator approves cards immediately; transfer and cash wait for a manual confirmation.
 function initialStatus(
   method: DemoCheckoutMethod,
@@ -207,20 +221,28 @@ export class DemoCheckoutUseCase {
     );
   }
 
+  /** Opens a new attempt; without a method it repeats the current one. */
   async retry(
     userId: number,
     orderId: number,
     idempotencyKey: string,
-    outcome: DemoCheckoutOutcome | undefined,
+    { method: requested, outcome }: Pick<Partial<DemoCheckoutInput>, 'method' | 'outcome'>,
     fence: DemoCheckoutFenceSnapshot,
   ): Promise<DemoCheckoutView> {
     await this.fenced(fence, async (tx) => {
       const entry = this.owned(userId, await this.store.lock(orderId, tx));
       const { payment } = entry;
+      // Attempts stored without a journal have nothing to compare.
+      const replayed = payment.attempts?.find((item) => item.retryKey === idempotencyKey);
+      const method = requested ?? replayed?.method ?? payment.method;
+      if (!retryMethodFits(method, outcome, payment)) {
+        throw new DemoCheckoutException('INVALID_CHECKOUT');
+      }
       if (payment.retryKeys.includes(idempotencyKey)) {
-        // Attempts stored without a journal have no outcome to compare.
-        const replayed = payment.attempts?.find((item) => item.retryKey === idempotencyKey);
-        if (replayed && replayed.requestedOutcome !== (outcome ?? null)) {
+        if (
+          replayed &&
+          (replayed.method !== method || replayed.requestedOutcome !== (outcome ?? null))
+        ) {
           throw new DemoCheckoutException('IDEMPOTENCY_KEY_CONFLICT');
         }
         return;
@@ -228,10 +250,10 @@ export class DemoCheckoutUseCase {
       if (effectiveStatus(entry) !== 'rejected' || payment.retryKeys.length >= MAX_RETRIES) {
         throw new DemoCheckoutException('PAYMENT_NOT_RETRYABLE');
       }
-      this.requireProvider(payment.method);
-      const status = initialStatus(payment.method, outcome);
+      this.requireProvider(method);
+      const status = initialStatus(method, outcome);
       // Legacy journals can be absent or start after attempt one. Preserve the
-      // original method before a future writer can change the current method.
+      // original method before this retry changes the current one.
       // Hosted payments never switch, and an entry would let late reports settle it.
       const history = payment.attempts ?? [];
       const initial =
@@ -245,6 +267,7 @@ export class DemoCheckoutUseCase {
       await this.store.save(
         {
           ...payment,
+          method,
           status,
           attempt: payment.attempt + 1,
           retryKeys: [...payment.retryKeys, idempotencyKey],
@@ -253,13 +276,7 @@ export class DemoCheckoutUseCase {
           attempts: [
             ...initial,
             ...history,
-            newAttempt(
-              payment.attempt + 1,
-              idempotencyKey,
-              outcome ?? null,
-              status,
-              payment.method,
-            ),
+            newAttempt(payment.attempt + 1, idempotencyKey, outcome ?? null, status, method),
           ],
         },
         tx,
