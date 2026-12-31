@@ -504,6 +504,144 @@ describe('/api/demo checkout', () => {
     expect(world.state.stock).toBe(10);
   });
 
+  it('S1 records methods on attempts and replays the initial method rather than the current method', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('rejected'), 'original-method');
+    await post('/1/payment/retry', { outcome: 'rejected' }, 'method-retry');
+    const payment = world.payments.get(1)!;
+    expect(payment.attempts?.map((attempt) => attempt.method)).toEqual(['card', 'card']);
+    world.payments.set(1, {
+      ...payment,
+      method: 'transfer',
+      attempts: payment.attempts!.map((attempt) =>
+        attempt.attempt === 2 ? { ...attempt, method: 'transfer' } : attempt,
+      ),
+    });
+    expect((await post('/checkout', card('rejected'), 'original-method')).status).toBe(201);
+    expect(
+      (await post('/checkout', { delivery: 'pickup', method: 'transfer' }, 'original-method'))
+        .status,
+    ).toBe(409);
+  });
+
+  it('S1 journals the original attempt before retrying a null legacy history', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('rejected'), 'legacy-history');
+    const payment = world.payments.get(1)!;
+    world.payments.set(1, { ...payment, attempts: undefined });
+    expect((await post('/1/payment/retry', { outcome: 'rejected' }, 'legacy-retry')).status).toBe(
+      200,
+    );
+    expect(world.payments.get(1)!.attempts?.map((item) => [item.attempt, item.method])).toEqual([
+      [1, 'card'],
+      [2, 'card'],
+    ]);
+    world.payments.set(1, { ...world.payments.get(1)!, attempts: undefined });
+    expect((await post('/1/payment/retry', { outcome: 'rejected' }, 'legacy-retry-2')).status).toBe(
+      200,
+    );
+    expect(world.payments.get(1)!.attempts?.map((item) => [item.attempt, item.method])).toEqual([
+      [1, 'card'],
+      [3, 'card'],
+    ]);
+    expect((await post('/checkout', card('rejected'), 'legacy-history')).status).toBe(201);
+  });
+
+  it('S1 retries a rejected order with another method without touching order, total or stock', async () => {
+    const world = makeWorld();
+    const first = await post('/checkout', card('rejected'), 'k1');
+    const before = structuredClone([world.orders, world.state]);
+    const transfer = { method: 'transfer', outcome: 'rejected' };
+    const res = await post('/1/payment/retry', transfer, 'r1');
+    expect([res.status, res.body.method, res.body.status, res.body.total]).toEqual([
+      200,
+      'transfer',
+      'rejected',
+      first.body.total,
+    ]);
+    expect((await post('/1/payment/retry', { method: 'cash' }, 'r2')).body).toMatchObject({
+      method: 'cash',
+      status: 'pending',
+    });
+    expect(world.payments.get(1)!.attempts!.map((item) => item.method)).toEqual([
+      'card',
+      'transfer',
+      'cash',
+    ]);
+    expect([world.orders, world.state]).toEqual(before);
+    const replay = await post('/checkout', card('rejected'), 'k1');
+    expect([replay.status, replay.body.orderId]).toEqual([201, 1]);
+    expect([world.orders, world.state]).toEqual(before);
+  });
+
+  it('S1 compares the method of a replayed retry', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('rejected'), 'k1');
+    await post('/1/payment/retry', { method: 'transfer' }, 'r1');
+    const before = structuredClone([...world.payments]);
+    for (const body of [{ method: 'transfer' }, {}]) {
+      expect((await post('/1/payment/retry', body, 'r1')).status).toBe(200);
+    }
+    const other = await post('/1/payment/retry', { method: 'qr' }, 'r1');
+    expect([other.status, other.body.code]).toEqual([409, 'IDEMPOTENCY_KEY_CONFLICT']);
+    expect([...world.payments]).toEqual(before);
+  });
+
+  it('S1 rejects methods that do not fit the order and leaves it untouched', async () => {
+    const world = makeWorld();
+    const createCheckout = jest.fn();
+    setDemoCheckoutProvider({ isEnabled: () => true, createCheckout });
+    const shipped = { ...card('rejected'), delivery: 'shipping', address: 'centro' };
+    await post('/checkout', shipped, 'k1');
+    const before = structuredClone([world.orders, [...world.payments], world.state]);
+    for (const body of [
+      { method: 'cash' },
+      { method: 'mercadopago' },
+      { method: 'bitcoin' },
+      { method: null },
+      { method: 'qr', outcome: 'approved' },
+    ]) {
+      const res = await post('/1/payment/retry', body, 'r1');
+      expect([res.status, res.body.code]).toEqual([400, 'INVALID_CHECKOUT']);
+    }
+    expect([world.orders, [...world.payments], world.state]).toEqual(before);
+    expect(createCheckout).not.toHaveBeenCalled();
+  });
+
+  it('S1 keeps Mercado Pago retries on Mercado Pago', async () => {
+    const world = makeWorld();
+    const createCheckout = jest.fn(async () =>
+      Promise.reject(new DemoCheckoutProviderRejection('no')),
+    );
+    setDemoCheckoutProvider({ isEnabled: () => true, createCheckout });
+    await post('/checkout', { delivery: 'pickup', method: 'mercadopago' }, 'k1');
+    const before = structuredClone([...world.payments]);
+    for (const method of ['card', 'transfer', 'cash', 'qr']) {
+      const res = await post('/1/payment/retry', { method }, 'r1');
+      expect([res.status, res.body.code]).toEqual([400, 'INVALID_CHECKOUT']);
+    }
+    expect([...world.payments]).toEqual(before);
+    expect((await post('/1/payment/retry', { method: 'mercadopago' }, 'r1')).status).toBe(200);
+    expect(createCheckout).toHaveBeenCalledTimes(2);
+  });
+
+  it('S1 kills earlier QR codes when the buyer leaves or returns to QR', async () => {
+    const world = makeWorld();
+    const answer = (token: string, outcome: string) =>
+      request(app).post('/api/demo/qr/resolve').send({ token, outcome });
+    await post('/checkout', { delivery: 'pickup', method: 'qr' }, 'k1');
+    const spare = (await issueQr()).body.token;
+    await answer((await issueQr()).body.token, 'rejected');
+    await post('/1/payment/retry', { method: 'card', outcome: 'rejected' }, 'r1');
+    expect((await answer(spare, 'approved')).status).toBe(409);
+    expect((await issueQr()).status).toBe(409);
+    await post('/1/payment/retry', { method: 'qr' }, 'r2');
+    expect((await answer(spare, 'approved')).status).toBe(409);
+    expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
+    expect((await answer((await issueQr()).body.token, 'approved')).status).toBe(200);
+    expect(world.orders[0]!.status).toBe(OrderStatus.PAID);
+  });
+
   it('replays the identical initial request after retries and rejects a changed one', async () => {
     const world = makeWorld();
     const items = [{ productId: 1, quantity: 2 }];
@@ -1339,6 +1477,18 @@ describe('/api/demo checkout reconciliation', () => {
     expect(payment().attempts![0]).toMatchObject({ status: 'approved', paymentId: 'pay-1' });
     expect(world.orders[0]!.status).toBe(OrderStatus.PAID);
     expect((await get('/1/payment')).body.redirectUrl).toBeUndefined();
+  });
+
+  it('S1 never invents a hosted attempt that an old payment did not journal', async () => {
+    const { world, payment } = setup();
+    await post('/checkout', body, 'k1');
+    await settleDemoCheckoutPayment(event);
+    world.payments.set(1, { ...payment(), attempts: undefined });
+    await post('/1/payment/retry', {}, 'r1');
+    expect(payment().attempts!.map((item) => item.attempt)).toEqual([2]);
+    const late = { ...event, status: 'pending' as const, reference: 'pay-1' };
+    await expect(settleDemoCheckoutPayment(late)).resolves.toBe('stale');
+    expect(payment().attempts!.map((item) => item.attempt)).toEqual([2]);
   });
 
   it('blocks retries and links while an older attempt has a pending payment', async () => {

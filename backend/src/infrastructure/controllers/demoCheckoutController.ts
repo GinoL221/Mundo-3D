@@ -32,6 +32,7 @@ const ERRORS: Record<DemoCheckoutErrorCode, [number, string]> = {
   PROVIDER_UNAVAILABLE: [409, 'Mercado Pago no está disponible en esta demo'],
   PAYMENT_NOT_FOUND: [404, 'Pago no encontrado'],
   PAYMENT_NOT_RETRYABLE: [409, 'El pago no admite un nuevo intento'],
+  INVALID_CHECKOUT: [400, 'El medio o el resultado elegido no es válido para este pedido'],
   IDEMPOTENCY_KEY_CONFLICT: [409, 'La clave de idempotencia ya fue usada'],
   SANDBOX_RESET: [409, 'La demo se reinició; vuelve a comenzar'],
 };
@@ -184,20 +185,16 @@ export const demoCheckoutController = {
   retry: route(async (req, res, useCase, fence) => {
     const key = idempotencyKey(req, res);
     if (key === null) return;
-    const { outcome } = (req.body ?? {}) as { outcome?: DemoCheckoutInput['outcome'] };
+    const { method, outcome } = (req.body ?? {}) as Partial<DemoCheckoutInput>;
+    if (method !== undefined && !oneOf(METHODS, method)) {
+      return invalid(res, 'El medio de pago no es válido', 'INVALID_CHECKOUT');
+    }
     if (outcome !== undefined && !oneOf(OUTCOMES, outcome)) {
       return invalid(res, 'El resultado solicitado no es válido', 'INVALID_CHECKOUT');
     }
     const orderId = orderIdOf(req);
     const snapshot = await fence();
     if (!snapshot) return;
-    // The method never changes, so reading it before the retry transaction is safe.
-    if (outcome !== undefined) {
-      const { method } = await useCase.get(req.user!.userId, orderId);
-      if (isExternallySettled(method)) {
-        return invalid(res, 'El resultado solicitado no es válido', 'INVALID_CHECKOUT');
-      }
-    }
-    res.json(await useCase.retry(req.user!.userId, orderId, key, outcome, snapshot));
+    res.json(await useCase.retry(req.user!.userId, orderId, key, { method, outcome }, snapshot));
   }),
 };

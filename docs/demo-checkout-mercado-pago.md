@@ -90,6 +90,14 @@ call, is the boundary after which an attempt counts as submitted.
 | Process stopped after the window was saved, even if the call never left      | Same as above.                                                |
 | Stopped before the window was saved                                          | A later replay takes over once the 30 seconds pass.           |
 
+## Retry method
+
+`POST /api/demo/orders/:id/payment/retry` accepts an optional `method`. Without it, the
+retry repeats the current one. Mercado Pago orders can only retry with Mercado Pago, and
+the other methods cannot switch to it: a hosted link may still charge after a rejection.
+A method that does not fit the order returns `400 INVALID_CHECKOUT`; reusing a key with
+another method returns `409 IDEMPOTENCY_KEY_CONFLICT`.
+
 ## Retry verification
 
 `GET /api/demo/orders/:id/payment/retry-verification` checks the payment history
