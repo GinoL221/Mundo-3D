@@ -16,6 +16,7 @@ import {
   selectLatestPhotoProduct,
   type FetchProductsResult,
 } from '../domains/products/services/product.service';
+import { setCatalogPhoto } from '../lib/catalogPhoto';
 import { resolveImageUrl } from '../lib/imageUrl';
 import {
   buildHomeSections,
@@ -46,27 +47,27 @@ function createUseSvg(
   return svg;
 }
 
-function setProductImage(img: HTMLImageElement, product: Product, placeholderClass: string): void {
+function setProductImage(
+  img: HTMLImageElement,
+  product: Product,
+  placeholderClass: string,
+  slot: 'hero' | 'card',
+): void {
   const catImg = getCategoryImg(product.category);
-  if (isPlaceholderImage(product.image)) {
+  const showIllustration = () => {
     img.src = `/images/illustrations/${catImg}.svg`;
     img.alt = `${product.name} (sin foto disponible)`;
     img.classList.add(placeholderClass);
+  };
+  if (isPlaceholderImage(product.image)) {
+    showIllustration();
   } else {
-    img.src = resolveImageUrl(product.image, 'products');
+    setCatalogPhoto(img, resolveImageUrl(product.image, 'products'), slot, showIllustration);
     img.alt = product.name;
     if (typeof img.classList?.remove === 'function') {
       img.classList.remove(placeholderClass);
     }
   }
-
-  img.addEventListener('error', () => {
-    if (img.dataset.fallback) return;
-    img.dataset.fallback = 'true';
-    img.src = `/images/illustrations/${catImg}.svg`;
-    img.alt = `${product.name} (sin foto disponible)`;
-    img.classList.add(placeholderClass);
-  });
 }
 
 function setPlateCell(container: ParentNode, selector: string, value: string | null): boolean {
@@ -121,7 +122,11 @@ function wireQuickAddButton(button: HTMLButtonElement, product: Product, isWide:
   });
 }
 
-function createCompactCard(cardTemp: HTMLTemplateElement, product: Product): DocumentFragment {
+function createCompactCard(
+  cardTemp: HTMLTemplateElement,
+  product: Product,
+  featuredId: number | undefined,
+): DocumentFragment {
   const clone = cardTemp.content.cloneNode(true) as DocumentFragment;
   const mediaLink = clone.querySelector<HTMLAnchorElement>('.home-product-card__media-link');
   const titleLink = clone.querySelector<HTMLAnchorElement>('.home-product-card__title-link');
@@ -143,7 +148,12 @@ function createCompactCard(cardTemp: HTMLTemplateElement, product: Product): Doc
     titleLink.textContent = product.name;
   }
   if (img) {
-    setProductImage(img, product, 'home-product-card__image--placeholder');
+    setProductImage(
+      img,
+      product,
+      'home-product-card__image--placeholder',
+      product.id === featuredId ? 'hero' : 'card',
+    );
   }
 
   const mat = resolveMaterialVisual(product.material);
@@ -171,7 +181,11 @@ function createCompactCard(cardTemp: HTMLTemplateElement, product: Product): Doc
   return clone;
 }
 
-function createWideFeaturedCard(template: HTMLTemplateElement, product: Product): DocumentFragment {
+function createWideFeaturedCard(
+  template: HTMLTemplateElement,
+  product: Product,
+  featuredId: number | undefined,
+): DocumentFragment {
   const clone = template.content.cloneNode(true) as DocumentFragment;
   const titleLink = clone.querySelector<HTMLAnchorElement>('.home-feat__title-link');
   const mediaLink = clone.querySelector<HTMLAnchorElement>('.home-feat__media');
@@ -196,7 +210,12 @@ function createWideFeaturedCard(template: HTMLTemplateElement, product: Product)
     mediaLink.setAttribute('aria-label', `Ver ${product.name}`);
   }
   if (img) {
-    setProductImage(img, product, 'home-product-card__image--placeholder');
+    setProductImage(
+      img,
+      product,
+      'home-product-card__image--placeholder',
+      product.id === featuredId ? 'hero' : 'card',
+    );
   }
 
   const mat = resolveMaterialVisual(product.material);
@@ -271,7 +290,7 @@ function renderCategories(
         const img = document.createElement('img');
         img.loading = 'lazy';
         img.decoding = 'async';
-        img.src = resolveImageUrl(p.image, 'products');
+        setCatalogPhoto(img, resolveImageUrl(p.image, 'products'), 'card');
         img.alt = '';
         media.appendChild(img);
       }
@@ -324,7 +343,7 @@ function renderMaterials(
     img.loading = 'lazy';
     img.decoding = 'async';
     if (item.sample && !isPlaceholderImage(item.sample.image)) {
-      img.src = resolveImageUrl(item.sample.image, 'products');
+      setCatalogPhoto(img, resolveImageUrl(item.sample.image, 'products'), 'card');
       img.alt = `${item.sample.name} en ${item.meta.label}`;
     } else {
       img.src = '/images/illustrations/Figura.svg';
@@ -419,7 +438,7 @@ function renderFranchises(
         const img = document.createElement('img');
         img.loading = 'lazy';
         img.decoding = 'async';
-        img.src = resolveImageUrl(product.image, 'products');
+        setCatalogPhoto(img, resolveImageUrl(product.image, 'products'), 'card');
         img.alt = '';
         slot.appendChild(img);
         thumbs.appendChild(slot);
@@ -516,6 +535,10 @@ export function createHomeCatalogLoader(document: Document): HomeCatalogLoader {
   };
 
   const restoreFeaturedLoadingState = (): void => {
+    const media = document.getElementById('home-cover-media');
+    const image = document.getElementById('home-cover-img');
+    if (media) media.hidden = false;
+    if (image) image.hidden = true;
     const content = document.getElementById('home-featured-content');
     if (!content || document.getElementById('home-featured-loading')) return;
 
@@ -630,11 +653,21 @@ export function createHomeCatalogLoader(document: Document): HomeCatalogLoader {
 
     // Populate Hero backdrop image
     const coverMedia = document.getElementById('home-cover-media');
-    const coverImg = document.getElementById('home-cover-img') as HTMLImageElement | null;
-    if (coverImg) {
-      setProductImage(coverImg, product, 'home-cover__img--placeholder');
-    }
     if (coverMedia) {
+      let coverImg = document.getElementById('home-cover-img') as HTMLImageElement | null;
+      if (!coverImg) {
+        coverImg = document.createElement('img');
+        coverImg.id = 'home-cover-img';
+        coverImg.className = 'home-cover__img';
+        coverImg.width = 780;
+        coverImg.height = 620;
+        coverImg.loading = 'eager';
+        coverImg.fetchPriority = 'high';
+        coverImg.decoding = 'async';
+        coverMedia.append(coverImg);
+      }
+      setProductImage(coverImg, product, 'home-cover__img--placeholder', 'hero');
+      coverImg.hidden = false;
       coverMedia.hidden = false;
     }
 
@@ -752,6 +785,7 @@ export function createHomeCatalogLoader(document: Document): HomeCatalogLoader {
       if (attempt !== activeAttempt) return;
     }
 
+    // Repeated cards reuse the hero candidate instead of downloading a second size.
     const featuredId = selectLatestPhotoProduct(result.products)?.id;
     const sections = buildHomeSections(
       result.products,
@@ -770,7 +804,7 @@ export function createHomeCatalogLoader(document: Document): HomeCatalogLoader {
     if (featuredGrid && wideTemp) {
       const wideFragment = document.createDocumentFragment();
       for (const product of sections.latestFeatured) {
-        wideFragment.appendChild(createWideFeaturedCard(wideTemp, product));
+        wideFragment.appendChild(createWideFeaturedCard(wideTemp, product, featuredId));
       }
       featuredGrid.replaceChildren(wideFragment);
     }
@@ -781,7 +815,7 @@ export function createHomeCatalogLoader(document: Document): HomeCatalogLoader {
         : [...sections.latestFeatured, ...sections.latestCompact];
     const compactFragment = document.createDocumentFragment();
     for (const product of compactProducts) {
-      compactFragment.appendChild(createCompactCard(cardTemp, product));
+      compactFragment.appendChild(createCompactCard(cardTemp, product, featuredId));
     }
     gridContainer.replaceChildren(compactFragment);
 
@@ -808,7 +842,7 @@ export function createHomeCatalogLoader(document: Document): HomeCatalogLoader {
       if (sections.underBudget.length > 0) {
         const cheapFragment = document.createDocumentFragment();
         for (const product of sections.underBudget) {
-          cheapFragment.appendChild(createCompactCard(cardTemp, product));
+          cheapFragment.appendChild(createCompactCard(cardTemp, product, featuredId));
         }
         cheapGrid.replaceChildren(cheapFragment);
         cheapSection.hidden = false;

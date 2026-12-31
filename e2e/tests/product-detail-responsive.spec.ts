@@ -28,6 +28,119 @@ async function mockProduct(
   });
 }
 
+test('uses a large local photo on desktop', async ({ page }) => {
+  await mockProduct(page, { image: 'figura_mario.jpg' });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/product?id=1');
+  const image = page.locator('#product-img');
+  await expect(image).toBeVisible();
+  await image.evaluate((img: HTMLImageElement) => img.decode());
+  expect(await image.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(/figura_mario-1024.*\.webp/);
+});
+
+test('retries the original when a local WebP fails in a cold cache', async ({ page }) => {
+  await mockProduct(page, { image: 'figura_mario.jpg' });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const image = page.locator('#product-img');
+  let blockedPhoto = false;
+  await page.route(/figura_mario-.*\.webp/, (route) => {
+    // Vite also imports asset URLs as JavaScript modules in development.
+    if (route.request().resourceType() !== 'image') return route.continue();
+    blockedPhoto = true;
+    return route.abort();
+  });
+  await page.goto('/product?id=1');
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(/\/img\/products\/figura_mario\.jpg$/);
+  // naturalWidth is density-corrected after a responsive candidate fails in Chromium.
+  const pixels = await image.evaluate(async (img: HTMLImageElement) => {
+    await img.decode();
+    const bitmap = await createImageBitmap(img);
+    const width = bitmap.width;
+    bitmap.close();
+    return width;
+  });
+  expect(pixels).toBe(1024);
+  expect(blockedPhoto).toBe(true);
+  await expect(image).toHaveAttribute('src', '/img/products/figura_mario.jpg');
+  await expect(image).not.toHaveAttribute('srcset', /webp/);
+  await expect(image).toHaveAttribute('alt', product.nameProduct);
+});
+
+test('keeps remote photos unchanged without local candidates', async ({ page }) => {
+  const url = 'https://example.org/figura_mario.jpg?version=2';
+  await mockProduct(page, { image: url });
+  await page.route(url, (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>' }));
+  await page.goto('/product?id=1');
+  await expect(page.locator('#product-img')).toHaveAttribute('src', url);
+  await expect(page.locator('#product-img')).not.toHaveAttribute('srcset', /webp/);
+});
+
+test('keeps the mobile detail stage stable while the product loads', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  let releaseProduct!: () => void;
+  const delayedProduct = new Promise<void>((resolve) => { releaseProduct = resolve; });
+  await page.route('**/api/product/1', async (route) => {
+    await delayedProduct;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(product) });
+  });
+
+  await page.goto('/product?id=1', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#product-loading')).toBeVisible();
+  const geometry = () => page.evaluate(() => {
+    const rect = (selector: string) => {
+      const box = document.querySelector(selector)!.getBoundingClientRect();
+      return { top: box.top, left: box.left, width: box.width, height: box.height };
+    };
+    return {
+      card: rect('.product-detail__card'),
+      topbar: rect('.product-detail__topbar'),
+      band: rect('.product-detail__workshop-band'),
+      stage: rect('.product-detail__stage'),
+    };
+  });
+  const loading = await geometry();
+  const skeleton = await page.locator('.product-detail__skeleton-image').boundingBox();
+  expect(skeleton).not.toBeNull();
+  expect(Math.abs(skeleton!.width - skeleton!.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(skeleton!.y - loading.card.top)).toBeLessThanOrEqual(1);
+  await expect(page.locator('#product-loading')).toHaveAttribute('role', 'status');
+
+  releaseProduct();
+  await expect(page.locator('#product-content')).toBeVisible();
+  await expect(page.locator('#product-name')).toHaveText(product.nameProduct);
+  const loaded = await geometry();
+  expect(Math.abs(loading.card.top - loaded.card.top)).toBeLessThanOrEqual(1);
+  expect(Math.abs(loading.card.left - loaded.card.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(loading.card.width - loaded.card.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(loading.topbar.height - loaded.topbar.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(loading.stage.top - loaded.stage.top)).toBeLessThanOrEqual(1);
+  expect(loading.band.top).toBeGreaterThanOrEqual(812);
+});
+
+test('preserves not-found and retry states after loading', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/product');
+  await expect(page.locator('#product-error')).toBeVisible();
+  await expect(page.locator('#product-error-title')).toHaveText('Producto no encontrado');
+  await expect(page.locator('#product-retry-btn')).toBeHidden();
+
+  let attempts = 0;
+  await page.route('**/api/product/1', async (route) => {
+    attempts += 1;
+    await route.fulfill(attempts === 1
+      ? { status: 500, contentType: 'application/json', body: '{}' }
+      : { status: 200, contentType: 'application/json', body: JSON.stringify(product) });
+  });
+  await page.goto('/product?id=1');
+  await expect(page.locator('#product-error')).toBeVisible();
+  await expect(page.locator('#product-error')).toHaveAttribute('role', 'alert');
+  await page.locator('#product-retry-btn').click();
+  await expect(page.locator('#product-name')).toHaveText(product.nameProduct);
+  await expect(page.locator('#product-content')).toBeVisible();
+  expect(attempts).toBe(2);
+});
+
 test('keeps share in the responsive top utility row and cart actions focused', async ({ page }) => {
   await mockProduct(page);
 

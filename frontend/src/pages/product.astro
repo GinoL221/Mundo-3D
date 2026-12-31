@@ -69,7 +69,7 @@ import SocialIcon from '../components/SocialIcon.astro';
     <div class="product-detail__stage">
       <div class="product-detail__card">
         <section id="product-loading" class="product-detail__state" role="status" aria-live="polite" aria-busy="true">
-          <h1 class="product-detail__state-title">Cargando detalle del producto…</h1>
+          <h1 class="product-detail__state-title product-detail__loading-title">Cargando detalle del producto…</h1>
           <div class="product-detail__skeleton" aria-hidden="true">
             <span class="product-detail__skeleton-image"></span>
             <span class="product-detail__skeleton-info"></span>
@@ -203,6 +203,7 @@ import SocialIcon from '../components/SocialIcon.astro';
   import { resolveMaterialVisual } from '../domains/products/materials';
   import { getStockStatus } from '../domains/products/admin/productAdminHelpers';
   import { DEMO_SESSION_EVENT, getSessionUser, isOperationalRole } from '../config';
+  import { setCatalogPhoto } from '../lib/catalogPhoto';
   import { resolveImageUrl } from '../lib/imageUrl';
   import { fetchProductById } from '../domains/products/services/product.service';
   import { CartService } from '../domains/cart';
@@ -341,15 +342,14 @@ import SocialIcon from '../components/SocialIcon.astro';
     let fallbackCartImage: string | null = placeholder ? initialImageSrc : null;
 
     if (imageElement) {
-      imageElement.src = initialImageSrc;
       imageElement.classList.toggle('product-detail__image--placeholder', placeholder);
       imageElement.alt = placeholder ? `Ilustración de ${product.category} para ${product.name}` : product.name;
-      imageElement.addEventListener('error', () => {
+      setCatalogPhoto(imageElement, initialImageSrc, 'detail', () => {
         fallbackCartImage = '/images/illustrations/Otras.svg';
         imageElement.classList.add('product-detail__image--placeholder');
         imageElement.src = fallbackCartImage;
         imageElement.alt = `Ilustración genérica para ${product.name}`;
-      }, { once: true });
+      });
     }
 
     document.title = `${product.name} - Mundo 3D`;
