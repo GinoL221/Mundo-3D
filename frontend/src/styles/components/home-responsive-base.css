@@ -45,6 +45,23 @@
   aspect-ratio: 1550 / 357;
 }
 
+/* Five signed-in controls leave no room for the wordmark on a phone, so only the symbol stays. */
+@media (max-width: 429px) {
+  .home-header__inner:has(.home-header__account .user-only:not([style*='none']))
+    .home-header__logo {
+    width: 38px;
+  }
+
+  .home-header__inner:has(.home-header__account .user-only:not([style*='none']))
+    .home-header__logo
+    img {
+    height: 36px;
+    aspect-ratio: auto;
+    object-fit: cover;
+    object-position: left center;
+  }
+}
+
 .home-header .navbar__greeting {
   display: none;
 }

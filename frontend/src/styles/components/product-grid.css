@@ -208,7 +208,7 @@ main.products {
     box-shadow 150ms ease;
 }
 
-.product-search__field--query input {
+.product-search__form .product-search__field--query input[type='search'] {
   padding-left: 40px;
 }
 

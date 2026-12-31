@@ -3,7 +3,7 @@ import Layout from '../layouts/Layout.astro';
 import SocialIcon from '../components/SocialIcon.astro';
 ---
 
-<Layout title="Detalle del producto - Mundo 3D">
+<Layout title="Detalle del producto - Mundo 3D" description="Mirá las fotos, el material, las medidas y el tiempo de producción de esta pieza impresa en 3D.">
   <main class="product-detail__main" aria-label="Detalle del producto">
     <div class="product-detail__topbar">
       <div class="product-detail__topbar-inner">
@@ -353,6 +353,12 @@ import SocialIcon from '../components/SocialIcon.astro';
     }
 
     document.title = `${product.name} - Mundo 3D`;
+    const summary = product.description.trim();
+    if (summary) {
+      document
+        .querySelector('meta[name="description"]')
+        ?.setAttribute('content', summary.length > 160 ? `${summary.slice(0, 157).trimEnd()}...` : summary);
+    }
     const loading = get('product-loading');
     const error = get('product-error');
     if (error) error.hidden = true;
