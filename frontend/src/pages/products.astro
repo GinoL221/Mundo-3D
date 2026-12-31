@@ -49,8 +49,6 @@ import { ProductSearch } from '../domains/products';
 
     <ProductSearch />
 
-    <p class="sr-only" id="catalog-cart-announcer" role="status" aria-live="polite"></p>
-
     <section class="products__commission-nudge" aria-label="Encargos a medida">
       <div class="products__commission-inner">
         <div>
@@ -68,9 +66,9 @@ import { ProductSearch } from '../domains/products';
 <script>
   import { DEMO_SESSION_EVENT, getSessionUser, isOperationalRole } from '../config';
   import { CartService } from '../domains/cart';
+  import { showCartNotice } from '../scripts/cartNotice';
 
   const catalogMain = document.getElementById('catalog-main');
-  const announcer = document.getElementById('catalog-cart-announcer');
 
   function syncOperationalMode(): void {
     if (!catalogMain) return;
@@ -91,14 +89,10 @@ import { ProductSearch } from '../domains/products';
     const image = target.dataset.productImage ?? '';
     if (!Number.isFinite(id) || !Number.isFinite(price) || !name) return;
 
-    CartService.addToCart({ id, name, price, image });
-    target.classList.add('is-added');
-    target.setAttribute('aria-label', `${name} agregado al carrito`);
-    if (announcer) announcer.textContent = `${name} se agregó al carrito.`;
-
-    window.setTimeout(() => {
-      target.classList.remove('is-added');
-      target.setAttribute('aria-label', `Agregar ${name} al carrito`);
-    }, 1500);
+    CartService.addToCart({ id, name, price, image }, 1, () => {
+      showCartNotice({ name, image }, target);
+      target.classList.add('is-added');
+      window.setTimeout(() => target.classList.remove('is-added'), 1500);
+    });
   });
 </script>

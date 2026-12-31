@@ -397,6 +397,6 @@
   .order-detail__summary {
     grid-area: summary;
     position: sticky;
-    inset-block-start: 96px;
+    inset-block-start: calc(var(--sys-header-height) + var(--space-md));
   }
 }

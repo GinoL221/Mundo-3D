@@ -1,0 +1,132 @@
+/* Quick-add confirmation. It sits below the header layer so header menus open over it. */
+.cart-notice__card {
+  position: fixed;
+  right: var(--space-sm);
+  bottom: calc(var(--space-md) + env(safe-area-inset-bottom, 0px));
+  left: var(--space-sm);
+  z-index: 19;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-sm) 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-panel);
+  color: var(--fg);
+  animation: cart-notice-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cart-notice__card[hidden],
+.cart-notice__card--error .cart-notice__photo {
+  display: none;
+}
+
+.cart-notice__card--error {
+  border-color: var(--danger-solid);
+}
+
+.cart-notice__photo {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  object-fit: cover;
+}
+
+.cart-notice__text {
+  grid-column: 2;
+  margin: 0;
+  font-size: var(--text-small);
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.cart-notice__card--error .cart-notice__text {
+  grid-column: 1 / span 2;
+  color: var(--danger-text);
+}
+
+.cart-notice__link {
+  grid-column: 2;
+  justify-self: start;
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 0 16px;
+  border-radius: var(--radius-btn-sm);
+  background: var(--accent-strong);
+  color: #ffffff;
+  font-size: var(--text-small);
+  font-weight: 700;
+}
+
+.cart-notice__card--error .cart-notice__link {
+  grid-column: 1 / span 2;
+}
+
+.cart-notice__link:hover,
+.cart-notice__link:focus {
+  background: var(--accent-strong-hover);
+  color: #ffffff;
+}
+
+.cart-notice__close {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  display: inline-flex;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.cart-notice__close:hover {
+  background: var(--surface-subtle);
+}
+
+.cart-notice__link:focus-visible,
+.cart-notice__close:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (min-width: 640px) {
+  .cart-notice__card {
+    top: calc(var(--sys-header-height) + var(--space-sm));
+    right: var(--cart-notice-right, var(--sys-frame-gutter, var(--space-md)));
+    bottom: auto;
+    left: auto;
+    width: 340px;
+  }
+}
+
+@keyframes cart-notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cart-notice__card {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .cart-notice__link {
+    border: 1px solid LinkText;
+  }
+}

@@ -27,13 +27,19 @@
 }
 
 .home-header {
-  position: relative;
+  position: sticky;
+  top: 0;
   z-index: 20;
   flex: 0 0 auto;
   padding: 10px 0;
   background: var(--home-brand-surface);
   border-bottom: 1px solid var(--home-brand-line);
   color: var(--home-brand-ink);
+}
+
+/* Header controls are always on screen; the padding would scroll the page to "reveal" them. */
+html:has(.home-header:focus-within) {
+  scroll-padding-top: 0;
 }
 
 .home-header__inner {
@@ -317,6 +323,8 @@
   max-width: calc(100vw - (var(--home-gutter) * 2));
   margin: 0;
   padding: 8px;
+  max-height: calc(100dvh - var(--sys-header-height) - var(--space-md));
+  overflow-y: auto;
   list-style: none;
   border: 1px solid var(--border);
   border-radius: var(--radius-surface);
@@ -404,7 +412,8 @@
   background: var(--surface-elevated);
   box-shadow: var(--shadow-panel);
   color: var(--fg);
-  overflow: hidden;
+  max-height: calc(100dvh - var(--sys-header-height) - var(--space-md));
+  overflow: hidden auto;
 }
 
 .mini-cart[hidden],

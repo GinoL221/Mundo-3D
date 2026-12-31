@@ -9,6 +9,17 @@
   scrollbar-color: var(--accent) var(--surface-subtle);
 }
 
+/* Rounded up from the rendered header: one row on small screens, taller with the desktop nav. */
+:root {
+  --sys-header-height: 4.25rem;
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --sys-header-height: 5.125rem;
+  }
+}
+
 [data-theme='dark'] {
   scrollbar-color: var(--border-hover) var(--bg);
 }
@@ -16,6 +27,12 @@
 html {
   font-size: 16px;
   scroll-behavior: smooth;
+  scroll-padding-top: calc(var(--sys-header-height) + var(--space-sm));
+}
+
+/* The page padding already clears the header, so anchored blocks only add breathing room. */
+html .ws-anchor {
+  scroll-margin-top: var(--space-sm);
 }
 
 ::selection {
