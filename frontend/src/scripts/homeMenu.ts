@@ -19,17 +19,23 @@ export function initializeHomeMenu(document: Document): Cleanup {
   const cartWrap = document.querySelector?.<HTMLElement>('.home-header__cart-wrap') ?? null;
   let menuOpen = false;
 
-  const syncAccountPlacement = () => {
-    if (!accountSection) return;
-    if (isCompactViewport()) {
-      if (accountSection.parentElement !== menu) {
-        menu.appendChild(accountSection);
-      }
-    } else if (utility && accountSection.parentElement !== utility) {
-      if (cartWrap && cartWrap.parentElement === utility) {
-        utility.insertBefore(accountSection, cartWrap);
-      } else {
-        utility.prepend(accountSection);
+  const account = document.querySelector?.<HTMLElement>('.home-header__account');
+  const accountButton = document.getElementById('navbar-user-menu-trigger');
+  const theme = document.querySelector?.<HTMLElement>('.home-header__theme');
+
+  const syncControlPlacement = () => {
+    if (!utility) return;
+    if (isCompactViewport()) accountButton?.setAttribute('aria-labelledby', 'navbar-greeting');
+    else accountButton?.removeAttribute('aria-labelledby');
+    const navigation = menu.querySelector('.home-header__nav');
+    for (const control of [accountSection, account, theme]) {
+      if (!control) continue;
+      if (isCompactViewport()) {
+        if (control.parentElement !== menu) {
+          menu.insertBefore(control, control === theme ? null : navigation);
+        }
+      } else if (control.parentElement !== utility) {
+        utility.insertBefore(control, control === theme ? toggle : cartWrap);
       }
     }
   };
@@ -47,7 +53,8 @@ export function initializeHomeMenu(document: Document): Cleanup {
     syncHiddenState();
 
     if (open) {
-      menu.querySelector('a')?.focus();
+      const first = accountButton?.offsetWidth ? accountButton : menu.querySelector('a');
+      first?.focus();
     } else if (restoreFocus) {
       toggle.focus();
     }
@@ -58,6 +65,8 @@ export function initializeHomeMenu(document: Document): Cleanup {
   };
   const handleKeydown = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || !menuOpen) return;
+    // Escape closes the innermost disclosure first (handled by sessionUI).
+    if (event.defaultPrevented || menu.querySelector('[aria-expanded="true"]')) return;
     event.preventDefault();
     setMenuOpen(false, true);
   };
@@ -74,7 +83,7 @@ export function initializeHomeMenu(document: Document): Cleanup {
     }
   };
   const handleViewportChange = () => {
-    syncAccountPlacement();
+    syncControlPlacement();
     if (!isCompactViewport() && menuOpen) setMenuOpen(false);
     else syncHiddenState();
   };
@@ -84,7 +93,7 @@ export function initializeHomeMenu(document: Document): Cleanup {
   document.addEventListener('click', handleDocumentClick);
   document.addEventListener('focusin', handleDocumentFocus);
   compactViewport?.addEventListener('change', handleViewportChange);
-  syncAccountPlacement();
+  syncControlPlacement();
   setMenuOpen(false);
 
   let active = true;
