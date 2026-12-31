@@ -155,7 +155,8 @@ export class SequelizeDemoCheckoutStore implements DemoCheckoutStorePort {
     return this.readFence();
   }
 
-  // The reset takes this row FOR UPDATE, so a shared lock orders it after our commit.
+  // The reset also takes this row FOR UPDATE, so it waits for our commit. TiDB rejects
+  // LOCK IN SHARE MODE; every checkout transaction takes this row first.
   // Fence `state` is not checked: a freshly bootstrapped slot stays 'fenced'.
   async assertFence(expected: DemoCheckoutFenceSnapshot, tx: TransactionContext): Promise<void> {
     const current = await this.readFence(this.required(tx));
@@ -202,7 +203,7 @@ export class SequelizeDemoCheckoutStore implements DemoCheckoutStorePort {
   private async readFence(transaction?: Transaction): Promise<DemoCheckoutFenceSnapshot> {
     const row = await this.fences.findOne({
       where: { slotId: this.slotId },
-      ...(transaction && { transaction, lock: transaction.LOCK.SHARE }),
+      ...(transaction && { transaction, lock: transaction.LOCK.UPDATE }),
     });
     if (!row) throw new DemoCheckoutException('SANDBOX_RESET');
     return { generation: Number(row.generation), resetAttemptId: row.resetAttemptId };

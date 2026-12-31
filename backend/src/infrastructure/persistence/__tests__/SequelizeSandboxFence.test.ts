@@ -5,10 +5,13 @@ import { SequelizeSandboxFence } from '../SequelizeSandboxFence';
 
 describe('SequelizeSandboxFence', () => {
   const connection = {} as Sequelize;
-  const transaction = { sequelize: connection, LOCK: { SHARE: 'SHARE' } } as unknown as Transaction;
+  const transaction = {
+    sequelize: connection,
+    LOCK: { UPDATE: 'UPDATE' },
+  } as unknown as Transaction;
   const lease = { slotId: 'slot-1', leaseId: 'lease-1', generation: 4 };
 
-  it('uses the active same-connection transaction and shared lock before accepting', async () => {
+  it('uses the active same-connection transaction and an exclusive lock before accepting', async () => {
     const findOne = jest
       .fn()
       .mockResolvedValue({ slotId: 'slot-1', leaseId: 'lease-1', generation: 4, state: 'open' });
@@ -19,7 +22,7 @@ describe('SequelizeSandboxFence', () => {
     expect(findOne).toHaveBeenCalledWith({
       where: { slotId: 'slot-1' },
       transaction,
-      lock: 'SHARE',
+      lock: 'UPDATE',
     });
   });
 
