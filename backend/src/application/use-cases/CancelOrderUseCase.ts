@@ -3,9 +3,11 @@ import { OrderRepositoryPort } from '../../domain/ports/OrderRepositoryPort';
 import { ProductRepositoryPort } from '../../domain/ports/ProductRepositoryPort';
 import { Order, OrderStatus } from '../../domain/entities/Order';
 import { IllegalOrderTransitionException } from '../../domain/exceptions/IllegalOrderTransitionException';
+import { OrderNotFoundException } from '../../domain/exceptions/OrderNotFoundException';
+import type { OrderCancellationGuard } from '../../domain/ports/OrderCancellationGuard';
 import { OrderDTO, mapToOrderDTO } from '../dtos/OrderDTO';
 
-// ADMIN-only cancellation. Multi-step (transition + N stock restorations), so
+// Buyers cancel their own unpaid orders; ADMIN cancels any. Multi-step (transition + N stock restorations), so
 // it runs inside one UnitOfWork transaction, unlike ConfirmOrderPaymentUseCase.
 //
 // The order's items are read once, before the transaction, purely to know
@@ -20,12 +22,15 @@ export class CancelOrderUseCase {
     private readonly uow: UnitOfWorkPort,
     private readonly orderRepo: OrderRepositoryPort,
     private readonly productRepo: ProductRepositoryPort,
+    private readonly guard?: OrderCancellationGuard,
   ) {}
 
-  async execute(idOrder: number): Promise<OrderDTO> {
+  async execute(idOrder: number, userId: number, isAdmin: boolean): Promise<OrderDTO> {
     const existing = await this.orderRepo.findById(idOrder);
+    if (!isAdmin && existing?.idUser !== userId) throw new OrderNotFoundException();
 
     return this.uow.runInTransaction(async (tx: TransactionContext) => {
+      await this.guard?.assertCancellable(idOrder, tx);
       const transitioned = await this.orderRepo.transitionStatus(
         idOrder,
         OrderStatus.AWAITING_PAYMENT,

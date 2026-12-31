@@ -977,6 +977,100 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
     expect(await snapshot(conn)).toEqual(seed);
   }, 30_000);
 
+  it('5c. switches methods, shows results to the workshop and restocks a cancelled order once', async () => {
+    setActiveDemoSandboxRuntime(runtime);
+    const buyer = await openVisitor('198.51.100.16');
+    const write = { ck: [`${A}=${buyer.auth}`, `${C}=${buyer.csrf}`], csrf: buyer.csrf };
+    const conn = connections.get(buyer.slotId);
+    const stock = async () => {
+      const [row] = await sel<{ stock: number }>(
+        conn,
+        'SELECT stock FROM `Product` WHERE id_product = 1',
+      );
+      return Number(row!.stock);
+    };
+    const place = async (idem: string) => {
+      const items = [{ productId: 1, quantity: 1 }];
+      expect((await send('put', '/api/demo/cart', { ...write, body: { items } })).status).toBe(200);
+      const placed = await send('post', '/api/demo/orders/checkout', {
+        ...write,
+        idem,
+        body: { delivery: 'pickup', method: 'card', outcome: 'rejected', items },
+      });
+      expect(placed.status).toBe(201);
+      return placed.body.orderId as number;
+    };
+    const retry = (id: number, idem: string, body: object) =>
+      send('post', `/api/demo/orders/${id}/payment/retry`, { ...write, idem, body });
+    const cancel = (id: number) => send('post', `/api/demo/orders/${id}/cancel`, write);
+    const seed = await stock();
+
+    const switched = await place('switch-1');
+    const transfer = { method: 'transfer', outcome: 'rejected' };
+    expect((await retry(switched, 'switch-r1', transfer)).body).toMatchObject({
+      method: 'transfer',
+      status: 'rejected',
+    });
+    expect((await retry(switched, 'switch-r1', { method: 'qr' })).status).toBe(409);
+    expect((await send('get', `/api/demo/orders/${switched}/payment`, write)).body.method).toBe(
+      'transfer',
+    );
+    expect(await stock()).toBe(seed - 1);
+    expect((await cancel(switched)).status).toBe(200);
+    expect(await stock()).toBe(seed);
+
+    // Seeded order 1 has no payment row: cancelling it must not deadlock with a checkout.
+    const [seeded] = await sel<{ order_status: string; units: string }>(
+      conn,
+      'SELECT o.order_status, COALESCE(SUM(i.quantity), 0) AS units FROM `Order` o ' +
+        'LEFT JOIN `OrderItem` i ON i.id_order = o.id_order AND i.id_product = 1 ' +
+        'WHERE o.id_order = 1 GROUP BY o.order_status',
+    );
+    expect(seeded!.order_status).toBe('AWAITING_PAYMENT');
+    const [seededCancel, bought] = await Promise.all([cancel(1), place('seeded-race')]);
+    expect(seededCancel.status).toBe(200);
+    expect((await cancel(bought)).status).toBe(200);
+    const base = seed + Number(seeded!.units);
+    expect(await stock()).toBe(base);
+
+    let sold = 0;
+    for (let round = 0; round < 6; round += 1) {
+      const id = await place(`race-${round}`);
+      const pay = () => retry(id, `race-r${round}`, { method: 'card', outcome: 'approved' });
+      const calls = round % 2 ? [pay(), cancel(id), cancel(id)] : [cancel(id), cancel(id), pay()];
+      const statuses = (await Promise.all(calls)).map((res) => res.status).sort();
+      expect(statuses).toEqual([200, 409, 409]);
+      const { body } = await send('get', `/api/demo/orders/${id}`, write);
+      if (body.status === 'PAID') sold += 1;
+      else expect(body.status).toBe('CANCELLED');
+      expect(await stock()).toBe(base - sold);
+    }
+
+    const role = await send('post', '/api/demo/session/role', {
+      ...write,
+      body: { role: 'ADMIN' },
+    });
+    expect(role.status).toBe(200);
+    const cookies = (role.headers['set-cookie'] as unknown as string[]).map(
+      (c) => c.split(';')[0]!,
+    );
+    const orders = await send('get', '/api/demo/orders', { ck: cookies });
+    expect(orders.status).toBe(200);
+    expect(
+      (orders.body as { idOrder: number }[]).find((order) => order.idOrder === switched),
+    ).toMatchObject({ status: 'CANCELLED', payment: { method: 'transfer', status: 'rejected' } });
+
+    const reset = new ResetDemoSandboxSlotUseCase(
+      slotRepo,
+      resetAdapter,
+      { now: () => new Date() },
+      { next: () => crypto.randomUUID() },
+    );
+    const csrf = cookies.find((c) => c.startsWith(`${C}=`))?.slice(C.length + 1) ?? buyer.csrf;
+    expect((await send('delete', '/api/demo/session', { ck: cookies, csrf })).status).toBe(204);
+    await expect(reset.execute(buyer.slotId, buyer.leaseId)).resolves.toBe('available');
+  }, 60_000);
+
   it('6. claims one hosted preference within one grace window and replays without repeating it', async () => {
     setActiveDemoSandboxRuntime(runtime);
     const buyer = await openVisitor('198.51.100.14');

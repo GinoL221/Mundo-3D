@@ -72,15 +72,48 @@ export interface DemoCheckoutEntry {
 
 export function effectiveStatus({ orderStatus, payment }: DemoCheckoutEntry): DemoCheckoutStatus {
   if (orderStatus === OrderStatus.CANCELLED) return 'cancelled';
-  if (orderStatus === OrderStatus.PAID || payment.attempts?.some((a) => a.status === 'approved')) {
-    return 'approved';
-  }
+  return orderStatus === OrderStatus.PAID ? 'approved' : paymentResult(payment);
+}
+
+/** What the payment itself resulted in, whatever ADMIN decided about the order. */
+export function paymentResult(
+  payment: Pick<DemoCheckoutPayment, 'attempt' | 'attempts' | 'status'>,
+): DemoCheckoutOutcome {
+  if (payment.attempts?.some((a) => a.status === 'approved')) return 'approved';
   return payment.status === 'rejected' && hasEarlierPending(payment) ? 'pending' : payment.status;
 }
 
+export interface DemoCheckoutResult {
+  method: DemoCheckoutMethod;
+  status: DemoCheckoutOutcome;
+}
+
 /** A superseded attempt may still be paid: it outranks a rejection of the current one. */
-export function hasEarlierPending({ attempt, attempts }: DemoCheckoutPayment): boolean {
+export function hasEarlierPending({
+  attempt,
+  attempts,
+}: Pick<DemoCheckoutPayment, 'attempt' | 'attempts'>): boolean {
   return !!attempts?.some((entry) => entry.attempt !== attempt && entry.status === 'pending');
+}
+
+/** Time given to notifications and to the provider's search after a link expires. */
+const LATE_RESULT_MS = 10 * 60_000;
+
+/**
+ * Whether a hosted attempt was paid or could still be: one not known to be rejected,
+ * one missing from the journal, or one whose link closed too recently for its last
+ * result to have arrived. Cancelling here does not close the provider's link.
+ */
+export function mayStillCharge(payment: DemoCheckoutPayment, now = Date.now()): boolean {
+  if (payment.method !== 'mercadopago') return false;
+  const attempts = payment.attempts ?? [];
+  return (
+    attempts.length < payment.attempt ||
+    attempts.some(
+      ({ status, preferenceExpiresAt: end }) =>
+        status !== 'rejected' || (end !== null && Date.parse(end) + LATE_RESULT_MS > now),
+    )
+  );
 }
 
 /** The journal entry of an attempt; superseded ones must have been journaled. */
@@ -199,7 +232,12 @@ export interface DemoCheckoutFenceSnapshot {
   resetAttemptId: string | null;
 }
 
-export interface DemoCheckoutStorePort {
+/** Payment results for the workshop list; orders without a payment are left out. */
+export interface DemoCheckoutResultReader {
+  findResults(orderIds: readonly number[]): Promise<ReadonlyMap<number, DemoCheckoutResult>>;
+}
+
+export interface DemoCheckoutStorePort extends DemoCheckoutResultReader {
   captureFence(): Promise<DemoCheckoutFenceSnapshot>;
   /** Holds a shared fence lock until commit, so a reset cannot interleave. */
   assertFence(snapshot: DemoCheckoutFenceSnapshot, tx: TransactionContext): Promise<void>;

@@ -37,6 +37,7 @@ function fixture(
   const store: DemoCheckoutStorePort = {
     captureFence: jest.fn(),
     assertFence: jest.fn().mockResolvedValue(undefined),
+    findResults: jest.fn(),
     find: jest.fn(),
     create: jest.fn(),
     addShippingLine: jest.fn(),

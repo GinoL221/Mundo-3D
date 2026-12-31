@@ -11,11 +11,14 @@ import {
 import { EmptyCartException } from '../../domain/exceptions/EmptyCartException';
 import { IllegalOrderTransitionException } from '../../domain/exceptions/IllegalOrderTransitionException';
 import { InsufficientStockException } from '../../domain/exceptions/InsufficientStockException';
+import { OrderNotFoundException } from '../../domain/exceptions/OrderNotFoundException';
+import { PaymentInProgressException } from '../../domain/exceptions/PaymentInProgressException';
 import {
   isExternallySettled,
   type DemoCheckoutFenceSnapshot,
   type DemoCheckoutMethod,
 } from '../../domain/ports/DemoCheckoutPorts';
+import { Role } from '../../domain/Role';
 import { createDemoCheckout } from '../demoCheckout/composition';
 import { getDemoCheckoutProvider } from '../demoCheckout/provider';
 import { isLeaseActive } from '../demoCheckout/settle';
@@ -88,6 +91,13 @@ function handled(error: unknown, res: Response): boolean {
       code: 'INSUFFICIENT_STOCK',
       shortages: error.shortages,
     });
+  } else if (error instanceof OrderNotFoundException) {
+    res.status(404).json({ error: 'Orden no encontrada', code: 'ORDER_NOT_FOUND' });
+  } else if (error instanceof PaymentInProgressException) {
+    res.status(409).json({
+      error: 'El pago con Mercado Pago todavía no se cerró. Esperá unos minutos.',
+      code: 'PAYMENT_IN_PROGRESS',
+    });
   } else if (error instanceof IllegalOrderTransitionException) {
     res.status(409).json({
       error: 'Transición de estado de orden no permitida',
@@ -107,6 +117,7 @@ type Action = (
   lookup: {
     reconciliation: ReturnType<typeof createDemoCheckout>['reconciliation'];
     stillLeased: () => Promise<boolean>;
+    cancellation: ReturnType<typeof createDemoCheckout>['cancellation'];
   },
 ) => Promise<void>;
 
@@ -116,7 +127,7 @@ function route(action: Action): RequestHandler {
     const lease = req.sandbox;
     if (!runtime || !lease) return void res.status(404).json({ message: 'Not found' });
     try {
-      const { store, useCase, reconciliation } = createDemoCheckout(runtime, lease);
+      const { store, useCase, reconciliation, cancellation } = createDemoCheckout(runtime, lease);
       const stillLeased = async () => !!(await validateActiveSandboxLease(runtime, lease));
       // Capture before re-checking the lease, so a reset between the two is detected.
       const fence = async () => {
@@ -127,6 +138,7 @@ function route(action: Action): RequestHandler {
       };
       await action(req, res, useCase, fence, {
         reconciliation,
+        cancellation,
         stillLeased: () => isLeaseActive(runtime, lease.slotId, lease.leaseId),
       });
     } catch (error) {
@@ -180,6 +192,15 @@ export const demoCheckoutController = {
     if (!snapshot) return;
     await reconciliation.execute(req.user!.userId, orderId, snapshot, stillLeased);
     res.json(await useCase.get(req.user!.userId, orderId));
+  }),
+
+  cancel: route(async (req, res, _useCase, fence, { cancellation }) => {
+    const id = Number.parseInt(String(req.params.id), 10);
+    if (Number.isNaN(id)) return void res.status(400).json({ error: 'Id de orden inválido' });
+    const snapshot = await fence();
+    if (!snapshot) return;
+    const { userId, idRole } = req.user!;
+    res.json(await cancellation(snapshot).execute(id, userId, idRole === Role.ADMIN));
   }),
 
   retry: route(async (req, res, useCase, fence) => {

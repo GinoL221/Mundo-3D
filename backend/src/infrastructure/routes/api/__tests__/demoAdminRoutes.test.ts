@@ -192,6 +192,12 @@ function makeRuntime() {
     getShoppingCartRepository: () => ({}),
     getCustomCommissionRequestRepository: () => ({ list: jest.fn(async () => []) }),
     getUnitOfWork: (id: string) => pick(id).uow,
+    getDemoCheckoutStore: () => ({
+      captureFence: async () => ({ generation: 0, resetAttemptId: null }),
+      assertFence: async () => undefined,
+      lock: async () => null,
+      findResults: async () => new Map(),
+    }),
   };
   const runtime = {
     slotRepository,

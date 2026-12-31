@@ -5,11 +5,13 @@ import type { OrderStatus } from '../../domain/entities/Order';
 import { DemoCheckoutException } from '../../domain/exceptions/DemoCheckoutException';
 import {
   DEMO_CHECKOUT_MAX_ATTEMPTS,
+  paymentResult,
   type DemoCheckoutAttempt,
   type DemoCheckoutEntry,
   type DemoCheckoutFenceSnapshot,
   type DemoCheckoutMethod,
   type DemoCheckoutPayment,
+  type DemoCheckoutResult,
   type DemoCheckoutStorePort,
 } from '../../domain/ports/DemoCheckoutPorts';
 import type { TransactionContext } from '../../domain/ports/UnitOfWorkPort';
@@ -211,6 +213,23 @@ export class SequelizeDemoCheckoutStore implements DemoCheckoutStorePort {
       where: { orderId: payment.orderId },
       transaction: this.required(tx),
     });
+  }
+
+  async findResults(orderIds: readonly number[]): Promise<ReadonlyMap<number, DemoCheckoutResult>> {
+    const rows = await this.payments.findAll({ where: { orderId: [...orderIds] } });
+    return new Map(
+      rows.map((row) => {
+        const { orderId, method, attempt, status, attempts } = row.get({ plain: true }) as Row;
+        let journal: DemoCheckoutAttempt[] | undefined;
+        try {
+          journal = attempts == null ? undefined : parseJournal(attempts, method);
+        } catch {
+          // One unreadable journal must not hide the whole list: the row keeps the last result.
+        }
+        const result = paymentResult({ attempt, status, attempts: journal });
+        return [orderId, { method, status: result }];
+      }),
+    );
   }
 
   private required(tx: TransactionContext): Transaction {

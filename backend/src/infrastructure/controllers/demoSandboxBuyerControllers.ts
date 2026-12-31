@@ -48,10 +48,7 @@ export interface DemoSandboxBuyerControllers {
   categories: Pick<CategoryApiController, 'index' | 'show' | 'create' | 'update' | 'destroy'>;
   franchises: Pick<FranchiseApiController, 'index' | 'show' | 'create' | 'update' | 'destroy'>;
   cart: Pick<CartApiController, 'getCart' | 'syncCart'>;
-  orders: Pick<
-    OrderApiController,
-    'create' | 'show' | 'index' | 'confirmPayment' | 'cancel' | 'listMine'
-  >;
+  orders: Pick<OrderApiController, 'create' | 'show' | 'index' | 'confirmPayment' | 'listMine'>;
   commissions: Pick<CustomCommissionRequestApiController, 'create' | 'list' | 'listMine'>;
   users: Pick<UserApiController, 'index' | 'show' | 'me'>;
 }
@@ -95,7 +92,7 @@ function build(r: Repos, id: string): DemoSandboxBuyerControllers {
   const or = new OrderApiController(
     new CreateOrd(uow, ord, cart, p, pay, log),
     new GetOrd(ord),
-    new ListOrd(ord, usr),
+    new ListOrd(ord, usr, r.getDemoCheckoutStore(id)),
     new ConfirmOrd(ord),
     new CancelOrd(uow, ord, p),
     new ListMyOrd(ord),
@@ -137,7 +134,6 @@ function build(r: Repos, id: string): DemoSandboxBuyerControllers {
       show: or.show,
       index: or.index,
       confirmPayment: or.confirmPayment,
-      cancel: or.cancel,
       listMine: or.listMine,
     },
     commissions: { create: cm.create, list: cm.list, listMine: cm.listMine },

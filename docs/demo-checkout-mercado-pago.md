@@ -98,6 +98,13 @@ the other methods cannot switch to it: a hosted link may still charge after a re
 A method that does not fit the order returns `400 INVALID_CHECKOUT`; reusing a key with
 another method returns `409 IDEMPOTENCY_KEY_CONFLICT`.
 
+## Cancellation
+
+Cancelling an order does not close its link at Mercado Pago. `POST /api/demo/orders/:id/cancel`
+returns `409 PAYMENT_IN_PROGRESS`, for the buyer and for ADMIN, until every attempt is
+`rejected` and its link expired at least 10 minutes ago, so a late result can arrive. An order missing part of its payment history stays
+blocked until the slot is reset.
+
 ## Retry verification
 
 `GET /api/demo/orders/:id/payment/retry-verification` checks the payment history
@@ -166,6 +173,8 @@ All are warnings. They carry order and attempt numbers, never provider messages 
   the window closes, an empty search can mark the attempt `rejected` and allow a retry.
   A later approval webhook still pays the order once, but only while the lease is active;
   if the buyer also pays the retry, both charges exist at the provider.
+- **Results after a cancellation:** an approval reported more than 10 minutes after the link
+  expired does not revive a cancelled order. Check the provider's records.
 
 ## Not yet verified
 

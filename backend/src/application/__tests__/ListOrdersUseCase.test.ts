@@ -51,6 +51,19 @@ describe('ListOrdersUseCase', () => {
     useCase = new ListOrdersUseCase(orderRepo, userRepo);
   });
 
+  it('S3 adds the payment result only where the reader knows one', async () => {
+    orderRepo.findAll.mockResolvedValue([makeOrder(2, 7), makeOrder(1, 7)]);
+    userRepo.findByIds.mockResolvedValue([]);
+    const payment = { method: 'card' as const, status: 'rejected' as const };
+    const findResults = jest.fn().mockResolvedValue(new Map([[2, payment]]));
+    const [paid, seeded] = await new ListOrdersUseCase(orderRepo, userRepo, {
+      findResults,
+    }).execute();
+    expect(findResults).toHaveBeenCalledWith([2, 1]);
+    expect(paid!.payment).toEqual(payment);
+    expect(seeded).not.toHaveProperty('payment');
+  });
+
   it('returns an empty list without querying users when there are no orders', async () => {
     orderRepo.findAll.mockResolvedValue([]);
 

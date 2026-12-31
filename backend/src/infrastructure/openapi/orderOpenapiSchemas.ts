@@ -65,6 +65,15 @@ const workshopOrderSchema = {
   properties: {
     ...orderSchema.properties,
     customer: { $ref: '#/components/schemas/OrderCustomer' },
+    payment: {
+      type: 'object',
+      description: 'Demo only: result of the simulated payment, kept after a manual confirmation.',
+      properties: {
+        method: { type: 'string', enum: ['card', 'transfer', 'cash', 'mercadopago', 'qr'] },
+        status: { type: 'string', enum: ['approved', 'pending', 'rejected'] },
+      },
+      required: ['method', 'status'],
+    },
   },
   required: [...orderSchema.required, 'customer'],
 };

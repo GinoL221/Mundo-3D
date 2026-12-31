@@ -14,6 +14,7 @@ import {
 import { CartChangedException } from '../../domain/exceptions/CartChangedException';
 import { EmptyCartException } from '../../domain/exceptions/EmptyCartException';
 import { InsufficientStockException } from '../../domain/exceptions/InsufficientStockException';
+import { OrderNotFoundException } from '../../domain/exceptions/OrderNotFoundException';
 import { IllegalOrderTransitionException } from '../../domain/exceptions/IllegalOrderTransitionException';
 import { Role } from '../../domain/Role';
 
@@ -103,7 +104,8 @@ export class OrderApiController {
         return;
       }
 
-      const order = await this.cancelOrderUseCase.execute(id);
+      const { userId, idRole } = req.user!;
+      const order = await this.cancelOrderUseCase.execute(id, userId, idRole === Role.ADMIN);
       res.json(order);
     } catch (error) {
       if (this.handleDomainError(error, res)) {
@@ -150,6 +152,10 @@ export class OrderApiController {
         code: 'INSUFFICIENT_STOCK',
         shortages: error.shortages,
       });
+      return true;
+    }
+    if (error instanceof OrderNotFoundException) {
+      res.status(404).json({ error: 'Orden no encontrada', code: 'ORDER_NOT_FOUND' });
       return true;
     }
     if (error instanceof IllegalOrderTransitionException) {

@@ -1,8 +1,11 @@
+import { CancelOrderUseCase } from '../../application/use-cases/CancelOrderUseCase';
 import { CreateOrderUseCase } from '../../application/use-cases/CreateOrderUseCase';
+import { DemoCheckoutCancellationGuard } from '../../application/use-cases/DemoCheckoutCancellationGuard';
 import { DemoCheckoutPreferenceUseCase } from '../../application/use-cases/DemoCheckoutPreferenceUseCase';
 import { DemoCheckoutReconcileUseCase } from '../../application/use-cases/DemoCheckoutReconcileUseCase';
 import { DemoCheckoutUseCase } from '../../application/use-cases/DemoCheckoutUseCase';
 import type {
+  DemoCheckoutFenceSnapshot,
   DemoCheckoutGracePort,
   DemoCheckoutOrderPlacerPort,
 } from '../../domain/ports/DemoCheckoutPorts';
@@ -116,5 +119,12 @@ export function createDemoCheckout(
     provider,
     logger,
   );
-  return { store, useCase, reconciliation };
+  const cancellation = (fence: DemoCheckoutFenceSnapshot) =>
+    new CancelOrderUseCase(
+      uow,
+      repositories.getOrderRepository(slotId),
+      repositories.get(slotId),
+      new DemoCheckoutCancellationGuard(store, fence),
+    );
+  return { store, useCase, reconciliation, cancellation };
 }

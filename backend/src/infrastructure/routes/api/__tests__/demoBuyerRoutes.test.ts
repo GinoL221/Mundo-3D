@@ -119,6 +119,12 @@ function makeRuntime() {
     getUserRepository: () => ({ findByIds: jest.fn(async () => []) }),
     getCustomCommissionRequestRepository: (id: string) => perSlot.get(id)!.commRepo,
     getUnitOfWork: (id: string) => perSlot.get(id)!.uow,
+    getDemoCheckoutStore: () => ({
+      captureFence: async () => ({ generation: 0, resetAttemptId: null }),
+      assertFence: async () => undefined,
+      lock: async () => null,
+      findResults: async () => new Map(),
+    }),
   };
   const lp = { idleTimeoutMs: 6e4, maxLifetimeMs: 3e5 };
   const rt = { slotRepository, repositories, jwtSecret: SEC, leasePolicy: lp };
@@ -220,7 +226,7 @@ describe('/api/demo/* Buyer routes', () => {
     expect((await send('get', '/admin/products', S1, S1.csrf)).status).toBe(404);
     expect((await send('get', '/orders', S1, S1.csrf)).status).toBe(403);
     expect((await send('post', '/orders/1/confirm-payment', S1, S1.csrf)).status).toBe(403);
-    expect((await send('post', '/orders/1/cancel', S1, S1.csrf)).status).toBe(403);
+    expect((await send('post', '/orders/1/cancel', S1)).status).toBe(403);
     expect((await send('post', '/products', S1, S1.csrf)).status).toBe(403);
     expect((await send('get', '/custom-commission-requests', S1)).status).toBe(403);
   });

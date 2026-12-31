@@ -585,12 +585,23 @@ describe('api/orders routes', () => {
       expect(mockCancelOrderExecute).not.toHaveBeenCalled();
     });
 
-    it('returns 403 for a plain buyer', async () => {
-      const res = await request(app)
-        .post('/api/orders/41/cancel')
-        .set('Cookie', buyer.cookie)
-        .set('X-CSRF-Token', buyer.csrfToken);
+    it('S2 scopes a buyer to their own orders and leaves ADMIN unscoped', async () => {
+      mockCancelOrderExecute.mockResolvedValue({ ...sampleOrder, status: 'CANCELLED' });
+      for (const [who, isAdmin] of [
+        [buyer, false],
+        [admin, true],
+      ] as const) {
+        const res = await request(app)
+          .post('/api/orders/41/cancel')
+          .set('Cookie', who.cookie)
+          .set('X-CSRF-Token', who.csrfToken);
+        expect(res.status).toBe(200);
+        expect(mockCancelOrderExecute).toHaveBeenLastCalledWith(41, expect.any(Number), isAdmin);
+      }
+    });
 
+    it('S2 requires CSRF from a buyer', async () => {
+      const res = await request(app).post('/api/orders/41/cancel').set('Cookie', buyer.cookie);
       expect(res.status).toBe(403);
       expect(mockCancelOrderExecute).not.toHaveBeenCalled();
     });

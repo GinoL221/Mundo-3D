@@ -212,6 +212,12 @@ function makeRuntime() {
     getUserRepository: (id: string) => perSlot.get(id)!.userRepo,
     getCustomCommissionRequestRepository: (id: string) => perSlot.get(id)!.commRepo,
     getUnitOfWork: (id: string) => perSlot.get(id)!.uow,
+    getDemoCheckoutStore: () => ({
+      captureFence: async () => ({ generation: 0, resetAttemptId: null }),
+      assertFence: async () => undefined,
+      lock: async () => null,
+      findResults: async () => new Map(),
+    }),
   };
   const rt = {
     slotRepository,

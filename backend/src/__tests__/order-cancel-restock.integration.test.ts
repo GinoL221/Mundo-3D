@@ -110,7 +110,7 @@ describe('CancelOrderUseCase — real DB, real adapters', () => {
       expect(await readProductStock(fixture.productIds[0])).toBe(3); // 5 - 2
       expect(await readProductStock(fixture.productIds[1])).toBe(5); // 8 - 3
 
-      const dto = await buildCancelUseCase().execute(idOrder);
+      const dto = await buildCancelUseCase().execute(idOrder, fixture.userId, false);
 
       expect(dto.status).toBe(OrderStatus.CANCELLED);
       expect(await readOrderStatus(idOrder)).toBe(OrderStatus.CANCELLED);
@@ -119,11 +119,11 @@ describe('CancelOrderUseCase — real DB, real adapters', () => {
     });
 
     it('is a no-op on a second cancel of an already-cancelled order: rejects, and does not restore stock a second time', async () => {
-      await buildCancelUseCase().execute(idOrder);
+      await buildCancelUseCase().execute(idOrder, fixture.userId, false);
       expect(await readProductStock(fixture.productIds[0])).toBe(5);
       expect(await readProductStock(fixture.productIds[1])).toBe(8);
 
-      await expect(buildCancelUseCase().execute(idOrder)).rejects.toThrow(
+      await expect(buildCancelUseCase().execute(idOrder, fixture.userId, false)).rejects.toThrow(
         IllegalOrderTransitionException,
       );
 
@@ -151,9 +151,9 @@ describe('CancelOrderUseCase — real DB, real adapters', () => {
           throw new Error('simulated mid-transaction failure (e.g. a dropped connection)');
         });
 
-      await expect(buildCancelUseCase(productRepo).execute(idOrder)).rejects.toThrow(
-        'simulated mid-transaction failure',
-      );
+      await expect(
+        buildCancelUseCase(productRepo).execute(idOrder, fixture.userId, false),
+      ).rejects.toThrow('simulated mid-transaction failure');
 
       // Whole transaction rolled back: the order stays AWAITING_PAYMENT AND
       // BOTH products' stock stays at the post-checkout decremented level —
