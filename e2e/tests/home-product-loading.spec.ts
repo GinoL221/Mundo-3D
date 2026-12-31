@@ -11,6 +11,22 @@ async function openHome(page: Page): Promise<void> {
 }
 
 test.describe('Home product loading', () => {
+  test('downloads a mobile hero variant without the original or a hidden avatar', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await installHomeProductFixtures(page);
+    const images: string[] = [];
+    page.on('request', (r) => {
+      if (r.resourceType() === 'image') images.push(r.url());
+    });
+    await openHome(page);
+    const hero = page.locator('#home-cover-img');
+    await expect(hero).toBeVisible();
+    await hero.evaluate((img: HTMLImageElement) => img.decode());
+    expect(await hero.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(/figura_mario-480.*\.webp/);
+    expect(images.some((url) => /figura_mario\.jpg|default-avatar\.png/.test(url))).toBe(false);
+    await expect(page.locator('link[rel="icon"][type="image/png"]')).toHaveAttribute('sizes', '64x64');
+  });
+
   test('reserves mobile hero geometry while the live featured product loads', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     let releaseProducts: () => void = () => {};

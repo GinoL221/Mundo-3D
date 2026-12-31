@@ -28,6 +28,54 @@ async function mockProduct(
   });
 }
 
+test('uses a large local photo on desktop', async ({ page }) => {
+  await mockProduct(page, { image: 'figura_mario.jpg' });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/product?id=1');
+  const image = page.locator('#product-img');
+  await expect(image).toBeVisible();
+  await image.evaluate((img: HTMLImageElement) => img.decode());
+  expect(await image.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(/figura_mario-1024.*\.webp/);
+});
+
+test('retries the original when a local WebP fails in a cold cache', async ({ page }) => {
+  await mockProduct(page, { image: 'figura_mario.jpg' });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const image = page.locator('#product-img');
+  let blockedPhoto = false;
+  await page.route(/figura_mario-.*\.webp/, (route) => {
+    // Vite also imports asset URLs as JavaScript modules in development.
+    if (route.request().resourceType() !== 'image') return route.continue();
+    blockedPhoto = true;
+    return route.abort();
+  });
+  await page.goto('/product?id=1');
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(/\/img\/products\/figura_mario\.jpg$/);
+  // naturalWidth is density-corrected after a responsive candidate fails in Chromium.
+  const pixels = await image.evaluate(async (img: HTMLImageElement) => {
+    await img.decode();
+    const bitmap = await createImageBitmap(img);
+    const width = bitmap.width;
+    bitmap.close();
+    return width;
+  });
+  expect(pixels).toBe(1024);
+  expect(blockedPhoto).toBe(true);
+  await expect(image).toHaveAttribute('src', '/img/products/figura_mario.jpg');
+  await expect(image).not.toHaveAttribute('srcset', /webp/);
+  await expect(image).toHaveAttribute('alt', product.nameProduct);
+});
+
+test('keeps remote photos unchanged without local candidates', async ({ page }) => {
+  const url = 'https://example.org/figura_mario.jpg?version=2';
+  await mockProduct(page, { image: url });
+  await page.route(url, (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>' }));
+  await page.goto('/product?id=1');
+  await expect(page.locator('#product-img')).toHaveAttribute('src', url);
+  await expect(page.locator('#product-img')).not.toHaveAttribute('srcset', /webp/);
+});
+
 test('keeps the mobile detail stage stable while the product loads', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   let releaseProduct!: () => void;
