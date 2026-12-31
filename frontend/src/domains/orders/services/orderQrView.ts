@@ -2,7 +2,14 @@
 import { encode } from 'uqr';
 import { DEMO_SESSION_EVENT } from '../../../config';
 import type { DemoPayment } from './demoPayment';
-import { createOrderQr, formatTimeLeft, qrPath, type OrderQrState } from './orderQr';
+import {
+  createOrderQr,
+  formatTimeLeft,
+  QR_BORDER,
+  qrMark,
+  qrPath,
+  type OrderQrState,
+} from './orderQr';
 
 const TEXTS: Record<OrderQrState['phase'], string> = {
   hidden: '',
@@ -59,12 +66,21 @@ export function mountOrderQr(options: {
     }
   };
 
+  const place = (el: Element | null | undefined, start: number, side: number): void => {
+    for (const name of ['x', 'y']) el?.setAttribute(name, String(start));
+    for (const name of ['width', 'height']) el?.setAttribute(name, String(side));
+  };
+
   const draw = (url: string): void => {
     if (url === drawn) return;
     drawn = url;
-    const qr = url ? encode(url, { ecc: 'M', border: 4 }) : null;
+    // Level M covers the few modules the mark hides; denser levels scan worse at this size.
+    const qr = url ? encode(url, { ecc: 'M', border: QR_BORDER }) : null;
     svg?.setAttribute('viewBox', `0 0 ${qr?.size ?? 1} ${qr?.size ?? 1}`);
     svg?.querySelector('path')?.setAttribute('d', qr ? qrPath(qr.data) : '');
+    const { start, side } = qr ? qrMark(qr.size) : { start: 0, side: 0 };
+    place(svg?.querySelector('rect'), start, side);
+    place(svg?.querySelector('image'), start + side * 0.1, side * 0.8);
     if (url) link?.setAttribute('href', url);
     else link?.removeAttribute('href');
   };

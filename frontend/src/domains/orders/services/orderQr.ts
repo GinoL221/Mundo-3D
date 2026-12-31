@@ -92,6 +92,16 @@ export function formatTimeLeft(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
+/** Quiet zone around the code, in modules. */
+export const QR_BORDER = 4;
+
+/** Centered square for the brand mark, on whole modules. `size` includes the quiet zone. */
+export function qrMark(size: number): { start: number; side: number } {
+  const side = Math.floor((size - 2 * QR_BORDER) * 0.18);
+  const even = (size - side) % 2 === 0 ? side : side + 1;
+  return { start: (size - even) / 2, side: even };
+}
+
 /** SVG path of the dark modules, one unit per module. */
 export function qrPath(modules: boolean[][]): string {
   return modules

@@ -133,6 +133,36 @@ test('leads with the wallet button on a phone and keeps the QR folded', async ({
   await expect(other).toBeHidden();
 });
 
+test('shows the brand mark centered in the code, small enough to keep it readable', async ({
+  page,
+}) => {
+  await pendingQr(page);
+  const code = page.getByRole('img', { name: /QR/i });
+  await expect(code).toBeVisible();
+  const mark = await code.evaluate(async (svg: SVGSVGElement) => {
+    const plate = svg.querySelector('rect')!.getBBox();
+    const image = svg.querySelector('image')!;
+    const logo = new Image();
+    logo.src = image.href.baseVal;
+    await logo.decode();
+    const logoBox = image.getBBox();
+    return {
+      size: svg.viewBox.baseVal.width,
+      plate: { x: plate.x, y: plate.y, side: plate.width, height: plate.height },
+      logo: { center: logoBox.x + logoBox.width / 2, side: logoBox.width },
+      fill: getComputedStyle(svg.querySelector('rect')!).fill,
+    };
+  });
+  expect(mark.plate.height).toBe(mark.plate.side);
+  expect(mark.plate.x * 2 + mark.plate.side).toBe(mark.size);
+  expect(mark.plate.y).toBe(mark.plate.x);
+  expect(mark.plate.side).toBeLessThanOrEqual((mark.size - 8) * 0.18 + 1);
+  expect(mark.logo.center).toBeCloseTo(mark.size / 2, 3);
+  expect(mark.logo.side).toBeLessThan(mark.plate.side);
+  expect(mark.logo.side).toBeGreaterThan(0);
+  expect(mark.fill).toBe('rgb(255, 255, 255)');
+});
+
 test('clears manual payment feedback when the buyer session changes mid-read', async ({ page }) => {
   await pendingQr(page);
   await page.route(
