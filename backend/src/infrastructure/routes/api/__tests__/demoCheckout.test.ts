@@ -1384,6 +1384,18 @@ describe('/api/demo checkout reconciliation', () => {
     expect((await get('/1/payment')).body.redirectUrl).toBeUndefined();
   });
 
+  it('S1 never invents a hosted attempt that an old payment did not journal', async () => {
+    const { world, payment } = setup();
+    await post('/checkout', body, 'k1');
+    await settleDemoCheckoutPayment(event);
+    world.payments.set(1, { ...payment(), attempts: undefined });
+    await post('/1/payment/retry', {}, 'r1');
+    expect(payment().attempts!.map((item) => item.attempt)).toEqual([2]);
+    const late = { ...event, status: 'pending' as const, reference: 'pay-1' };
+    await expect(settleDemoCheckoutPayment(late)).resolves.toBe('stale');
+    expect(payment().attempts!.map((item) => item.attempt)).toEqual([2]);
+  });
+
   it('blocks retries and links while an older attempt has a pending payment', async () => {
     const { results, payment } = await twoAttempts();
     results.set(1, [refused(), waiting()]);

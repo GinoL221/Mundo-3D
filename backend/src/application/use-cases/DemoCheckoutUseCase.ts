@@ -232,14 +232,16 @@ export class DemoCheckoutUseCase {
       const status = initialStatus(payment.method, outcome);
       // Legacy journals can be absent or start after attempt one. Preserve the
       // original method before a future writer can change the current method.
+      // Hosted payments never switch, and an entry would let late reports settle it.
       const history = payment.attempts ?? [];
-      const initial = history.some((item) => item.attempt === 1)
-        ? []
-        : [
-            payment.attempt === 1
-              ? currentAttempt(payment)
-              : newAttempt(1, null, null, 'rejected', payment.method),
-          ];
+      const initial =
+        payment.method === 'mercadopago' || history.some((item) => item.attempt === 1)
+          ? []
+          : [
+              payment.attempt === 1
+                ? currentAttempt(payment)
+                : newAttempt(1, null, null, 'rejected', payment.method),
+            ];
       await this.store.save(
         {
           ...payment,
