@@ -667,6 +667,34 @@
           },
           "customer": {
             "$ref": "#/components/schemas/OrderCustomer"
+          },
+          "payment": {
+            "type": "object",
+            "description": "Demo only: result of the simulated payment, kept after a manual confirmation.",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "card",
+                  "transfer",
+                  "cash",
+                  "mercadopago",
+                  "qr"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "approved",
+                  "pending",
+                  "rejected"
+                ]
+              }
+            },
+            "required": [
+              "method",
+              "status"
+            ]
           }
         },
         "required": [
@@ -1910,7 +1938,7 @@
     },
     "/orders/{id}/cancel": {
       "post": {
-        "summary": "Cancel an order and restock its items (admin only)",
+        "summary": "Cancel an unpaid order and restock its items (its buyer, or an admin)",
         "tags": [
           "Orders"
         ],
@@ -1948,7 +1976,17 @@
             "description": "Not authenticated."
           },
           "403": {
-            "description": "Authenticated but not ADMIN."
+            "description": "Authenticated as STAFF, or invalid CSRF token."
+          },
+          "404": {
+            "description": "Not found, or not owned by the caller (non-ADMIN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorWithCode"
+                }
+              }
+            }
           },
           "409": {
             "description": "Illegal order state transition.",

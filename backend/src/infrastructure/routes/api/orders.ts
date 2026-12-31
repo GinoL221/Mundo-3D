@@ -224,7 +224,7 @@ const controller = new OrderApiController(
  *             schema: { $ref: '#/components/schemas/Order' }
  *       '400': { description: Non-numeric id. }
  *       '401': { description: Not authenticated. }
- *       '403': { description: Authenticated as STAFF, or invalid CSRF token. }
+ *       '403': { description: 'Authenticated as STAFF, or invalid CSRF token.' }
  *       '404':
  *         description: Not found, or not owned by the caller (non-ADMIN).
  *         content:
