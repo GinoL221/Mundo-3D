@@ -118,6 +118,53 @@ test('keeps the mobile detail stage stable while the product loads', async ({ pa
   expect(loading.band.top).toBeGreaterThanOrEqual(812);
 });
 
+for (const width of [700, 768, 1280]) {
+  test(`keeps the footer out of view while the product loads at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    let releaseProduct!: () => void;
+    const delayed = new Promise<void>((resolve) => { releaseProduct = resolve; });
+    await page.route('**/api/product/1', async (route) => {
+      await delayed;
+      await route.fulfill({ json: product });
+    });
+    await page.goto('/product?id=1', { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => document.fonts.ready);
+    const skeleton = await page.locator('.product-detail__skeleton-image').boundingBox();
+    const footer = await page.locator('footer').first().boundingBox();
+    expect(footer!.y).toBeGreaterThanOrEqual(900);
+
+    releaseProduct();
+    await expect(page.locator('#product-content')).toBeVisible();
+    const photo = await page.locator('.product-detail__media').boundingBox();
+    for (const side of ['x', 'y', 'width', 'height'] as const) {
+      expect(Math.abs(skeleton![side] - photo![side]), side).toBeLessThanOrEqual(3);
+    }
+  });
+}
+
+test('keeps the category label readable and describes the loaded product', async ({ page }) => {
+  await mockProduct(page);
+  await page.goto('/product?id=1');
+  await expect(page.locator('#product-content')).toBeVisible();
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', product.descriptionProduct);
+  for (const theme of ['light', 'dark']) {
+    const ratio = await page.evaluate((selected) => {
+      document.documentElement.setAttribute('data-theme', selected);
+      const luminance = (color: string) => {
+        const [r, g, b] = color.match(/[\d.]+/g)!.slice(0, 3).map((value) => {
+          const c = Number(value) / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const text = luminance(getComputedStyle(document.querySelector('#product-kicker')!).color);
+      const back = luminance(getComputedStyle(document.querySelector('.product-detail__stage')!).backgroundColor);
+      return (Math.max(text, back) + 0.05) / (Math.min(text, back) + 0.05);
+    }, theme);
+    expect(ratio, theme).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
 test('preserves not-found and retry states after loading', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/product');

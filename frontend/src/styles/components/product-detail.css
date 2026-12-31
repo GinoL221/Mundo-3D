@@ -327,7 +327,7 @@
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--accent-strong);
+  color: var(--link-text);
 }
 
 .product-detail__kicker:empty {

@@ -7,27 +7,40 @@
     width: min(100%, 420px);
     margin-top: 0;
   }
-  .product-detail__skeleton {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  }
-  .product-detail__skeleton-image {
-    grid-row: span 3;
-  }
   .product-detail__actions {
     grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
   }
 }
 
+@media (min-width: 768px) {
+  .product-detail__skeleton {
+    /* On tablets the text column is taller than the photo. */
+    min-height: 43rem;
+    align-content: start;
+    align-items: start;
+  }
+  .product-detail__skeleton-image {
+    grid-row: span 3;
+    /* Room for the material bar under the photo. */
+    margin-block-end: 3.75rem;
+  }
+}
+
 @media (min-width: 768px) and (max-width: 1023px) {
-  #product-content {
+  #product-content,
+  .product-detail__skeleton {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: var(--space-xl);
   }
 }
 
 @media (min-width: 1024px) {
-  #product-content {
+  #product-content,
+  .product-detail__skeleton {
     grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
     gap: clamp(2rem, 4vw, 4rem);
+  }
+  .product-detail__skeleton {
+    min-height: 39.5rem;
   }
 }

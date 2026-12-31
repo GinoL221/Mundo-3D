@@ -220,6 +220,7 @@ import ProductCard from './ProductCard.astro';
   import { getCategoryImg, isPlaceholderImage } from '../adapters/product.adapter';
   import type { APIProduct } from '../adapters/product.adapter';
   import { resolveMaterialVisual } from '../materials';
+  import { setCatalogPhoto } from '../../../lib/catalogPhoto';
   import { resolveImageUrl } from '../../../lib/imageUrl';
   import {
     applyClientCatalogFilters,
@@ -422,7 +423,7 @@ import ProductCard from './ProductCard.astro';
     if (!cardTemplate) return;
 
     const fragment = document.createDocumentFragment();
-    for (const product of products) {
+    for (const [index, product] of products.entries()) {
       const clone = cardTemplate.content.cloneNode(true) as DocumentFragment;
 
       const catImg = getCategoryImg(product.category || 'Otras');
@@ -457,10 +458,14 @@ import ProductCard from './ProductCard.astro';
         : resolveImageUrl(product.image, 'products');
 
       if (img) {
-        img.src = resolvedImage;
+        // The first phone row is the largest content on screen; the rest can wait.
+        if (index < 2) {
+          img.loading = 'eager';
+          img.setAttribute('fetchpriority', 'high');
+        }
         img.alt = isPlaceholder ? product.category || 'Otras' : product.nameProduct;
         img.classList.toggle('product-card__category-img--pixelart', isPlaceholder);
-        img.addEventListener('error', () => {
+        setCatalogPhoto(img, resolvedImage, 'grid', () => {
           img.src = '/images/illustrations/Otras.svg';
           img.classList.add('product-card__category-img--pixelart');
         });

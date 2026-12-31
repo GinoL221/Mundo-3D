@@ -9,6 +9,7 @@ const sizes = {
   hero: '(max-width: 639px) 100vw, 56vw',
   detail: '(max-width: 767px) 100vw, min(48vw, 720px)',
   card: '(max-width: 639px) 100vw, 360px',
+  grid: '(max-width: 860px) 50vw, 328px',
 };
 
 export function setCatalogPhoto(
