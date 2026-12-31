@@ -212,6 +212,106 @@ describe('initializeAdminOrders', () => {
     expect(byId.get('admin-orders-empty')!.hidden).toBe(false);
   });
 
+  it('shows the payment result and warns before confirming only a rejected one', async () => {
+    mockGetSessionUser.mockReturnValue({ idRole: Role.ADMIN });
+    mockIsDemoSessionPendingHydration.mockReturnValue(false);
+    mockIsDemoSessionActive.mockReturnValue(true);
+    const order = (idOrder: number, status?: string) => ({
+      idOrder,
+      idUser: 1,
+      status: 'AWAITING_PAYMENT',
+      totalAmount: 100,
+      createdAt: '2026-01-01T12:00:00.000Z',
+      paymentReference: null,
+      customer: { idUser: 1, displayName: 'Demo' },
+      items: [],
+      ...(status && { payment: { method: 'card', status } }),
+    });
+    const orders = [order(1, 'rejected'), order(2, 'pending'), order(3)];
+    mockFetchWorkshopOrders.mockResolvedValue({ ok: true, orders });
+    mockConfirmWorkshopOrderPayment.mockResolvedValue({
+      ok: true,
+      order: { ...order(1), status: 'PAID' },
+    });
+    const { doc, byId } = createFakeDocument();
+    await initializeAdminOrders(doc);
+    const list = byId.get('admin-orders-list')!;
+    expect(list.children.map((row) => row.collectText().match(/Tarjeta: [a-z ]+do/)?.[0])).toEqual([
+      'Tarjeta: pago rechazado',
+      undefined,
+      undefined,
+    ]);
+    expect(list.children[1].collectText()).toContain('Tarjeta: pago pendiente');
+
+    const body = byId.get('admin-order-dialog-body')!;
+    const confirm = byId.get('admin-order-dialog-confirm')!;
+    const dialog = byId.get('admin-order-action-dialog')!;
+    for (const index of [1, 2]) {
+      list.children[index].findButtons()[0].click();
+      await vi.waitFor(() => expect(dialog.open).toBe(true));
+      expect(body.textContent).not.toContain('rechazado');
+      expect(confirm.textContent).toBe('Confirmar pago');
+      dialog.close('cancel');
+    }
+    list.children[0].findButtons()[1].click();
+    expect(body.textContent).not.toContain('rechazado');
+    dialog.close('cancel');
+    list.children[0].findButtons()[0].click();
+    await vi.waitFor(() => expect(dialog.open).toBe(true));
+    expect(body.textContent).toContain('figura rechazado');
+    expect(confirm.textContent).toBe('Confirmar igual');
+    dialog.close('confirm');
+    await vi.waitFor(() => expect(list.children[0].findButtons()).toHaveLength(0));
+    expect(list.children[0].collectText()).toContain('Tarjeta: pago rechazado');
+  });
+
+  it('checks the payment again before confirming, since the list may be stale', async () => {
+    mockGetSessionUser.mockReturnValue({ idRole: Role.ADMIN });
+    mockIsDemoSessionPendingHydration.mockReturnValue(false);
+    mockIsDemoSessionActive.mockReturnValue(true);
+    const order = (status: string, payment: string) => ({
+      idOrder: 1,
+      idUser: 1,
+      status,
+      totalAmount: 100,
+      createdAt: '2026-01-01T12:00:00.000Z',
+      paymentReference: null,
+      customer: { idUser: 1, displayName: 'Demo' },
+      items: [],
+      payment: { method: 'qr', status: payment },
+    });
+    const answer = (status: string, payment: string) =>
+      mockFetchWorkshopOrders.mockResolvedValueOnce({
+        ok: true,
+        orders: [order(status, payment)],
+      });
+    answer('AWAITING_PAYMENT', 'pending');
+    const { doc, byId } = createFakeDocument();
+    await initializeAdminOrders(doc);
+    const list = byId.get('admin-orders-list')!;
+    const dialog = byId.get('admin-order-action-dialog')!;
+    const confirm = () => list.findButtons()[0].click();
+
+    answer('AWAITING_PAYMENT', 'rejected');
+    confirm();
+    await vi.waitFor(() => expect(dialog.open).toBe(true));
+    expect(byId.get('admin-order-dialog-body')!.textContent).toContain('figura rechazado');
+    expect(list.collectText()).toContain('pago rechazado');
+    dialog.close('cancel');
+
+    mockFetchWorkshopOrders.mockResolvedValueOnce({ ok: false, code: 'NETWORK', message: 'x' });
+    confirm();
+    const feedback = byId.get('admin-orders-feedback-text')!;
+    await vi.waitFor(() => expect(feedback.textContent).toContain('No pudimos comprobar'));
+
+    answer('CANCELLED', 'rejected');
+    confirm();
+    await vi.waitFor(() => expect(feedback.textContent).toContain('ya cambió de estado'));
+    expect(dialog.open).toBe(false);
+    expect(list.findButtons()).toHaveLength(0);
+    expect(mockConfirmWorkshopOrderPayment).not.toHaveBeenCalled();
+  });
+
   it('shows confirm-payment and cancel actions only for ADMIN on AWAITING_PAYMENT orders and executes via dialog', async () => {
     mockGetSessionUser.mockReturnValue({ idRole: Role.ADMIN });
     mockIsDemoSessionPendingHydration.mockReturnValue(false);
@@ -254,7 +354,7 @@ describe('initializeAdminOrders', () => {
 
     const dialog = byId.get('admin-order-action-dialog')!;
     buttons[0].click();
-    expect(dialog.open).toBe(true);
+    await vi.waitFor(() => expect(dialog.open).toBe(true));
     // Cancelling dialog does not call API
     dialog.close('cancel');
     await new Promise((r) => setTimeout(r, 0));
@@ -262,6 +362,7 @@ describe('initializeAdminOrders', () => {
 
     // Confirming calls confirmWorkshopOrderPayment and updates row state
     buttons[0].click();
+    await vi.waitFor(() => expect(dialog.open).toBe(true));
     dialog.close('confirm');
     await new Promise((r) => setTimeout(r, 0));
     expect(mockConfirmWorkshopOrderPayment).toHaveBeenCalledWith(7);

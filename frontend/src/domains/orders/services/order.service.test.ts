@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  cancelMyOrder,
   cancelWorkshopOrder,
   confirmWorkshopOrderPayment,
   fetchMyOrders,
@@ -340,6 +341,19 @@ describe('confirmWorkshopOrderPayment & cancelWorkshopOrder', () => {
     expect(options.credentials).toBe('include');
     expect(new Headers(options.headers).get('X-CSRF-Token')).toBe('random.hmac');
     expect(result).toEqual({ ok: true, order: paidOrder });
+  });
+
+  it('explains to the buyer why a payment in progress blocks the cancellation', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(409, { code: 'PAYMENT_IN_PROGRESS' }));
+    expect(await cancelMyOrder(42)).toMatchObject({
+      ok: false,
+      code: 'PAYMENT_IN_PROGRESS',
+      message: expect.stringContaining('Mercado Pago'),
+    });
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/api\/orders\/42\/cancel$/);
+    fetchMock.mockResolvedValueOnce(jsonResponse(403, {}));
+    const denied = await cancelMyOrder(42);
+    expect(!denied.ok && denied.message).not.toContain('ADMIN');
   });
 
   it('POSTs /api/orders/:id/cancel and maps 409/403/404/401/network errors', async () => {

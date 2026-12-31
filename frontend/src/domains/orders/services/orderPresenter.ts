@@ -3,6 +3,7 @@ import type {
   OrderViewModel,
   WorkshopOrderViewModel,
 } from './order.service';
+import { formatPaymentResult } from './paymentLabels';
 
 // Pure formatting layer between the fetched OrderViewModel and
 // OrderDetail.astro / OrderList.astro DOM scripts. Keeps business/presentation
@@ -110,6 +111,8 @@ export interface WorkshopOrderRow {
   status: string;
   statusLabel: string;
   statusBadgeClass: WorkshopOrderBadgeClass;
+  /** Null when the order has no payment record. */
+  paymentLabel: string | null;
   canMutate: boolean;
   itemsCountLabel: string;
   totalLabel: string;
@@ -140,6 +143,7 @@ export function presentWorkshopOrders(
       status: order.status,
       statusLabel: formatOrderStatus(order.status),
       statusBadgeClass: getOrderStatusBadgeClass(order.status),
+      paymentLabel: order.payment ? formatPaymentResult(order.payment) : null,
       canMutate: order.status === 'AWAITING_PAYMENT',
       itemsCountLabel,
       totalLabel: formatAmount(order.totalAmount),

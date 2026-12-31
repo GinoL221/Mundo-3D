@@ -113,6 +113,13 @@ import OrderQr from './OrderQr.astro';
         <p id="order-payment-error" class="demo-payment__error" role="alert" hidden></p>
         <p id="order-payment-status" class="demo-payment__status" role="status"></p>
         <form id="order-payment-retry" class="demo-payment__form" hidden>
+          <fieldset id="order-payment-method">
+            <legend>¿Cómo querés pagar?</legend>
+            <label><input type="radio" name="method" value="card" /> Tarjeta</label>
+            <label><input type="radio" name="method" value="transfer" /> Transferencia bancaria</label>
+            <label><input type="radio" name="method" value="cash" /> Efectivo al retirar</label>
+            <label><input type="radio" name="method" value="qr" /> Pago con QR</label>
+          </fieldset>
           <fieldset id="order-payment-outcome">
             <legend>Resultado que querés probar</legend>
             <label><input type="radio" name="outcome" value="approved" checked /> Pago aprobado</label>
@@ -134,6 +141,13 @@ import OrderQr from './OrderQr.astro';
           Actualizar estado
         </button>
       </div>
+      <div id="order-cancel" class="order-cancel" hidden>
+        <p id="order-cancel-error" class="demo-payment__error" role="alert" hidden></p>
+        <button id="order-cancel-open" type="button" class="ui-btn ui-btn--danger-soft">
+          Cancelar pedido
+        </button>
+      </div>
+      <p id="order-cancel-done" class="demo-payment__status" role="status" tabindex="-1"></p>
     </section>
 
     <div class="ui-table-wrap orders-table-wrap">
@@ -155,6 +169,23 @@ import OrderQr from './OrderQr.astro';
   </div>
 </section>
 
+<dialog id="order-cancel-dialog" class="ui-dialog" aria-labelledby="order-cancel-title">
+  <div class="ui-dialog__inner">
+    <h2 id="order-cancel-title" class="ui-dialog__title">¿Cancelar este pedido?</h2>
+    <p class="ui-dialog__body">
+      Las piezas vuelven a la venta y ya no vas a poder pagarlo. No se puede deshacer.
+    </p>
+    <form method="dialog" class="ui-dialog__actions">
+      <button type="submit" value="back" class="ui-btn ui-btn--secondary ui-btn--sm" autofocus>
+        Volver
+      </button>
+      <button type="submit" value="confirm" class="ui-btn ui-btn--danger ui-btn--sm">
+        Cancelar pedido
+      </button>
+    </form>
+  </div>
+</dialog>
+
 <template id="order-item-row-template">
   <tr role="row">
     <td role="cell" class="order-item-name" data-label="Pieza"></td>
@@ -167,7 +198,8 @@ import OrderQr from './OrderQr.astro';
 <script>
   import { demoCredentialGeneration, hydrateDemoSession, isDemoSessionActive } from '../../../config';
   import { formatPrice } from '../../../lib/format/price';
-  import { fetchOrder } from '../services/order.service';
+  import { getSessionUser, hasAdminAccess } from '../../auth';
+  import { cancelMyOrder, fetchOrder } from '../services/order.service';
   import { mountOrderQr } from '../services/orderQrView';
   import { createPaymentReadFence } from '../services/orderQr';
   import type { OrderViewModel } from '../services/order.service';
@@ -182,9 +214,10 @@ import OrderQr from './OrderQr.astro';
     presentDemoPayment,
     reconcileDemoPayment,
     retryDemoPayment,
+    retryMethods,
     type DemoPayment,
     type DemoPaymentLookup,
-    type DemoRetryOutcome,
+    type DemoRetryChoice,
   } from '../services/demoPayment';
 
   const regionEl = document.getElementById('order-region');
@@ -222,6 +255,7 @@ import OrderQr from './OrderQr.astro';
   };
 
   const retryForm = byId<HTMLFormElement>('order-payment-retry');
+  const methodGroup = byId<HTMLFieldSetElement>('order-payment-method');
   const outcomeGroup = byId<HTMLFieldSetElement>('order-payment-outcome');
   const submitBtn = byId<HTMLButtonElement>('order-payment-submit');
   const refreshBtn = byId<HTMLButtonElement>('order-payment-refresh');
@@ -267,6 +301,61 @@ import OrderQr from './OrderQr.astro';
     return false;
   }
 
+  const cancelBox = byId('order-cancel');
+  const cancelBtn = byId<HTMLButtonElement>('order-cancel-open');
+  const cancelDialog = byId<HTMLDialogElement>('order-cancel-dialog');
+
+  function showCancelError(message: string): void {
+    setText('order-cancel-error', message);
+    setHidden(byId('order-cancel-error'), !message);
+  }
+
+  // The workshop cancels from its own screen, so only the buyer gets the button here.
+  function renderCancel(status: string): void {
+    setHidden(cancelBox, status !== 'AWAITING_PAYMENT' || hasAdminAccess(getSessionUser()));
+  }
+
+  // The same id may name another order once the session or the demo changes.
+  const isReviewedSession = (): boolean =>
+    isDemoSessionActive() ? requireReviewedLease() : reviewedLease === null;
+
+  async function cancelOrder(): Promise<void> {
+    const idOrder = getOrderId();
+    if (idOrder === null || !cancelBtn || paymentBusy) return;
+    if (!isReviewedSession()) {
+      showCancelError('Tu sesión cambió. Volvé a abrir el pedido para continuar.');
+      return;
+    }
+    paymentBusy = true;
+    cancelBtn.disabled = true;
+    if (submitBtn) submitBtn.disabled = true;
+    const result = await cancelMyOrder(idOrder);
+    paymentBusy = false;
+    cancelBtn.disabled = false;
+    // A lost answer may hide a cancellation that did happen, so the order decides.
+    const status = await loadOrder();
+    if (result.ok && status === null) {
+      showError('El pedido quedó cancelado, pero no pudimos volver a cargarlo. Intentá de nuevo.');
+    } else if (status === 'CANCELLED') {
+      setText('order-cancel-done', 'El pedido está cancelado y sus piezas volvieron a la venta.');
+      byId('order-cancel-done')?.focus();
+    } else if (!result.ok && cancelBox?.hidden) {
+      setText('order-cancel-done', result.message);
+    } else if (!result.ok) {
+      showCancelError(result.message);
+    }
+  }
+
+  cancelBtn?.addEventListener('click', () => {
+    if (paymentBusy) return;
+    showCancelError('');
+    if (cancelDialog) cancelDialog.returnValue = '';
+    cancelDialog?.showModal();
+  });
+  cancelDialog?.addEventListener('close', () => {
+    if (cancelDialog.returnValue === 'confirm') void cancelOrder();
+  });
+
   // While a QR payment is pending the page is for paying: its panel leads and the order follows.
   function setPaying(paying: boolean): void {
     const pay = byId('order-pay');
@@ -280,17 +369,42 @@ import OrderQr from './OrderQr.astro';
     if (actions && actions.parentElement !== home) home?.append(actions);
   }
 
+  const checkedMethod = (): HTMLInputElement | null =>
+    methodGroup?.querySelector<HTMLInputElement>('input:checked') ?? null;
+
+  function selectMethod(current: DemoPayment, method: string): void {
+    const allowed: readonly string[] = retryMethods(current);
+    methodGroup?.querySelectorAll<HTMLInputElement>('input').forEach((input) => {
+      const fits = allowed.includes(input.value);
+      setHidden(input.closest('label'), !fits);
+      input.disabled = !fits;
+      input.checked = fits && input.value === method;
+    });
+  }
+
+  function retryChoice(): DemoRetryChoice {
+    const method = checkedMethod()?.value as DemoRetryChoice['method'];
+    if (method !== 'card') return { method };
+    const outcome = outcomeGroup?.querySelector<HTMLInputElement>('input:checked')?.value;
+    return { method, outcome: outcome as DemoRetryChoice['outcome'] };
+  }
+
   function renderRetryControls(current: DemoPayment): void {
     const attempt = getUnresolvedDemoRetry(current.orderId);
-    // A recovery repeats the saved outcome, so choosing one belongs only to a new payment.
+    // A recovery repeats the saved method and outcome, so choosing them belongs only to a new payment.
     const choosingFresh = recoverySnapshot !== null;
     const recovering = !choosingFresh && legacyRetrySnapshot(current.orderId) !== null;
+    if (attempt?.method) selectMethod(current, attempt.method);
+    if (methodGroup) {
+      methodGroup.hidden = retryMethods(current).length === 0 || recovering;
+      methodGroup.disabled = paymentBusy || attempt !== null || recovering;
+    }
     if (attempt?.outcome) {
-      const input = retryForm?.querySelector<HTMLInputElement>(`input[value="${attempt.outcome}"]`);
+      const input = outcomeGroup?.querySelector<HTMLInputElement>(`input[value="${attempt.outcome}"]`);
       if (input) input.checked = true;
     }
     if (outcomeGroup) {
-      outcomeGroup.hidden = current.method !== 'card' || recovering;
+      outcomeGroup.hidden = checkedMethod()?.value !== 'card' || recovering;
       outcomeGroup.disabled = paymentBusy || attempt !== null || recovering;
     }
     if (submitBtn) {
@@ -336,7 +450,10 @@ import OrderQr from './OrderQr.astro';
     const status = payment?.status;
     if (payment && status !== 'rejected' && legacyRetrySnapshot(payment.orderId) === null) clearDemoRetry(payment.orderId);
     setHidden(retryForm, status !== 'rejected');
-    if (payment && status === 'rejected') renderRetryControls(payment);
+    if (payment && status === 'rejected') {
+      selectMethod(payment, payment.method);
+      renderRetryControls(payment);
+    }
     setHidden(refreshBtn, status !== undefined && status !== 'pending');
     setHidden(checkBtn, !view?.canCheck);
 
@@ -350,7 +467,10 @@ import OrderQr from './OrderQr.astro';
     const binding = reviewedLease;
     const result = await fetchOrder(idOrder);
     if (revision !== badgeRevision || reviewedLease !== binding || getOrderId() !== idOrder) return;
-    if (requireReviewedLease() && result.ok) setText('order-status', formatOrderStatus(result.order.status));
+    if (requireReviewedLease() && result.ok) {
+      setText('order-status', formatOrderStatus(result.order.status));
+      renderCancel(result.order.status);
+    }
   }
 
   function showPaymentError(message: string): void {
@@ -408,6 +528,7 @@ import OrderQr from './OrderQr.astro';
 
     if (idEl) idEl.textContent = presentation.idOrderLabel;
     if (statusEl) statusEl.textContent = presentation.statusLabel;
+    renderCancel(order.status);
     if (createdEl) createdEl.textContent = presentation.createdAtLabel;
     if (totalEl) totalEl.textContent = presentation.totalLabel;
 
@@ -441,17 +562,21 @@ import OrderQr from './OrderQr.astro';
     setHidden(backLinkEl, false);
   }
 
-  async function loadOrder(): Promise<void> {
+  /** Resolves to the status of the order now shown, or null when none is. */
+  async function loadOrder(): Promise<string | null> {
     const idOrder = getOrderId();
     if (idOrder === null) {
       showNotFound();
-      return;
+      return null;
     }
 
     showLoading();
     paymentReadFence.changed();
     orderQr.stop();
     setPaying(false);
+    setText('order-cancel-done', '');
+    showPaymentError('');
+    showCancelError('');
     reviewedLease = null;
     if (isDemoSessionActive()) await hydrateDemoSession();
     const demoActive = isDemoSessionActive();
@@ -465,19 +590,22 @@ import OrderQr from './OrderQr.astro';
     ]);
     if (generation !== demoCredentialGeneration() || (lease && !isDemoPaymentLeaseCurrent(lease))) {
       showError('Tu sesión demo cambió o venció. Volvé a abrir el pedido para continuar.');
-      return;
+      return null;
     }
     if (result.ok) {
       reviewedLease = lease;
       renderOrder(result.order);
       renderPayment(lookup);
-    } else if (result.code === 'UNAUTHENTICATED') {
+      return result.order.status;
+    }
+    if (result.code === 'UNAUTHENTICATED') {
       showUnauthenticated();
     } else if (result.code === 'NOT_FOUND') {
       showNotFound();
     } else {
       showError(result.message);
     }
+    return null;
   }
 
   retryBtn?.addEventListener('click', () => {
@@ -550,22 +678,22 @@ import OrderQr from './OrderQr.astro';
     await refreshOrderStatus(current.orderId);
   });
 
+  methodGroup?.addEventListener('change', () => {
+    if (payment?.status === 'rejected') renderRetryControls(payment);
+  });
+
   retryForm?.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!payment || paymentBusy || !requireReviewedLease()) return;
     const current = payment;
-    const outcome =
-      current.method === 'card'
-        ? (retryForm.querySelector<HTMLInputElement>('input[name="outcome"]:checked')
-            ?.value as DemoRetryOutcome)
-        : undefined;
+    const choice = retryChoice();
     paymentBusy = true;
     if (checkBtn) checkBtn.disabled = true;
     showPaymentError('');
     setText('order-payment-status', 'Procesando el pago…');
     setRecovery(null);
     const snapshot = legacyRetrySnapshot(current.orderId);
-    const pending = retryDemoPayment(current.orderId, outcome);
+    const pending = retryDemoPayment(current.orderId, choice);
     renderRetryControls(current);
     try {
       const result = await pending;
@@ -596,14 +724,8 @@ import OrderQr from './OrderQr.astro';
       if (checkBtn) checkBtn.disabled = false;
       if (payment?.status === 'rejected') renderRetryControls(payment);
       setText('order-payment-status', '');
-      // Submit just disappeared; the outcome comes before the button that uses it.
-      if (recoverySnapshot !== null) {
-        const chosen =
-          payment?.method === 'card'
-            ? retryForm.querySelector<HTMLInputElement>('input[name="outcome"]:checked')
-            : null;
-        (chosen ?? freshBtn)?.focus();
-      }
+      // Submit just disappeared; the choices come before the button that uses them.
+      if (recoverySnapshot !== null) (checkedMethod() ?? freshBtn)?.focus();
     }
   });
 
@@ -619,6 +741,7 @@ import OrderQr from './OrderQr.astro';
       submitBtn?.focus();
       return;
     }
+    const choice = retryChoice();
     paymentBusy = true;
     freshBtn.disabled = true;
     showPaymentError('');
@@ -632,11 +755,8 @@ import OrderQr from './OrderQr.astro';
         showPaymentError('No iniciamos otro pago. Revisá el estado actual del pedido y volvé a intentarlo si corresponde.');
         return;
       }
-      const outcome = current.method === 'card'
-        ? retryForm?.querySelector<HTMLInputElement>('input[name="outcome"]:checked')?.value as DemoRetryOutcome
-        : undefined;
       setRecovery(null);
-      const result = await retryDemoPayment(current.orderId, outcome, { binding, stored });
+      const result = await retryDemoPayment(current.orderId, choice, { binding, stored });
       if (!requireReviewedLease()) return;
       if (!result.ok) { showPaymentError(result.message); return; }
       setHidden(freshBtn, true);

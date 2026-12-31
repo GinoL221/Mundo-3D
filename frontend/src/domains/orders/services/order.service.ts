@@ -174,8 +174,15 @@ export interface OrderCustomerViewModel {
   displayName: string;
 }
 
+/** Result of the payment itself, whatever the order status says. Demo only. */
+export interface WorkshopPaymentViewModel {
+  method: 'card' | 'transfer' | 'cash' | 'mercadopago' | 'qr';
+  status: 'approved' | 'pending' | 'rejected';
+}
+
 export interface WorkshopOrderViewModel extends OrderViewModel {
   customer: OrderCustomerViewModel;
+  payment?: WorkshopPaymentViewModel;
 }
 
 export type FetchWorkshopOrdersErrorCode = 'UNAUTHENTICATED' | 'FORBIDDEN' | 'NETWORK' | 'UNKNOWN';
@@ -234,6 +241,7 @@ export type MutateWorkshopOrderErrorCode =
   | 'FORBIDDEN'
   | 'NOT_FOUND'
   | 'ILLEGAL_TRANSITION'
+  | 'PAYMENT_IN_PROGRESS'
   | 'NETWORK'
   | 'UNKNOWN';
 
@@ -277,6 +285,15 @@ async function mutateWorkshopOrder(
   }
 
   if (res.status === 409) {
+    const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
+    if (body?.code === 'PAYMENT_IN_PROGRESS') {
+      return {
+        ok: false,
+        code: 'PAYMENT_IN_PROGRESS',
+        message:
+          'El pago con Mercado Pago todavía no se cerró. Esperá unos minutos y volvé a intentar.',
+      };
+    }
     return {
       ok: false,
       code: 'ILLEGAL_TRANSITION',
@@ -298,6 +315,14 @@ async function mutateWorkshopOrder(
 
 export function confirmWorkshopOrderPayment(idOrder: number): Promise<MutateWorkshopOrderResult> {
   return mutateWorkshopOrder(idOrder, 'confirm-payment');
+}
+
+/** The buyer's own unpaid order; the server answers 404 for anyone else's. */
+export async function cancelMyOrder(idOrder: number): Promise<MutateWorkshopOrderResult> {
+  const result = await mutateWorkshopOrder(idOrder, 'cancel');
+  return !result.ok && result.code === 'FORBIDDEN'
+    ? { ...result, message: 'Esta cuenta no puede cancelar el pedido.' }
+    : result;
 }
 
 export function cancelWorkshopOrder(idOrder: number): Promise<MutateWorkshopOrderResult> {

@@ -124,6 +124,13 @@ main:has(.admin-orders__content:not([hidden])) {
   font-variant-numeric: tabular-nums;
 }
 
+.admin-orders__payment {
+  display: block;
+  margin-top: var(--space-xs);
+  font-size: 0.875rem;
+  color: var(--sys-text-muted);
+}
+
 .admin-orders__customer {
   font-weight: 500;
   color: var(--fg);
