@@ -793,6 +793,7 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
     // MySQL returns the JSON column parsed, MariaDB as text.
     const journal = typeof attempts === 'string' ? JSON.parse(attempts) : attempts;
     const unhosted = {
+      method: 'card',
       preferenceId: null,
       paymentId: null,
       redirectUrl: null,
