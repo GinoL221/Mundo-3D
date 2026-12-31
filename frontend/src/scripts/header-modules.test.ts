@@ -474,7 +474,7 @@ describe('Shared route shell', () => {
       /\.home-header \{[^}]*?border-bottom: 1px solid var\(--home-brand-line\);/,
     );
     expect(headerStyles).toContain('.home-header__logo:focus-visible');
-    expect(baseStyles).toContain('.home-header__nav + .home-header__account-section');
+    expect(baseStyles).toContain('.home-header__primary .home-header__account-section');
     expect(baseStyles).not.toContain('border-inline-start: 1px solid var(--home-brand-line)');
     expect(baseStyles).not.toContain('border-inline-start: 3px solid');
     expect(baseStyles).toMatch(

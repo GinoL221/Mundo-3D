@@ -21,8 +21,12 @@
 }
 
 @media (max-width: 360px) {
-  .home-header__logo {
-    flex-basis: 104px;
-    width: 104px;
+  /* Leave room for the cart count without shrinking the wordmark or tap targets. */
+  .home-header__utility {
+    gap: 2px;
+  }
+
+  .home-header__cart {
+    padding-inline: 6px;
   }
 }

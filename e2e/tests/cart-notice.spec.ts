@@ -37,7 +37,7 @@ async function signInDemo(page: Page): Promise<void> {
   const { origin } = new URL(page.url());
   await page.context().addCookies([{ name: 'm3d_demo_csrf', value: 'demo.sig', url: origin }]);
   await page.reload();
-  await expect(page.locator('#navbar-avatar')).toBeVisible();
+  await expect(page.locator('#navbar-greeting')).toHaveText('Cuenta demo');
 }
 
 const notice = (page: Page) => page.locator('.cart-notice__card');

@@ -227,10 +227,14 @@ describe('initializeHomeMenu', () => {
     expect(fixture.mediaQuery.listeners).toHaveLength(0);
   });
 
-  it('places guest account links inside the mobile drawer on compact viewports and restores them to utility on desktop', () => {
+  it('places accounts before navigation and theme last, restoring desktop order on resize', () => {
     const fixture = createFixture(true);
     const utilityChildren: FakeElement[] = [];
-    const menuChildren: FakeElement[] = [];
+    const navigation = new FakeElement();
+    const account = new FakeElement();
+    const menuChildren = [navigation];
+    fixture.menu.querySelector = (selector) =>
+      selector === '.home-header__nav' ? navigation : null;
     const cartWrap = new FakeElement();
     const accountSection = new FakeElement();
     const themeButton = new FakeElement();
@@ -286,11 +290,13 @@ describe('initializeHomeMenu', () => {
       },
     });
     const acctWithParent = Object.assign(accountSection, { parentElement: utility });
-    utilityChildren.push(acctWithParent, cartWithSibling, themeButton);
+    utilityChildren.push(acctWithParent, account, cartWithSibling, themeButton);
 
     Object.assign(fixture.document, {
       querySelector: (selector: string) => {
         if (selector === '.home-header__account-section') return acctWithParent;
+        if (selector === '.home-header__account') return account;
+        if (selector === '.home-header__theme') return themeButton;
         if (selector === '.home-header__utility') return utility;
         if (selector === '.home-header__cart-wrap') return cartWithSibling;
         return null;
@@ -299,11 +305,12 @@ describe('initializeHomeMenu', () => {
 
     const cleanup = initializeHomeMenu(fixture.document as unknown as Document);
     expect(acctWithParent.parentElement).toBe(fixture.menu);
-    expect(menuChildren).toContain(acctWithParent);
+    expect(menuChildren).toEqual([acctWithParent, account, navigation, themeButton]);
 
     fixture.mediaQuery.setMatches(false);
     expect(acctWithParent.parentElement).toBe(utility);
-    expect(utilityChildren).toEqual([acctWithParent, cartWithSibling, themeButton]);
+    expect(utilityChildren).toEqual([acctWithParent, account, cartWithSibling, themeButton]);
+    expect(menuChildren).toEqual([navigation]);
 
     fixture.mediaQuery.setMatches(true);
     expect(acctWithParent.parentElement).toBe(fixture.menu);
