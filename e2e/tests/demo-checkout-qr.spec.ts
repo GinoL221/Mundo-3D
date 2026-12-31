@@ -267,3 +267,28 @@ test('pays a demo order from a session-less phone and updates the desktop order'
     await phone.close();
   }
 });
+
+test('centers the payment until it is settled, then shows the order summary', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const { approve } = await pendingQr(page);
+  const code = page.getByRole('img', { name: /QR/i });
+  const heading = page.getByRole('heading', { level: 1 });
+
+  await expect(heading).toHaveText('Pagá tu pedido');
+  await expect(page.locator('#order-pay-total')).toHaveText(/\$/);
+  await expect(page.locator('#order-qr-expiry')).toHaveText(/El código vence en [45]:\d\d\./);
+  const [qr, summary] = await Promise.all([
+    code.boundingBox(),
+    page.locator('.order-detail__summary').boundingBox(),
+  ]);
+  const viewportWidth = await page.evaluate(() => document.documentElement.clientWidth);
+  expect(Math.abs(qr!.x + qr!.width / 2 - viewportWidth / 2)).toBeLessThan(2);
+  expect(qr!.width).toBeGreaterThanOrEqual(300);
+  expect(qr!.y + qr!.height).toBeLessThan(900);
+  expect(summary!.y).toBeGreaterThan(qr!.y + qr!.height);
+
+  approve();
+  await expect(heading).toHaveText('Resumen de tu pedido');
+  await expect(page.locator('#order-payment-title')).toBeFocused();
+  await expect(page.locator('#order-pay')).toBeHidden();
+});

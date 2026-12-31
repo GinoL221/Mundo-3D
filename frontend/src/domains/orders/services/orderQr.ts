@@ -25,7 +25,8 @@ const ERRORS: Record<number, string> = {
 
 export type OrderQrState =
   | { phase: 'hidden' | 'loading' | 'checking-expiry' | 'expired' | 'session' }
-  | { phase: 'active' | 'stalled'; url: string; expiresAt: string }
+  // `endsAt` is in this device's clock, which may differ from the server's.
+  | { phase: 'active' | 'stalled'; url: string; endsAt: number }
   | { phase: 'error'; message: string };
 
 export type OrderQrResult =
@@ -83,6 +84,12 @@ export function requestOrderQr(orderId: number): Promise<OrderQrResult> {
     }
   };
   return withTimeout(request(), failed);
+}
+
+/** Time left as minutes and seconds, never negative. */
+export function formatTimeLeft(ms: number): string {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 /** SVG path of the dark modules, one unit per module. */
@@ -232,7 +239,7 @@ export function createOrderQr({
     set({
       phase: 'active',
       url: `${origin}/demo-qr#${result.token}`,
-      expiresAt: result.expiresAt,
+      endsAt: deadline,
     });
     schedule(POLL_MS);
   }

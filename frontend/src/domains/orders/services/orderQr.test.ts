@@ -3,6 +3,7 @@ import { saveDemoSession } from '../../../config';
 import {
   createOrderQr,
   createPaymentReadFence,
+  formatTimeLeft,
   qrPath,
   requestOrderQr,
   type OrderQrState,
@@ -359,5 +360,16 @@ describe('order QR', () => {
         [false, true],
       ]),
     ).toBe('M0 0h1v1h-1zM1 1h1v1h-1z');
+  });
+});
+
+describe('formatTimeLeft', () => {
+  it.each([
+    [272_000, '4:32'],
+    [59_001, '1:00'],
+    [5_000, '0:05'],
+    [-1, '0:00'],
+  ])('shows %i ms as %s', (ms, text) => {
+    expect(formatTimeLeft(ms)).toBe(text);
   });
 });

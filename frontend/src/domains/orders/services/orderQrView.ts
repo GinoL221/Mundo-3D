@@ -2,7 +2,7 @@
 import { encode } from 'uqr';
 import { DEMO_SESSION_EVENT } from '../../../config';
 import type { DemoPayment } from './demoPayment';
-import { createOrderQr, qrPath, type OrderQrState } from './orderQr';
+import { createOrderQr, formatTimeLeft, qrPath, type OrderQrState } from './orderQr';
 
 const TEXTS: Record<OrderQrState['phase'], string> = {
   hidden: '',
@@ -32,18 +32,18 @@ export function mountOrderQr(options: {
   const svg = other?.querySelector('svg');
   const link = document.getElementById('order-qr-link') as HTMLAnchorElement | null;
   const expiry = document.getElementById('order-qr-expiry');
-  const time = expiry?.querySelector('time');
+  const timeLeft = expiry?.querySelector('span');
   const note = document.getElementById('order-qr-note');
   const status = document.getElementById('order-qr-status');
   const renew = document.getElementById('order-qr-renew') as HTMLButtonElement | null;
-  const clock = new Intl.DateTimeFormat('es-AR', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  });
   const phone = window.matchMedia(PHONE);
   let drawn = '';
   let latest: OrderQrState = { phase: 'hidden' };
+  let countdown: ReturnType<typeof setInterval> | undefined;
+
+  const showTimeLeft = (endsAt: number): void => {
+    if (timeLeft) timeLeft.textContent = formatTimeLeft(endsAt - Date.now());
+  };
 
   // Runs only on mount and when the layout changes, so polling never folds an opened code.
   const arrange = (): void => {
@@ -77,9 +77,10 @@ export function mountOrderQr(options: {
     if (link) link.hidden = !live;
     if (expiry) expiry.hidden = !live;
     if (note) note.hidden = !live;
-    if (live && time) {
-      time.dateTime = live.expiresAt;
-      time.textContent = clock.format(new Date(live.expiresAt));
+    clearInterval(countdown);
+    if (live) {
+      showTimeLeft(live.endsAt);
+      countdown = setInterval(() => showTimeLeft(live.endsAt), 1_000);
     }
     const text = state.phase === 'active' && phone.matches ? PHONE_ACTIVE : TEXTS[state.phase];
     if (status) status.textContent = state.phase === 'error' ? state.message : text;
@@ -90,7 +91,10 @@ export function mountOrderQr(options: {
         String(state.phase === 'loading' || state.phase === 'checking-expiry'),
       );
     }
-    if (panel) panel.hidden = state.phase === 'hidden';
+    if (panel) {
+      panel.dataset.phase = state.phase;
+      panel.hidden = state.phase === 'hidden';
+    }
   };
 
   arrange();
