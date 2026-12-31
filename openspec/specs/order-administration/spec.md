@@ -2,16 +2,16 @@
 
 ## Purpose
 
-Defines ADMIN-only order management: listing, payment confirmation, and
-cancellation with exact stock restoration.
+Defines order management: listing, ADMIN-only payment confirmation, and
+cancellation with exact stock restoration by an ADMIN or the order's buyer.
 
 ## Requirements
 
-### Requirement: ADMIN-Only Access to Order Management
+### Requirement: Access to Order Management
 
-Every order-management endpoint (list, confirm-payment, cancel) MUST
-require the `ADMIN` role. `STAFF` and any other authenticated or
-unauthenticated principal MUST receive HTTP 403.
+Listing orders MUST require `ADMIN` or `STAFF`. Confirming a payment MUST
+require `ADMIN`. Cancelling MUST require `ADMIN` or the buyer who owns the
+order. Any other authenticated role MUST receive HTTP 403.
 
 #### Scenario: ADMIN is allowed
 
@@ -19,15 +19,24 @@ unauthenticated principal MUST receive HTTP 403.
 - WHEN any order-management endpoint is called
 - THEN the request MUST be processed normally
 
-#### Scenario: Non-ADMIN is rejected
+#### Scenario: STAFF cannot change orders
 
-- GIVEN an authenticated `STAFF` or buyer request
-- WHEN any order-management endpoint is called
+- GIVEN an authenticated `STAFF` request
+- WHEN confirm-payment or cancel is called
 - THEN the response MUST be HTTP 403
+
+#### Scenario: A buyer cannot cancel someone else's order
+
+- GIVEN an authenticated buyer and an order of another user
+- WHEN the buyer calls cancel
+- THEN the response MUST be HTTP 404
+- AND the order and stock MUST NOT change
 
 ### Requirement: List Orders
 
-An `ADMIN` MUST be able to list orders.
+An `ADMIN` or `STAFF` MUST be able to list orders. In the demo sandbox, each order
+with a payment MUST include its method and its own result, which a manual
+confirmation MUST NOT change.
 
 #### Scenario: ADMIN lists orders
 
@@ -58,7 +67,7 @@ status.
 
 ### Requirement: Cancel Order and Stock Restoration
 
-An `ADMIN` cancelling an `AWAITING_PAYMENT` order MUST transition it to
+Cancelling an `AWAITING_PAYMENT` order MUST transition it to
 `CANCELLED` via a conditional update guarded by the order's current status,
 and MUST restore exactly the stock quantities decremented for that order's
 line items. A second cancel attempt on an order that is no longer
@@ -70,6 +79,13 @@ line items. A second cancel attempt on an order that is no longer
 - WHEN an `ADMIN` cancels the order
 - THEN the order's status MUST become `CANCELLED`
 - AND product P's stock MUST increase by exactly 3
+
+#### Scenario: A hosted payment may still be charged
+
+- GIVEN a demo order whose Mercado Pago payment is not closed
+- WHEN its buyer or an `ADMIN` cancels the order
+- THEN the response MUST be HTTP 409 `PAYMENT_IN_PROGRESS`
+- AND the order and stock MUST NOT change
 
 #### Scenario: Second cancel is a no-op
 

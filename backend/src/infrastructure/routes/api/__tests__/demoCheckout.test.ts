@@ -14,6 +14,7 @@ import { CartStatus, ShoppingCart } from '../../../../domain/entities/ShoppingCa
 import { DemoCheckoutException } from '../../../../domain/exceptions/DemoCheckoutException';
 import {
   DemoCheckoutProviderRejection,
+  paymentResult,
   type DemoCheckoutPayment,
   type DemoCheckoutProviderPort,
 } from '../../../../domain/ports/DemoCheckoutPorts';
@@ -102,6 +103,15 @@ function makeWorld() {
       if (snapshot.generation !== state.fence) throw new DemoCheckoutException('SANDBOX_RESET');
     },
     find: found,
+    findResults: async (ids: number[]) =>
+      new Map(
+        ids.flatMap((id) => {
+          const payment = payments.get(id);
+          return payment
+            ? [[id, { method: payment.method, status: paymentResult(payment) }] as const]
+            : [];
+        }),
+      ),
     lock: found,
     create: async (p: DemoCheckoutPayment) => void payments.set(p.orderId, { ...p }),
     save: async (p: DemoCheckoutPayment) => void payments.set(p.orderId, { ...p }),
@@ -432,7 +442,7 @@ describe('/api/demo checkout', () => {
       world.orderRepo as never,
       world.productRepo as never,
     );
-    expect((await cancel.execute(2)).totalAmount).toBe(6000);
+    expect((await cancel.execute(2, 1, false)).totalAmount).toBe(6000);
     expect(world.productRepo.adjustStock).toHaveBeenLastCalledWith(1, 1, {});
     expect(world.state.stock).toBe(8);
   });
@@ -486,6 +496,67 @@ describe('/api/demo checkout', () => {
     expect((await post('/2/payment/retry', { outcome: 'approved' }, 'r')).status).toBe(409);
     expect((await get('/1/payment', creds(9))).status).toBe(404);
     expect((await post('/1/payment/retry', {}, 'r', creds(9))).status).toBe(404);
+  });
+
+  it('S2 lets the buyer cancel only an own unpaid order and restocks once', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('rejected'), 'k1');
+    expect(world.state.stock).toBe(8);
+    expect((await post('/1/cancel', {}, undefined, creds(9))).status).toBe(404);
+    expect((await post('/1/cancel', {}, undefined, creds(3, Role.STAFF))).status).toBe(403);
+    expect(world.state.stock).toBe(8);
+    const results = await Promise.all([post('/1/cancel', {}), post('/1/cancel', {})]);
+    expect(results.map((res) => res.status).sort()).toEqual([200, 409]);
+    expect(world.state.stock).toBe(10);
+    expect((await get('/1/payment')).body.status).toBe('cancelled');
+    expect((await post('/1/payment/retry', { method: 'transfer' }, 'r1')).status).toBe(409);
+  });
+
+  it('S3 shows the workshop a rejection and keeps it after a manual confirmation', async () => {
+    await makeWorld();
+    await post('/checkout', card('rejected'), 'k1');
+    const [admin, staff] = [creds(2, Role.ADMIN), creds(3, Role.STAFF)];
+    const payment = { method: 'card', status: 'rejected' };
+    expect((await get('', staff)).body[0].payment).toEqual(payment);
+    expect((await post('/1/confirm-payment', {}, undefined, staff)).status).toBe(403);
+    expect((await post('/1/confirm-payment', {}, undefined, admin)).body.status).toBe('PAID');
+    expect((await get('', admin)).body[0]).toMatchObject({ status: 'PAID', payment });
+    expect((await get('/1/payment')).body.status).toBe('approved');
+  });
+
+  it('S2 cancels nothing when the slot is reset after the request was authorized', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('rejected'), 'k1');
+    const before = structuredClone([world.orders, world.state.stock]);
+    world.state.resetOnNextTx = true;
+    const res = await post('/1/cancel', {});
+    expect([res.status, res.body.code]).toEqual([409, 'SANDBOX_RESET']);
+    expect([world.orders, world.state.stock]).toEqual(before);
+  });
+
+  it('S2 takes the fence before any order row, like every checkout transaction', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('rejected'), 'k1');
+    const calls: string[] = [];
+    const [fence, lock] = [world.store.assertFence, world.store.lock];
+    jest.spyOn(world.store, 'assertFence').mockImplementation(async (snapshot) => {
+      calls.push('fence');
+      return fence(snapshot);
+    });
+    jest.spyOn(world.store, 'lock').mockImplementation(async (id) => {
+      calls.push('order');
+      return lock(id);
+    });
+    expect((await post('/1/cancel', {})).status).toBe(200);
+    expect(calls).toEqual(['fence', 'order']);
+  });
+
+  it('S2 refuses to cancel a paid order', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('approved'), 'k1');
+    const res = await post('/1/cancel', {});
+    expect([res.status, res.body.code]).toEqual([409, 'ILLEGAL_ORDER_TRANSITION']);
+    expect([world.orders[0]!.status, world.state.stock]).toEqual([OrderStatus.PAID, 8]);
   });
 
   it('serves shipping-inclusive totals to buyer, admin and staff order reads', async () => {
@@ -1477,6 +1548,34 @@ describe('/api/demo checkout reconciliation', () => {
     expect(payment().attempts![0]).toMatchObject({ status: 'approved', paymentId: 'pay-1' });
     expect(world.orders[0]!.status).toBe(OrderStatus.PAID);
     expect((await get('/1/payment')).body.redirectUrl).toBeUndefined();
+  });
+
+  it('S2 cancels a hosted order only once no attempt can still charge', async () => {
+    const { world, payment } = await twoAttempts();
+    const blocked = async () => {
+      // Signed here: access tokens expire before the clock stops moving.
+      for (const who of [buyer, creds(2, Role.ADMIN)]) {
+        const res = await post('/1/cancel', {}, undefined, who);
+        expect([res.status, res.body.code]).toEqual([409, 'PAYMENT_IN_PROGRESS']);
+      }
+      expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
+      expect(world.state.stock).toBe(8);
+    };
+    await blocked();
+    await settleDemoCheckoutPayment({ ...event, attempt: 2 });
+    // Both rejected, but the links are still open.
+    await blocked();
+    Object.assign(world.slot, { idleExpiresAt: new Date(NOW + 30 * MINUTE) });
+    // Closed, but an approval from the last minute may still be on its way.
+    jest.setSystemTime(NOW + 19 * MINUTE);
+    await blocked();
+    jest.setSystemTime(NOW + 20 * MINUTE);
+    const journal = payment().attempts!;
+    world.payments.set(1, { ...payment(), attempts: journal.slice(1) });
+    await blocked();
+    world.payments.set(1, { ...payment(), attempts: journal });
+    expect((await post('/1/cancel', {})).status).toBe(200);
+    expect(world.state.stock).toBe(10);
   });
 
   it('S1 never invents a hosted attempt that an old payment did not journal', async () => {

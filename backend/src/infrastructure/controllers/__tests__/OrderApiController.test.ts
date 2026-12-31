@@ -247,7 +247,7 @@ describe('OrderApiController', () => {
 
       await controller.cancel(req as Request, res as Response, next);
 
-      expect(mockCancelOrderUseCase.execute).toHaveBeenCalledWith(41);
+      expect(mockCancelOrderUseCase.execute).toHaveBeenCalledWith(41, 7, false);
       expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ status: 'CANCELLED' }));
       expect(next).not.toHaveBeenCalled();
     });

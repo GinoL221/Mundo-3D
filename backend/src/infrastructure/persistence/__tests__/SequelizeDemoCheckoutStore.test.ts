@@ -90,6 +90,32 @@ describe('SequelizeDemoCheckoutStore', () => {
     );
   });
 
+  it('S3 reads the real result of each payment, surviving a broken journal', async () => {
+    const { store, paymentModel } = makeStore();
+    const row = (orderId: number, attempts: unknown) => ({
+      get: () => ({ orderId, method: 'card', status: 'rejected', attempts }),
+    });
+    const rejected = { ...attempt(1), method: 'card', status: 'rejected' };
+    const earlier = { ...attempt(1), method: 'card' };
+    const last = { ...attempt(2), method: 'card', status: 'rejected' };
+    const findAll = jest.fn(async () => [
+      row(1, [rejected]),
+      row(2, [earlier, last]),
+      row(3, 'broken'),
+      row(4, null),
+    ]);
+    Object.assign(paymentModel, { findAll });
+    const results = await store.findResults([1, 2, 3, 4, 5]);
+    expect([...results].map(([id, { status }]) => [id, status])).toEqual([
+      [1, 'rejected'],
+      [2, 'pending'],
+      [3, 'rejected'],
+      [4, 'rejected'],
+    ]);
+    expect(results.get(1)).toEqual({ method: 'card', status: 'rejected' });
+    expect(findAll).toHaveBeenCalledWith({ where: { orderId: [1, 2, 3, 4, 5] } });
+  });
+
   it('writes the shipping line inside the order transaction', async () => {
     const { store, inTx, tx, OrderItem } = makeStore();
     await inTx((t) => store.addShippingLine(7, 3500, t));

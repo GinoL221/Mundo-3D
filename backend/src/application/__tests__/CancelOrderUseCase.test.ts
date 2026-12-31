@@ -5,6 +5,8 @@ import { ProductRepositoryPort } from '../../domain/ports/ProductRepositoryPort'
 import { Order, OrderStatus } from '../../domain/entities/Order';
 import { OrderItem } from '../../domain/entities/OrderItem';
 import { IllegalOrderTransitionException } from '../../domain/exceptions/IllegalOrderTransitionException';
+import { OrderNotFoundException } from '../../domain/exceptions/OrderNotFoundException';
+import { PaymentInProgressException } from '../../domain/exceptions/PaymentInProgressException';
 
 function makeOrder(
   idOrder: number,
@@ -55,6 +57,28 @@ describe('CancelOrderUseCase', () => {
     useCase = new CancelOrderUseCase(uow, orderRepo, productRepo);
   });
 
+  it('S2 hides orders of other buyers and touches nothing, but lets ADMIN cancel them', async () => {
+    orderRepo.findById.mockResolvedValue(
+      makeOrder(41, [new OrderItem(1, 41, 10, 'Figure A', 3, 1500)]),
+    );
+    orderRepo.transitionStatus.mockResolvedValue(true);
+    await expect(useCase.execute(41, 8, false)).rejects.toThrow(OrderNotFoundException);
+    expect(uow.runInTransaction).not.toHaveBeenCalled();
+    await expect(useCase.execute(41, 8, true)).resolves.toMatchObject({ status: 'CANCELLED' });
+  });
+
+  it('S2 changes nothing when the guard still sees a possible charge', async () => {
+    orderRepo.findById.mockResolvedValue(
+      makeOrder(41, [new OrderItem(1, 41, 10, 'Figure A', 3, 1500)]),
+    );
+    const assertCancellable = jest.fn().mockRejectedValue(new PaymentInProgressException());
+    useCase = new CancelOrderUseCase(uow, orderRepo, productRepo, { assertCancellable });
+    await expect(useCase.execute(41, 7, false)).rejects.toThrow(PaymentInProgressException);
+    expect(assertCancellable).toHaveBeenCalledWith(41, {});
+    expect(orderRepo.transitionStatus).not.toHaveBeenCalled();
+    expect(productRepo.adjustStock).not.toHaveBeenCalled();
+  });
+
   it('cancels an AWAITING_PAYMENT order and restores exactly the decremented stock per line item', async () => {
     const items = [
       new OrderItem(1, 41, 10, 'Figure A', 3, 1500),
@@ -63,7 +87,7 @@ describe('CancelOrderUseCase', () => {
     orderRepo.findById.mockResolvedValue(makeOrder(41, items));
     orderRepo.transitionStatus.mockResolvedValue(true);
 
-    const dto = await useCase.execute(41);
+    const dto = await useCase.execute(41, 7, false);
 
     expect(orderRepo.transitionStatus).toHaveBeenCalledWith(
       41,
@@ -85,7 +109,7 @@ describe('CancelOrderUseCase', () => {
     orderRepo.findById.mockResolvedValue(makeOrder(41, items));
     orderRepo.transitionStatus.mockResolvedValue(true);
 
-    await useCase.execute(41);
+    await useCase.execute(41, 7, false);
 
     expect(productRepo.adjustStock).toHaveBeenCalledTimes(1);
     expect(productRepo.adjustStock).toHaveBeenCalledWith(20, 1, {});
@@ -96,7 +120,7 @@ describe('CancelOrderUseCase', () => {
     orderRepo.findById.mockResolvedValue(makeOrder(41, items, OrderStatus.CANCELLED));
     orderRepo.transitionStatus.mockResolvedValue(false);
 
-    await expect(useCase.execute(41)).rejects.toThrow(IllegalOrderTransitionException);
+    await expect(useCase.execute(41, 7, false)).rejects.toThrow(IllegalOrderTransitionException);
 
     expect(productRepo.adjustStock).not.toHaveBeenCalled();
   });
@@ -105,7 +129,7 @@ describe('CancelOrderUseCase', () => {
     orderRepo.findById.mockResolvedValue(null);
     orderRepo.transitionStatus.mockResolvedValue(false);
 
-    await expect(useCase.execute(999)).rejects.toThrow(IllegalOrderTransitionException);
+    await expect(useCase.execute(999, 7, true)).rejects.toThrow(IllegalOrderTransitionException);
 
     expect(productRepo.adjustStock).not.toHaveBeenCalled();
   });

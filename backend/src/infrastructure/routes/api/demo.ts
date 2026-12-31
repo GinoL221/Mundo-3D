@@ -305,8 +305,10 @@ export function createDemoRouter(o: DemoRouterOptions = {}): Router {
   );
   router.post(
     '/orders/:id/cancel',
-    ...adminWrite,
-    run((b) => b.orders.cancel),
+    ...write,
+    ses.requireDemoRole(Role.USER, Role.ADMIN),
+    swLim,
+    checkout.cancel,
   );
   return router;
 }

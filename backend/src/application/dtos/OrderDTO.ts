@@ -1,5 +1,6 @@
 import { Order } from '../../domain/entities/Order';
 import type { User } from '../../domain/entities/User';
+import type { DemoCheckoutResult } from '../../domain/ports/DemoCheckoutPorts';
 
 export interface OrderItemDTO {
   idOrderItem: number;
@@ -34,6 +35,8 @@ export interface OrderCustomerDTO {
 
 export interface WorkshopOrderDTO extends OrderDTO {
   customer: OrderCustomerDTO;
+  /** Demo only. The payment's own result, even if ADMIN confirmed the order by hand. */
+  payment?: DemoCheckoutResult;
 }
 
 export function toCustomerDisplayName(user: Pick<User, 'firstName' | 'lastName'> | null): string {

@@ -208,7 +208,7 @@ const controller = new OrderApiController(
  *             schema: { $ref: '#/components/schemas/ErrorWithCode' }
  * /orders/{id}/cancel:
  *   post:
- *     summary: Cancel an order and restock its items (admin only)
+ *     summary: Cancel an unpaid order and restock its items (its buyer, or an admin)
  *     tags: [Orders]
  *     security: [{ cookieAuth: [], csrfHeader: [] }]
  *     parameters:
@@ -224,7 +224,12 @@ const controller = new OrderApiController(
  *             schema: { $ref: '#/components/schemas/Order' }
  *       '400': { description: Non-numeric id. }
  *       '401': { description: Not authenticated. }
- *       '403': { description: Authenticated but not ADMIN. }
+ *       '403': { description: 'Authenticated as STAFF, or invalid CSRF token.' }
+ *       '404':
+ *         description: Not found, or not owned by the caller (non-ADMIN).
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/ErrorWithCode' }
  *       '409':
  *         description: Illegal order state transition.
  *         content:
@@ -263,6 +268,13 @@ router.post(
   adminGuard,
   controller.confirmPayment,
 );
-router.post('/orders/:id/cancel', apiAuthMiddleware, csrfGuard, adminGuard, controller.cancel);
+// Buyers are scoped to their own orders by the use case (404 otherwise), like `show`.
+router.post(
+  '/orders/:id/cancel',
+  apiAuthMiddleware,
+  csrfGuard,
+  requireRoles(Role.USER, Role.ADMIN),
+  controller.cancel,
+);
 
 export default router;
