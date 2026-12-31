@@ -70,6 +70,12 @@ function renderOrderRow(
   badge.className = `ui-badge ${row.statusBadgeClass}`;
   badge.textContent = row.statusLabel;
   statusCell.append(badge);
+  if (row.paymentLabel) {
+    const payment = document.createElement('span');
+    payment.className = 'admin-orders__payment';
+    payment.textContent = row.paymentLabel;
+    statusCell.append(payment);
+  }
 
   const itemsCell = document.createElement('td');
   itemsCell.setAttribute('data-label', 'Piezas');
@@ -202,7 +208,13 @@ export async function initializeAdminOrders(document: Document): Promise<AdminOr
     const rows = presentWorkshopOrders(currentOrders, formatPrice);
     listEl.replaceChildren(
       ...rows.map((row) =>
-        renderOrderRow(document, row, adminCanMutate, inFlightOrderIds, openActionDialog),
+        renderOrderRow(
+          document,
+          row,
+          adminCanMutate,
+          inFlightOrderIds,
+          (id, label, kind) => void openActionDialog(id, label, kind),
+        ),
       ),
     );
   };
@@ -245,8 +257,40 @@ export async function initializeAdminOrders(document: Document): Promise<AdminOr
     }
   };
 
-  const openActionDialog = (orderId: number, orderLabel: string, kind: OrderActionKind): void => {
-    if (!adminCanMutate || inFlightOrderIds.has(orderId)) return;
+  // The buyer may have paid, been rejected or cancelled since the list was loaded.
+  const refreshBeforeConfirming = async (orderId: number): Promise<boolean> => {
+    const shown = currentOrders.find((order) => order.idOrder === orderId);
+    if (!shown?.payment) return true;
+    const result = await fetchWorkshopOrders();
+    if (!result.ok) {
+      showFeedback('danger', 'No pudimos comprobar el estado del pago. Intentá de nuevo.');
+      return false;
+    }
+    const fresh = result.orders.find((order) => order.idOrder === orderId);
+    if (fresh?.status !== shown.status || fresh.payment?.status !== shown.payment.status) {
+      currentOrders = result.orders;
+      renderRows();
+    }
+    if (fresh?.status === 'AWAITING_PAYMENT') return true;
+    showFeedback('danger', 'Este pedido ya cambió de estado y no admite esa acción.');
+    return false;
+  };
+
+  let checkingPayment = false;
+  const openActionDialog = async (
+    orderId: number,
+    orderLabel: string,
+    kind: OrderActionKind,
+  ): Promise<void> => {
+    if (!adminCanMutate || checkingPayment || inFlightOrderIds.has(orderId)) return;
+    if (kind === 'confirm-payment') {
+      checkingPayment = true;
+      try {
+        if (!(await refreshBeforeConfirming(orderId))) return;
+      } finally {
+        checkingPayment = false;
+      }
+    }
     pendingDialogAction = { orderId, orderLabel, kind };
 
     if (!dialogEl || typeof dialogEl.showModal !== 'function') {
@@ -255,6 +299,10 @@ export async function initializeAdminOrders(document: Document): Promise<AdminOr
       void executeOrderAction(next);
       return;
     }
+
+    const rejected =
+      kind === 'confirm-payment' &&
+      currentOrders.find((order) => order.idOrder === orderId)?.payment?.status === 'rejected';
 
     if (dialogTitleEl) {
       dialogTitleEl.textContent =
@@ -265,12 +313,18 @@ export async function initializeAdminOrders(document: Document): Promise<AdminOr
     if (dialogBodyEl) {
       dialogBodyEl.textContent =
         kind === 'confirm-payment'
-          ? 'El pedido pasará a estado confirmado y dejará de estar pendiente de pago.'
+          ? rejected
+            ? 'El pago de este pedido figura rechazado. Confirmalo solo si lo cobraste de otra forma: el pedido quedará confirmado y el rechazo seguirá visible.'
+            : 'El pedido pasará a estado confirmado y dejará de estar pendiente de pago.'
           : 'El pedido pasará a estado cancelado y se repondrá automáticamente el stock de todas sus piezas.';
     }
     if (dialogConfirmBtn) {
       dialogConfirmBtn.textContent =
-        kind === 'confirm-payment' ? 'Confirmar pago' : 'Cancelar pedido';
+        kind !== 'confirm-payment'
+          ? 'Cancelar pedido'
+          : rejected
+            ? 'Confirmar igual'
+            : 'Confirmar pago';
       dialogConfirmBtn.className =
         kind === 'confirm-payment'
           ? 'ui-btn ui-btn--primary ui-btn--sm'

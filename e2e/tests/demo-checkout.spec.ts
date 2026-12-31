@@ -197,6 +197,123 @@ test('retries a rejected payment on the same order until it is approved', async 
   expect(posts.every((path) => path === '/api/demo/orders/102/payment/retry')).toBe(true);
 });
 
+test('switches a rejected payment to another method on the same order', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  let payment: Record<string, unknown> = { ...PAYMENT, delivery: 'pickup', address: undefined };
+  const bodies: unknown[] = [];
+  await mockDemoOrder(page, (route, path) => {
+    if (path === '/api/demo/orders/102') return route.fulfill({ json: ORDER });
+    if (path.endsWith('/payment')) return route.fulfill({ json: payment });
+    if (path.endsWith('/payment/retry')) {
+      bodies.push(route.request().postDataJSON());
+      payment = { ...payment, method: 'cash', status: 'pending' };
+      return route.fulfill({ json: payment });
+    }
+    return route.continue();
+  });
+  await page.goto('/order?id=102');
+  const methods = page.getByRole('group', { name: '¿Cómo querés pagar?' });
+  await expect(methods.getByRole('radio', { name: 'Tarjeta' })).toBeChecked();
+  await expect(methods.getByRole('radio')).toHaveCount(4);
+  await expect(page.locator('#order-payment-outcome')).toBeVisible();
+  await methods.getByRole('radio', { name: 'Efectivo al retirar' }).check();
+  await expect(page.locator('#order-payment-outcome')).toBeHidden();
+  expect(await overflows(page)).toBe(false);
+  await page.locator('#order-payment-submit').click();
+  await expect(page.getByRole('heading', { name: 'Pago pendiente' })).toBeFocused();
+  await expect(page.locator('#order-method')).toHaveText('Efectivo al retirar');
+  expect(bodies).toEqual([{ method: 'cash' }]);
+});
+
+test('lets the buyer cancel an unpaid order after confirming', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  let status = 'AWAITING_PAYMENT';
+  let cancels = 0;
+  await mockDemoOrder(page, (route, path) => {
+    if (path === '/api/demo/orders/102') return route.fulfill({ json: { ...ORDER, status } });
+    if (path.endsWith('/payment'))
+      return route.fulfill({
+        json: { ...PAYMENT, status: status === 'CANCELLED' ? 'cancelled' : 'rejected' },
+      });
+    if (path === '/api/demo/orders/102/cancel') {
+      cancels += 1;
+      if (cancels === 1)
+        return route.fulfill({ status: 409, json: { code: 'PAYMENT_IN_PROGRESS' } });
+      status = 'CANCELLED';
+      return route.fulfill({ json: { ...ORDER, status } });
+    }
+    return route.continue();
+  });
+  await page.goto('/order?id=102');
+  const open = page.locator('#order-cancel-open');
+  const dialog = page.getByRole('dialog', { name: '¿Cancelar este pedido?' });
+  await open.click();
+  await expect(dialog.getByRole('button', { name: 'Volver' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
+  expect(cancels).toBe(0);
+  expect(await overflows(page)).toBe(false);
+
+  await open.click();
+  await dialog.getByRole('button', { name: 'Cancelar pedido' }).click();
+  await expect(page.locator('#order-cancel-error')).toContainText('todavía no se cerró');
+  await expect(open).toBeEnabled();
+
+  await open.click();
+  await dialog.getByRole('button', { name: 'Cancelar pedido' }).click();
+  await expect(page.locator('#order-cancel-done')).toBeFocused();
+  await expect(page.locator('#order-cancel-done')).toContainText('El pedido está cancelado');
+  await expect(page.locator('#order-payment-title')).toHaveText('Pedido cancelado');
+  await expect(open).toBeHidden();
+  await expect(page.locator('#order-payment-submit')).toBeHidden();
+  expect(cancels).toBe(2);
+});
+
+test('trusts the order, not a lost answer, after cancelling', async ({ page }) => {
+  let status = 'AWAITING_PAYMENT';
+  await mockDemoOrder(page, (route, path) => {
+    if (path === '/api/demo/orders/102') return route.fulfill({ json: { ...ORDER, status } });
+    if (path.endsWith('/payment'))
+      return route.fulfill({
+        json: { ...PAYMENT, status: status === 'CANCELLED' ? 'cancelled' : 'rejected' },
+      });
+    if (path.endsWith('/payment/retry')) return route.fulfill({ status: 500, json: {} });
+    if (path.endsWith('/cancel')) {
+      status = 'CANCELLED';
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await page.goto('/order?id=102');
+  await page.locator('#order-payment-submit').click();
+  await expect(page.locator('#order-payment-error')).toBeVisible();
+  await page.locator('#order-cancel-open').click();
+  const dialog = page.getByRole('dialog', { name: '¿Cancelar este pedido?' });
+  await dialog.getByRole('button', { name: 'Cancelar pedido' }).click();
+  await expect(page.locator('#order-cancel-done')).toHaveText(/El pedido está cancelado/);
+  await expect(page.locator('#order-payment-error')).toBeHidden();
+  await expect(page.locator('#order-cancel-error')).toBeHidden();
+});
+
+test('offers no cash with shipping and no switch away from Mercado Pago', async ({ page }) => {
+  let payment: Record<string, unknown> = PAYMENT;
+  await mockDemoOrder(page, (route, path) => {
+    if (path === '/api/demo/orders/102') return route.fulfill({ json: ORDER });
+    if (path.endsWith('/payment')) return route.fulfill({ json: payment });
+    return route.continue();
+  });
+  await page.goto('/order?id=102');
+  const methods = page.locator('#order-payment-method');
+  await expect(methods.getByRole('radio')).toHaveCount(3);
+  await expect(methods.getByText('Efectivo al retirar')).toBeHidden();
+  payment = { ...PAYMENT, method: 'mercadopago' };
+  await page.reload();
+  await expect(page.locator('#order-payment-submit')).toBeVisible();
+  await expect(methods).toBeHidden();
+  await expect(page.locator('#order-payment-outcome')).toBeHidden();
+});
+
 test('refreshes a pending payment without trusting the URL or an unsafe link', async ({ page }) => {
   let payment: Record<string, unknown> = {
     ...PAYMENT,
@@ -445,8 +562,8 @@ test('replacement demo does not replay the old retry key or outcome on the same 
   await expect(page.locator('#order-payment-error')).toBeVisible();
   expect(retries).toHaveLength(2);
   expect(retries[1].key).not.toBe(retries[0].key);
-  expect(retries[0].body).toEqual({ outcome: 'approved' });
-  expect(retries[1].body).toEqual({ outcome: 'rejected' });
+  expect(retries[0].body).toEqual({ method: 'card', outcome: 'approved' });
+  expect(retries[1].body).toEqual({ method: 'card', outcome: 'rejected' });
 });
 
 test('requires a fresh session check to open a rendered gateway', async ({ page }) => {
@@ -588,7 +705,7 @@ for (const matched of [true, false]) {
     if (matched) expect(posts[0]).toEqual({ key: 'legacy-key', body: { outcome: 'pending' } });
     else {
       expect(posts[0].key).not.toBe('legacy-key');
-      expect(posts[0].body).toEqual({ outcome: 'rejected' });
+      expect(posts[0].body).toEqual({ method: 'card', outcome: 'rejected' });
     }
   });
 }
@@ -613,7 +730,7 @@ test('restores the ordinary retry when the saved attempt changes before a fresh 
   const fresh = page.locator('#order-payment-fresh');
   await submit.click();
   await expect(fresh).toBeVisible();
-  await expect(page.locator('input[name="outcome"][value="approved"]')).toBeFocused();
+  await expect(page.getByRole('radio', { name: 'Tarjeta' })).toBeFocused();
 
   await page.evaluate(() => sessionStorage.removeItem('m3d_demo_payment_retry_102'));
   await fresh.click();

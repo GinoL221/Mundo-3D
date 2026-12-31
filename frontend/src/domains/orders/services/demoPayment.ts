@@ -10,11 +10,13 @@ import {
   isDemoSessionActive,
 } from '../../../config';
 import type { AmountFormatter } from './orderPresenter';
+import { METHOD_NAMES } from './paymentLabels';
 
 export { safeMercadoPagoUrl };
 
 export type DemoPaymentStatus = 'approved' | 'pending' | 'rejected' | 'cancelled';
 export type DemoRetryOutcome = 'approved' | 'pending' | 'rejected';
+export type DemoRetryMethod = 'card' | 'transfer' | 'cash' | 'qr';
 
 export interface DemoPayment {
   orderId: number;
@@ -43,9 +45,14 @@ export type DemoReconcileResult =
   | { ok: true; payment: DemoPayment }
   | { ok: false; message: string };
 
-export interface DemoRetryAttempt {
-  key: string;
+/** Without a method the server repeats the one of the rejected attempt. */
+export interface DemoRetryChoice {
+  method?: DemoRetryMethod;
   outcome?: DemoRetryOutcome;
+}
+
+export interface DemoRetryAttempt extends DemoRetryChoice {
+  key: string;
 }
 
 const STATUS_TITLES: Record<DemoPaymentStatus, string> = {
@@ -62,13 +69,11 @@ const STATUS_TEXTS: Record<DemoPaymentStatus, string> = {
   cancelled: 'Este pedido está cancelado.',
 };
 
-const METHOD_NAMES: Record<DemoPayment['method'], string> = {
-  card: 'Tarjeta',
-  transfer: 'Transferencia bancaria',
-  cash: 'Efectivo al retirar',
-  mercadopago: 'Mercado Pago',
-  qr: 'Pago con QR (simulado)',
-};
+/** What a rejected order may be paid with; Mercado Pago orders never change method. */
+export function retryMethods({ method, delivery }: DemoPayment): readonly DemoRetryMethod[] {
+  if (method === 'mercadopago') return [];
+  return delivery === 'pickup' ? ['card', 'transfer', 'cash', 'qr'] : ['card', 'transfer', 'qr'];
+}
 
 const ADDRESS_NAMES = { centro: 'Centro', norte: 'Norte' } as const;
 
@@ -205,7 +210,7 @@ function readStoredRetry(orderId: number): StoredRetry | null {
   return stored && typeof stored.key === 'string' ? stored : null;
 }
 
-/** Only a verified owner can replay the original key and outcome. */
+/** Only a verified owner can replay the original key, method and outcome. */
 export function getUnresolvedDemoRetry(orderId: number): DemoRetryAttempt | null {
   const binding = captureDemoPaymentLease();
   if (!binding) return null;
@@ -213,7 +218,9 @@ export function getUnresolvedDemoRetry(orderId: number): DemoRetryAttempt | null
   if (stored?.identity !== binding.identity) return null;
   if (stored.outcome !== undefined && !['approved', 'pending', 'rejected'].includes(stored.outcome))
     return null;
-  return { key: stored.key, outcome: stored.outcome };
+  if (stored.method !== undefined && !['card', 'transfer', 'cash', 'qr'].includes(stored.method))
+    return null;
+  return { key: stored.key, method: stored.method, outcome: stored.outcome };
 }
 
 export function clearDemoRetry(orderId: number): void {
@@ -257,7 +264,7 @@ function unresolved(): DemoRetryResult {
 /** Retries a rejected payment of an existing order; it never creates an order. */
 export async function retryDemoPayment(
   orderId: number,
-  outcome?: DemoRetryOutcome,
+  choice: DemoRetryChoice = {},
   fresh?: { binding: DemoLeaseBinding; stored: string | null },
 ): Promise<DemoRetryResult> {
   const binding = captureDemoPaymentLease();
@@ -337,7 +344,7 @@ export async function retryDemoPayment(
       rememberRetry(orderId, stored, binding.identity);
     }
   }
-  const attempt = getUnresolvedDemoRetry(orderId) ?? { key: crypto.randomUUID(), outcome };
+  const attempt = getUnresolvedDemoRetry(orderId) ?? { key: crypto.randomUUID(), ...choice };
   rememberRetry(orderId, attempt, binding.identity);
 
   let res: Response;
@@ -345,7 +352,7 @@ export async function retryDemoPayment(
     res = await authFetch(`${paymentUrl(orderId)}/retry`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': attempt.key },
-      body: JSON.stringify(attempt.outcome ? { outcome: attempt.outcome } : {}),
+      body: JSON.stringify({ method: attempt.method, outcome: attempt.outcome }),
     });
   } catch {
     return unresolved();
@@ -393,6 +400,9 @@ export function presentDemoPayment(payment: DemoPayment, formatAmount: AmountFor
   const gatewayUrl = safeMercadoPagoUrl(pendingUrl);
 
   let text = STATUS_TEXTS[status];
+  if (status === 'rejected' && retryMethods(payment).length > 0) {
+    text = 'El pedido quedó sin pago. Podés reintentar con el mismo medio o elegir otro.';
+  }
   if (status === 'pending' && method === 'cash') text = 'Pagás en efectivo cuando lo retires.';
   if (status === 'pending' && method === 'qr') {
     text = 'Pagá con QR desde la billetera de demostración. No se mueve dinero real.';

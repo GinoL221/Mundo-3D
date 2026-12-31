@@ -9,6 +9,7 @@ import {
   presentDemoPayment,
   reconcileDemoPayment,
   retryDemoPayment,
+  retryMethods,
   safeMercadoPagoUrl,
   type DemoPayment,
 } from './demoPayment';
@@ -86,7 +87,7 @@ describe('demo payment service', () => {
       expect(getUnresolvedDemoRetry(78)).toBeNull();
       fetchMock.mockResolvedValue(respond(200, { matched: false }));
       for (const outcome of ['rejected', 'pending'] as const) {
-        expect(await retryDemoPayment(78, outcome)).toMatchObject({
+        expect(await retryDemoPayment(78, { outcome })).toMatchObject({
           ok: false,
           unresolved: true,
           recovery: true,
@@ -108,7 +109,7 @@ describe('demo payment service', () => {
       fetchMock
         .mockResolvedValueOnce(respond(200, { matched: true }))
         .mockResolvedValueOnce(respond(200, REJECTED));
-      expect(await retryDemoPayment(79, 'rejected')).toMatchObject({ ok: true });
+      expect(await retryDemoPayment(79, { outcome: 'rejected' })).toMatchObject({ ok: true });
       expect(sent(0)[0]).toContain(legacy.outcome ? '?outcome=approved' : '/retry-verification');
       expect(idempotencyOf(0)).toBe(legacy.key);
       expect(idempotencyOf(1)).toBe(legacy.key);
@@ -157,7 +158,9 @@ describe('demo payment service', () => {
     const stored = legacyRetrySnapshot(81);
     expect(binding).not.toBeNull();
     document.cookie = 'm3d_demo_csrf=replacement.sig';
-    expect(await retryDemoPayment(81, 'approved', { binding: binding!, stored })).toMatchObject({
+    expect(
+      await retryDemoPayment(81, { outcome: 'approved' }, { binding: binding!, stored }),
+    ).toMatchObject({
       ok: false,
     });
     expect(fetchMock).not.toHaveBeenCalled();
@@ -166,11 +169,14 @@ describe('demo payment service', () => {
 
   it('repeats the same request after an inconclusive retry', async () => {
     fetchMock.mockResolvedValueOnce(respond(500, {}));
-    expect(await retryDemoPayment(41, 'approved')).toMatchObject({ ok: false, unresolved: true });
+    expect(await retryDemoPayment(41, { outcome: 'approved' })).toMatchObject({
+      ok: false,
+      unresolved: true,
+    });
     expect(getUnresolvedDemoRetry(41)?.outcome).toBe('approved');
 
     fetchMock.mockResolvedValueOnce(respond(200, { ...REJECTED, status: 'approved' }));
-    expect(await retryDemoPayment(41, 'rejected')).toMatchObject({ ok: true });
+    expect(await retryDemoPayment(41, { outcome: 'rejected' })).toMatchObject({ ok: true });
 
     expect(idempotencyOf(1)).toBe(idempotencyOf(0));
     expect(JSON.parse(sent(1)[1].body as string)).toEqual({ outcome: 'approved' });
@@ -178,9 +184,25 @@ describe('demo payment service', () => {
     expect(getUnresolvedDemoRetry(41)).toBeNull();
   });
 
+  it('repeats the method of an inconclusive retry even if another one is chosen', async () => {
+    fetchMock.mockResolvedValueOnce(respond(500, {}));
+    await retryDemoPayment(41, { method: 'transfer' });
+    expect(getUnresolvedDemoRetry(41)?.method).toBe('transfer');
+    fetchMock.mockResolvedValueOnce(respond(200, { ...REJECTED, method: 'transfer' }));
+    await retryDemoPayment(41, { method: 'qr' });
+    expect(idempotencyOf(1)).toBe(idempotencyOf(0));
+    expect(JSON.parse(sent(1)[1].body as string)).toEqual({ method: 'transfer' });
+  });
+
+  it('offers cash only on pickup and nothing else for Mercado Pago', () => {
+    expect(retryMethods(REJECTED)).toEqual(['card', 'transfer', 'qr']);
+    expect(retryMethods({ ...REJECTED, delivery: 'pickup' })).toContain('cash');
+    expect(retryMethods({ ...REJECTED, method: 'mercadopago' })).toEqual([]);
+  });
+
   it('does not reuse an unresolved retry for a replacement lease on the same order', async () => {
     fetchMock.mockResolvedValueOnce(respond(500, {}));
-    await retryDemoPayment(41, 'approved');
+    await retryDemoPayment(41, { outcome: 'approved' });
     const oldKey = idempotencyOf(0);
     document.cookie = 'm3d_demo_csrf=replacement.sig';
     saveDemoSession(
@@ -195,14 +217,14 @@ describe('demo payment service', () => {
     );
     expect(getUnresolvedDemoRetry(41)).toBeNull();
     fetchMock.mockResolvedValueOnce(respond(200, REJECTED));
-    await retryDemoPayment(41, 'rejected');
+    await retryDemoPayment(41, { outcome: 'rejected' });
     expect(idempotencyOf(1)).not.toBe(oldKey);
     expect(JSON.parse(sent(1)[1].body as string)).toEqual({ outcome: 'rejected' });
   });
 
   it('does not authorize persisted retries when lease identity is unknown', async () => {
     fetchMock.mockResolvedValueOnce(respond(500, {}));
-    await retryDemoPayment(41, 'approved');
+    await retryDemoPayment(41, { outcome: 'approved' });
     sessionStorage.setItem(
       'm3d_demo_session',
       JSON.stringify({
@@ -217,7 +239,7 @@ describe('demo payment service', () => {
 
   it('refuses to start a retry or reconciliation without a verified lease', async () => {
     sessionStorage.removeItem('m3d_demo_session');
-    expect(await retryDemoPayment(41, 'approved')).toMatchObject({ ok: false });
+    expect(await retryDemoPayment(41, { outcome: 'approved' })).toMatchObject({ ok: false });
     expect(await reconcileDemoPayment(41)).toMatchObject({ ok: false });
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -228,7 +250,7 @@ describe('demo payment service', () => {
       release = resolve;
     });
     fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: () => body });
-    const result = retryDemoPayment(41, 'approved');
+    const result = retryDemoPayment(41, { outcome: 'approved' });
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     document.cookie = 'm3d_demo_csrf=replacement.sig';
     release({ ...REJECTED, status: 'approved' });

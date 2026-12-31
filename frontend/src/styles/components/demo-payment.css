@@ -120,6 +120,17 @@
   cursor: default;
 }
 
+.order-cancel {
+  display: grid;
+  gap: var(--space-sm);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--border);
+}
+
+.order-cancel p {
+  margin: 0;
+}
+
 /* The sticky summary must not trap its own actions below the fold. */
 @media (min-width: 1024px) {
   .order-detail__summary:has(.demo-payment:not([hidden])) {
