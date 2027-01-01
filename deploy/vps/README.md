@@ -15,6 +15,9 @@ see `media-backup/` for its backup. Cloudflare Pages keeps proxying `/api/*` thr
 
 ## First start
 
+These existing commands apply only before the restricted interface is installed. After any
+separately approved installation, use its [canonical Compose context](restricted-deploy/README.md#canonical-manual-compose-context-after-installation) instead; plain Compose can restore an old image pin.
+
 1. Copy the files: `scp -r deploy/vps vps-hostgator:~/stacks/mundo-3d`.
 2. On the VPS, in `~/stacks/mundo-3d`:
    - `cp backend.env.template .env && chmod 600 .env`, then fill in real values with an editor.
@@ -32,15 +35,27 @@ see `media-backup/` for its backup. Cloudflare Pages keeps proxying `/api/*` thr
 ## Editing .env
 
 Do not re-run `cp` over an existing `.env`; edit it in place. Quote multi-line PEMs
-with double quotes, and validate with `docker compose config` before `docker compose up`.
-Stop the container if it enters a crash loop: each restart re-runs migrations.
+with double quotes. Before restricted-interface installation, validate with `docker compose config`
+before `docker compose up`; treat its output as secret. After installation use the restricted
+interface's canonical context and do not print Compose config or logs. Stop the container if it
+enters a crash loop: each restart re-runs migrations.
+
+## Restricted deployment preparation
+
+A proposed bounded SSH deployment interface and its local-only tests are documented in
+[`restricted-deploy/README.md`](restricted-deploy/README.md). It is not installed or approved
+for production. Installation, digest approval, backup confirmation, and real host
+validation each remain human-controlled. After installation, the nonsecret persistent pin and
+canonical Compose context replace the legacy manual image-interpolation procedure below.
 
 ## Updates and rollback
 
-Publish a new immutable image, change `MUNDO3D_BACKEND_IMAGE` in `.env` to its digest and run
-`docker compose up -d`. Rolling back is the same command with the previous digest. Migrations
-run on start (`deploy:start`), so only roll back across migrations that stay compatible with
-the older code (expand/contract, see `docs/RUNBOOKS.md`).
+Before restricted-interface installation, publish a new immutable image, change
+`MUNDO3D_BACKEND_IMAGE` in `.env` to its digest and run `docker compose up -d`; rollback uses
+the previous digest. After installation, use the restricted deployment procedure and its
+persistent pin; do not use the legacy command or runtime-file pin. Recovery and rollback
+require separate human authorization. Migrations run on start (`deploy:start`), so only roll
+back across compatible migrations (expand/contract, see `docs/RUNBOOKS.md`).
 
 ## Demo sandbox rule
 
@@ -52,4 +67,6 @@ here. Use `DEMO_SANDBOX_RECOVER_ON_BOOT=true` only while this VPS is the single 
 
 `docker compose stop` sends SIGTERM to the image's supervisor (PID 1), which forwards it to the
 server for its graceful drain. `init: true` is deliberately not used: tini would deliver the
-signal to the supervisor during migrations and stop it mid-migration.
+signal to the supervisor during migrations and stop it mid-migration. After
+restricted-interface installation the behavior is the same, but run it through the
+[canonical Compose context](restricted-deploy/README.md#canonical-manual-compose-context-after-installation).
