@@ -23,6 +23,8 @@ import { SequelizeShoppingCartRepository } from '../infrastructure/repositories/
 import { SequelizeProductRepository } from '../infrastructure/repositories/SequelizeProductRepository';
 import { ManualPaymentGateway } from '../infrastructure/payments/ManualPaymentGateway';
 import { EmptyCartException } from '../domain/exceptions/EmptyCartException';
+import { GetCartByUserIdUseCase } from '../application/use-cases/GetCartByUserIdUseCase';
+import { SyncCartUseCase } from '../application/use-cases/SyncCartUseCase';
 import { PriceChangedException } from '../domain/exceptions/PriceChangedException';
 import { InsufficientStockException } from '../domain/exceptions/InsufficientStockException';
 import { DuplicateIdempotencyKeyException } from '../domain/exceptions/DuplicateIdempotencyKeyException';
@@ -181,9 +183,21 @@ describe('CreateOrderUseCase — real DB, real adapters', () => {
       expect(replay.totalAmount).toBe(dto.totalAmount);
     });
 
-    it('leaves an archived product in the cart and orders the rest', async () => {
+    it('keeps an archived product through a cart save and orders the rest', async () => {
       const [first, second] = fixture.productIds;
-      await new SequelizeProductRepository().archive(second);
+      const products = new SequelizeProductRepository();
+      const carts = new SequelizeShoppingCartRepository();
+      await products.archive(second);
+      await new SyncCartUseCase(carts, products).execute(fixture.userId, [
+        { productId: first, quantity: 2 },
+        { productId: second, quantity: 1 },
+      ]);
+      const cart = await new GetCartByUserIdUseCase(carts).execute(fixture.userId);
+      expect(cart.total).toBe(20);
+      expect(cart.items.map((item) => [item.idProduct, item.availability])).toEqual([
+        [first, 'available'],
+        [second, 'unavailable'],
+      ]);
 
       const dto = await buildUseCase().execute(fixture.userId, 'archived-key', [
         { productId: first, quantity: 2, unitPrice: 10 },
