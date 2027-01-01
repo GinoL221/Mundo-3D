@@ -36,6 +36,7 @@ const CUSTOM_COMMISSION_REQUEST_MIGRATION_NAME = '20260927000000-custom-commissi
 const DEMO_SANDBOX_SLOTS_MIGRATION_NAME = '20261026000000-demo-sandbox-slots.js';
 const CUSTOM_COMMISSION_USER_PHONE_MIGRATION_NAME =
   '20261127000000-custom-commission-requests-user-and-phone.js';
+const PRODUCT_ARCHIVE_MIGRATION_NAME = '20270101000000-product-archived-at.js';
 const EMAIL_CONFIRMATION_TOKEN_TABLE = 'EmailConfirmationToken';
 const CUSTOM_COMMISSION_REQUEST_TABLE = 'CustomCommissionRequest';
 const DEMO_SANDBOX_SLOT_TABLE = 'DemoSandboxSlot';
@@ -121,6 +122,7 @@ describe('migrate CLI — real scratch DB', () => {
       CUSTOM_COMMISSION_REQUEST_MIGRATION_NAME,
       DEMO_SANDBOX_SLOTS_MIGRATION_NAME,
       CUSTOM_COMMISSION_USER_PHONE_MIGRATION_NAME,
+      PRODUCT_ARCHIVE_MIGRATION_NAME,
     ]);
   });
 
@@ -226,8 +228,13 @@ describe('migrate CLI — real scratch DB', () => {
     expect(tables.filter((t) => t === 'Product')).toHaveLength(1);
   });
 
-  it('down seven times removes each migration in order and restores the baseline shape', async () => {
+  it('down eight times removes each migration in order and restores the baseline shape', async () => {
     // Umzug's `down` with no args reverts only the most recently applied migration.
+    expect(await run(['down'])).toBe(true);
+    expect(await db.sequelize.getQueryInterface().describeTable('Product')).not.toHaveProperty(
+      'archived_at',
+    );
+
     const commissionUserPhoneDown = await run(['down']);
     expect(commissionUserPhoneDown).toBe(true);
     let tables = await showTables();

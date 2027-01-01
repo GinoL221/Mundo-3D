@@ -163,7 +163,8 @@ const uploadImgProduct = createUpload('products');
  *       '403': { description: Authenticated but not ADMIN/STAFF. }
  *       '404': { description: Product not found. }
  *   delete:
- *     summary: Delete a product (ADMIN only)
+ *     summary: Archive a product (ADMIN only)
+ *     description: Takes the product off sale and keeps its data for carts and orders.
  *     tags: [Products]
  *     security: [{ cookieAuth: [], csrfHeader: [] }]
  *     parameters:
@@ -172,7 +173,7 @@ const uploadImgProduct = createUpload('products');
  *         required: true
  *         schema: { type: integer }
  *     responses:
- *       '204': { description: Deleted. }
+ *       '204': { description: Archived. }
  *       '400': { description: Non-numeric id. }
  *       '401': { description: Not authenticated. }
  *       '403': { description: Authenticated but not ADMIN. }

@@ -1,0 +1,38 @@
+# Product archive, cart availability and current price
+
+Backend first, frontend after: a merge to main publishes the frontend by itself, so the backend that supports it must already be deployed.
+Branches: `fix/api-input-hardening` (T0) → `feat/product-archive` (T1-T2) → `feat/cart-current-price` (T3-T4) → `feat/cart-availability-ui` (T5-T6).
+
+## Specs
+
+- **S1** "eliminar" pase a ser **archivar**: sale del catálogo, pero se conservan sus datos. Requires a migration. Archived products are absent from the list, latest, search and public detail (404), and cannot be edited, restocked by the workshop, or used in a new commission request.
+- **S2** Cancelling an order still restores the stock of an archived product, without unarchiving it.
+- **S3** An archived product stays in the carts that contain it, in `GET /cart` and after a `PUT /cart` that includes it. It can be removed. It cannot be newly added.
+- **S4** In the cart it goes "separado del resto y como transparente, abajo del nombre en vez del precio que diga que ya no esta disponible": a separate group, dimmed but legible, with "Ya no está disponible". It adds nothing to the total and does not block buying the rest.
+- **S5** "Si existe pero no tiene stock, dice «Sin stock» y vuelve solo cuando se repone." It is treated like S4 while stock is 0. Partial stock keeps the existing `INSUFFICIENT_STOCK` response.
+- **S6** "El carrito muestra y cobra siempre el precio vigente."
+- **S7** "Si cambió, avisa: «Antes $X, ahora $Y», tanto si subió como si bajó."
+- **S8** "Si cambia justo al comprar, no se crea la orden: se muestra el nuevo total y se pide confirmar." `409 { error, code: "PRICE_CHANGED" }`, never an automatic resubmission.
+- **S9** "Una vez creada la orden, su precio no cambia más", including idempotent replays.
+- **S10** All of it applies to the real API and to the demo.
+- **S11** The new backend keeps working with the published frontend: every new request and response field is optional or additive. An order without an expected price is charged at the current price.
+
+## Tasks
+
+- [x] **T0** | inline | `b3c43f19`, `2a105bcb` | Input hardening and ADMIN-only taxonomy writes
+- [x] **T1** (S1, S10) | inline | `archived_at` migration, model, boot check, demo slot allowlist
+- [x] **T2** (S1, S2) | inline | Repository, use cases and commissions honour the archive; delete archives
+- [ ] **T3** (S3, S5, S6, S11) | Cart GET/PUT: availability, stock and current-price total
+- [ ] **T4** (S4-S6, S8-S11) | Real and demo checkout: current price, `PRICE_CHANGED`, skip unavailable lines, OpenAPI
+- [ ] **T5** (S4, S5, S7) | Cart UI: unavailable group, price notice, mini cart, guest refresh, archive copy
+- [ ] **T6** (S8) | Checkout UI: reconfirmation in real and demo checkout
+
+## Log
+
+- **L1** User: "1. es responsabilidad de admin, creo que es lo correcto [...] 2. bien lo informamos, o mostramos el producto en el carrito pero separado del resto y como transparente, abajo del nombre ne vez del precio que diga que ya no esta disponilble, parecido a como lo resuelve mercado libre y siguiendo con la logica de negocio, como manejamos que un producto del carrito cambie de precio? 3. si"
+- **L2** User, approving archive and current price with confirmation: "1. si 2. deberiamos habernos manejado asi desde un principio 3. si"
+- **L3** Decision: archived products still block deleting their category or franchise, because the foreign key keeps them linked.
+- **L4** Not requested, not built: restoring an archived product.
+- **L5** Deploy order for T1: migrate the main database and every demo slot (`db:sandbox:bootstrap`, with the demo disabled) before starting the new backend. Its queries read `archived_at`.
+- **L6** `development` config ignores `DB_PORT`. Point `DB_HOST` at the disposable container's own IP; `127.0.0.1:3306` can be another project's database.
+- **L7** T1-T2 evidence: backend 2020 tests, 58 integration tests on a disposable MySQL 8.4, 21 demo isolation tests on MySQL 8.0. Until T4, a cart holding an archived product gets `INSUFFICIENT_STOCK` with `available: 0` at checkout.

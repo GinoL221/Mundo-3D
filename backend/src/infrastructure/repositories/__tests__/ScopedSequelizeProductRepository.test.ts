@@ -21,7 +21,6 @@ function persistence(label: string) {
     idCategory: 1,
     idFranchise: 1,
     stock: 5,
-    update: jest.fn().mockResolvedValue(undefined),
   };
   const database = {
     Product: {
@@ -30,7 +29,7 @@ function persistence(label: string) {
       findOne: jest.fn().mockResolvedValue(record),
       findAndCountAll: jest.fn().mockResolvedValue({ rows: [record], count: 1 }),
       create: jest.fn().mockResolvedValue(record),
-      destroy: jest.fn().mockResolvedValue(1),
+      update: jest.fn().mockResolvedValue([1]),
     },
     Category: { label },
     Franchise: { label },
@@ -68,8 +67,11 @@ test('uses only injected models for all public product operations, including ass
     expect((await repository.update(1, { nameProduct: 'updated' }))?.nameProduct).toBe(
       record.nameProduct,
     );
-    expect(record.update).toHaveBeenCalledWith({ nameProduct: 'updated' });
-    expect(await repository.delete(1)).toBe(true);
+    expect(database.Product.update).toHaveBeenCalledWith(
+      { nameProduct: 'updated' },
+      { where: { idProduct: 1, archivedAt: null } },
+    );
+    expect(await repository.archive(1)).toBe(true);
     expect((await repository.adjustStock(1, 2))?.nameProduct).toBe(record.nameProduct);
     expect(database.sequelize.query).toHaveBeenCalledTimes(1);
     for (const mock of [

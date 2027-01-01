@@ -18,6 +18,7 @@ import { resolveScopedTransaction } from '../persistence/scopedTransactionContex
 const PRODUCT_TABLE = '`Product`';
 const PRODUCT_ID_COLUMN = '`id_product`';
 const PRODUCT_STOCK_COLUMN = '`stock`';
+const PRODUCT_ARCHIVED_COLUMN = '`archived_at`';
 
 export type ProductPersistence = Pick<
   typeof import('../../database/models/db'),
@@ -54,11 +55,13 @@ export class ScopedSequelizeProductRepository implements ProductRepositoryPort {
         ? Number(instance.productionTime)
         : null,
       instance.stock !== null && instance.stock !== undefined ? Number(instance.stock) : null,
+      Boolean(instance.archivedAt),
     );
   }
 
   async findAll(): Promise<Product[]> {
     const instances = await this.db.Product.findAll({
+      where: { archivedAt: null },
       include: [
         {
           model: this.db.Category,
@@ -76,7 +79,8 @@ export class ScopedSequelizeProductRepository implements ProductRepositoryPort {
   }
 
   async findById(id: number): Promise<Product | null> {
-    return this.findByIdInternal(id);
+    const product = await this.findByIdInternal(id);
+    return product?.archived ? null : product;
   }
 
   // Private, transaction-aware follow-up read used by `adjustStock`. The
@@ -107,6 +111,7 @@ export class ScopedSequelizeProductRepository implements ProductRepositoryPort {
 
   async findLatest(): Promise<Product | null> {
     const instance = await this.db.Product.findOne({
+      where: { archivedAt: null },
       include: [
         {
           model: this.db.Category,
@@ -145,6 +150,7 @@ export class ScopedSequelizeProductRepository implements ProductRepositoryPort {
       | 'Finish'
       | 'ProductionTime'
       | 'Stock'
+      | 'archived'
     >,
   ): Promise<Product> {
     const instance = await this.db.Product.create({
@@ -195,7 +201,7 @@ export class ScopedSequelizeProductRepository implements ProductRepositoryPort {
   // exclusively mutated via `adjustStock` (PATCH .../stock).
   async update(id: number, product: Omit<Partial<Product>, 'stock'>): Promise<Product | null> {
     const instance = await this.db.Product.findByPk(id);
-    if (!instance) return null;
+    if (!instance || instance.archivedAt) return null;
 
     const updatedData: Partial<ProductInstance> = {};
     if (product.nameProduct !== undefined) updatedData.nameProduct = product.nameProduct;
@@ -212,16 +218,25 @@ export class ScopedSequelizeProductRepository implements ProductRepositoryPort {
     if (product.finish !== undefined) updatedData.finish = product.finish;
     if (product.productionTime !== undefined) updatedData.productionTime = product.productionTime;
 
-    await instance.update(updatedData);
+    // The product can be archived after the read above.
+    if (Object.keys(updatedData).length > 0) {
+      const [updated] = await this.db.Product.update(updatedData, {
+        where: { idProduct: id, archivedAt: null },
+      });
+      if (updated === 0) return null;
+    }
 
-    return this.findById(id);
+    return this.findByIdInternal(id);
   }
 
-  async delete(id: number): Promise<boolean> {
-    const deletedCount = await this.db.Product.destroy({
-      where: { idProduct: id },
-    });
-    return deletedCount > 0;
+  // Every other method treats an archived product as missing, except
+  // `restoreStock`.
+  async archive(id: number): Promise<boolean> {
+    const [archivedCount] = await this.db.Product.update(
+      { archivedAt: new Date() },
+      { where: { idProduct: id, archivedAt: null } },
+    );
+    return archivedCount > 0;
   }
 
   // Atomic, race-safe stock adjustment. Implemented as a single conditional
@@ -246,7 +261,8 @@ export class ScopedSequelizeProductRepository implements ProductRepositoryPort {
 
     const [, affectedRows] = await this.db.sequelize.query(
       `UPDATE ${PRODUCT_TABLE} SET ${PRODUCT_STOCK_COLUMN} = ${PRODUCT_STOCK_COLUMN} + :delta ` +
-        `WHERE ${PRODUCT_ID_COLUMN} = :id AND ${PRODUCT_STOCK_COLUMN} + :delta >= 0`,
+        `WHERE ${PRODUCT_ID_COLUMN} = :id AND ${PRODUCT_STOCK_COLUMN} + :delta >= 0 ` +
+        `AND ${PRODUCT_ARCHIVED_COLUMN} IS NULL`,
       {
         replacements: { id, delta },
         type: QueryTypes.UPDATE,
@@ -256,11 +272,19 @@ export class ScopedSequelizeProductRepository implements ProductRepositoryPort {
 
     if (affectedRows === 0) {
       const existing = await this.db.Product.findByPk(id, { transaction });
-      if (!existing) return null;
+      if (!existing || existing.archivedAt) return null;
       throw new ProductInsufficientStockException('Insufficient stock');
     }
 
     return this.findByIdInternal(id, transaction);
+  }
+
+  async restoreStock(id: number, quantity: number, tx: TransactionContext): Promise<void> {
+    await this.db.Product.increment('stock', {
+      by: quantity,
+      where: { idProduct: id },
+      transaction: resolveScopedTransaction(tx, this.db.sequelize),
+    });
   }
 
   // product-catalog-search: public paginated search/filter, additive and
@@ -277,7 +301,10 @@ export class ScopedSequelizeProductRepository implements ProductRepositoryPort {
     offset,
   }: ProductSearchOptions): Promise<PagedProducts> {
     const { rows, count } = await this.db.Product.findAndCountAll({
-      where: buildProductSearchWhere({ search, idCategory, idFranchise }),
+      where: {
+        ...buildProductSearchWhere({ search, idCategory, idFranchise }),
+        archivedAt: null,
+      },
       include: [
         { model: this.db.Category, as: 'Category', attributes: ['idCategory', 'nameCategory'] },
         { model: this.db.Franchise, as: 'Franchise', attributes: ['idFranchise', 'nameFranchise'] },

@@ -51,8 +51,9 @@ describe('CancelOrderUseCase', () => {
       create: jest.fn(),
       update: jest.fn(),
       searchPaged: jest.fn(),
-      delete: jest.fn(),
+      archive: jest.fn(),
       adjustStock: jest.fn(),
+      restoreStock: jest.fn(),
     };
     useCase = new CancelOrderUseCase(uow, orderRepo, productRepo);
   });
@@ -76,7 +77,7 @@ describe('CancelOrderUseCase', () => {
     await expect(useCase.execute(41, 7, false)).rejects.toThrow(PaymentInProgressException);
     expect(assertCancellable).toHaveBeenCalledWith(41, {});
     expect(orderRepo.transitionStatus).not.toHaveBeenCalled();
-    expect(productRepo.adjustStock).not.toHaveBeenCalled();
+    expect(productRepo.restoreStock).not.toHaveBeenCalled();
   });
 
   it('cancels an AWAITING_PAYMENT order and restores exactly the decremented stock per line item', async () => {
@@ -95,9 +96,9 @@ describe('CancelOrderUseCase', () => {
       OrderStatus.CANCELLED,
       {},
     );
-    expect(productRepo.adjustStock).toHaveBeenCalledTimes(2);
-    expect(productRepo.adjustStock).toHaveBeenCalledWith(10, 3, {});
-    expect(productRepo.adjustStock).toHaveBeenCalledWith(20, 1, {});
+    expect(productRepo.restoreStock).toHaveBeenCalledTimes(2);
+    expect(productRepo.restoreStock).toHaveBeenCalledWith(10, 3, {});
+    expect(productRepo.restoreStock).toHaveBeenCalledWith(20, 1, {});
     expect(dto.status).toBe(OrderStatus.CANCELLED);
   });
 
@@ -111,8 +112,8 @@ describe('CancelOrderUseCase', () => {
 
     await useCase.execute(41, 7, false);
 
-    expect(productRepo.adjustStock).toHaveBeenCalledTimes(1);
-    expect(productRepo.adjustStock).toHaveBeenCalledWith(20, 1, {});
+    expect(productRepo.restoreStock).toHaveBeenCalledTimes(1);
+    expect(productRepo.restoreStock).toHaveBeenCalledWith(20, 1, {});
   });
 
   it('is a no-op restoring no stock when the order is already CANCELLED (second cancel)', async () => {
@@ -122,7 +123,7 @@ describe('CancelOrderUseCase', () => {
 
     await expect(useCase.execute(41, 7, false)).rejects.toThrow(IllegalOrderTransitionException);
 
-    expect(productRepo.adjustStock).not.toHaveBeenCalled();
+    expect(productRepo.restoreStock).not.toHaveBeenCalled();
   });
 
   it('rejects cancelling a nonexistent order id without touching stock', async () => {
@@ -131,6 +132,6 @@ describe('CancelOrderUseCase', () => {
 
     await expect(useCase.execute(999, 7, true)).rejects.toThrow(IllegalOrderTransitionException);
 
-    expect(productRepo.adjustStock).not.toHaveBeenCalled();
+    expect(productRepo.restoreStock).not.toHaveBeenCalled();
   });
 });

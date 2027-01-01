@@ -32,6 +32,13 @@ function matchesCart(confirmed: ConfirmedCartItem[], cartRows: ShoppingCart[]): 
   );
 }
 
+const unavailable = (row: ShoppingCart): StockShortage => ({
+  idProduct: row.idProduct,
+  productName: row.product?.nameProduct ?? `Product #${row.idProduct}`,
+  requested: row.quantity,
+  available: 0,
+});
+
 // Checkout transaction flow (see design.md's Data Flow section):
 //   1. Idempotency short-circuit outside any transaction.
 //   2. One DB transaction: lock the active cart, decrement stock (collecting
@@ -108,7 +115,8 @@ export class CreateOrderUseCase {
     const shortages: StockShortage[] = [];
     for (const row of cartRows) {
       try {
-        await this.productRepo.adjustStock(row.idProduct, -row.quantity, tx);
+        const adjusted = await this.productRepo.adjustStock(row.idProduct, -row.quantity, tx);
+        if (!adjusted) shortages.push(unavailable(row));
       } catch (error) {
         const isStockError =
           error instanceof ProductInsufficientStockException ||
@@ -118,9 +126,7 @@ export class CreateOrderUseCase {
         }
         const current = await this.productRepo.findById(row.idProduct);
         shortages.push({
-          idProduct: row.idProduct,
-          productName: row.product?.nameProduct ?? `Product #${row.idProduct}`,
-          requested: row.quantity,
+          ...unavailable(row),
           available: current?.stock ?? 0,
         });
       }

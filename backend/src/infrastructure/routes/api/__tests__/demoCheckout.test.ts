@@ -130,9 +130,12 @@ function makeWorld() {
     },
   };
   const productRepo = {
-    adjustStock: jest.fn(async (_id: number, delta: number) => {
+    adjustStock: jest.fn(async (id: number, delta: number) => {
       state.stock += delta;
-      return null;
+      return { idProduct: id };
+    }),
+    restoreStock: jest.fn(async (_id: number, quantity: number) => {
+      state.stock += quantity;
     }),
     findById: async () => null,
   };
@@ -443,7 +446,7 @@ describe('/api/demo checkout', () => {
       world.productRepo as never,
     );
     expect((await cancel.execute(2, 1, false)).totalAmount).toBe(6000);
-    expect(world.productRepo.adjustStock).toHaveBeenLastCalledWith(1, 1, {});
+    expect(world.productRepo.restoreStock).toHaveBeenLastCalledWith(1, 1, {});
     expect(world.state.stock).toBe(8);
   });
 
@@ -571,7 +574,8 @@ describe('/api/demo checkout', () => {
     expect((await get('', creds(3, Role.STAFF))).body[0].totalAmount).toBe(total);
     const cancelled = await post('/1/cancel', {}, undefined, admin);
     expect([cancelled.status, cancelled.body.totalAmount]).toEqual([200, total]);
-    expect(world.productRepo.adjustStock.mock.calls.map(([id]) => id)).toEqual([1, 1]);
+    expect(world.productRepo.adjustStock.mock.calls.map(([id]) => id)).toEqual([1]);
+    expect(world.productRepo.restoreStock.mock.calls.map(([id]) => id)).toEqual([1]);
     expect(world.state.stock).toBe(10);
   });
 

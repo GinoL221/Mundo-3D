@@ -42,13 +42,18 @@ export interface ProductRepositoryPort {
       | 'Finish'
       | 'ProductionTime'
       | 'Stock'
+      | 'archived'
     >,
   ): Promise<Product>;
   // `stock` is intentionally excluded — PUT /api/products/:id MUST NOT modify stock
   // (product-inventory spec, "Product Update"). Stock is mutated exclusively via
   // `adjustStock` below.
   update(id: number, product: Omit<Partial<Product>, 'stock'>): Promise<Product | null>;
-  delete(id: number): Promise<boolean>;
+  // Takes the product off sale and keeps its data. False if it is missing or
+  // already archived.
+  archive(id: number): Promise<boolean>;
   adjustStock(id: number, delta: number, tx?: TransactionContext): Promise<Product | null>;
+  // Returns cancelled units to a product, archived or not.
+  restoreStock(id: number, quantity: number, tx: TransactionContext): Promise<void>;
   searchPaged(options: ProductSearchOptions): Promise<PagedProducts>;
 }

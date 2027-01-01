@@ -1,4 +1,4 @@
-import { ForeignKeyConstraintError, Op } from 'sequelize';
+import { ForeignKeyConstraintError, Op, Transaction } from 'sequelize';
 import { SelectedProductNotFoundException } from '../../domain/exceptions/SelectedProductNotFoundException';
 import { CustomCommissionRequest } from '../../domain/entities/CustomCommissionRequest';
 import { CustomCommissionRequestRepositoryPort } from '../../domain/ports/CustomCommissionRequestRepositoryPort';
@@ -9,6 +9,8 @@ import type {
 
 export interface CustomCommissionRequestPersistence {
   CustomCommissionRequest: typeof import('../../database/models/db').CustomCommissionRequest;
+  Product: typeof import('../../database/models/db').Product;
+  sequelize: Pick<typeof import('../../database/models/db').sequelize, 'transaction'>;
 }
 
 export class ScopedSequelizeCustomCommissionRequestRepository implements CustomCommissionRequestRepositoryPort {
@@ -32,7 +34,7 @@ export class ScopedSequelizeCustomCommissionRequestRepository implements CustomC
     request: Omit<CustomCommissionRequest, 'idCustomCommissionRequest'>,
   ): Promise<CustomCommissionRequest> {
     try {
-      const instance = await this.db.CustomCommissionRequest.create({
+      const values = {
         name: request.name,
         email: request.email,
         phone: request.phone,
@@ -41,7 +43,24 @@ export class ScopedSequelizeCustomCommissionRequestRepository implements CustomC
         idUser: request.idUser,
         createdAt: request.createdAt,
         expiresAt: request.expiresAt,
-      } as Partial<CustomCommissionRequestAttributes>);
+      } as Partial<CustomCommissionRequestAttributes>;
+      const { idProduct } = request;
+      if (idProduct == null) {
+        return this.toEntity(await this.db.CustomCommissionRequest.create(values));
+      }
+
+      // The lock makes a concurrent archive wait for this insert, or this
+      // request see the archive, so neither can slip between check and insert.
+      const instance = await this.db.sequelize.transaction(async (transaction) => {
+        const product = await this.db.Product.findOne({
+          attributes: ['idProduct'],
+          where: { idProduct, archivedAt: null },
+          lock: Transaction.LOCK.SHARE,
+          transaction,
+        });
+        if (!product) throw new SelectedProductNotFoundException();
+        return this.db.CustomCommissionRequest.create(values, { transaction });
+      });
       return this.toEntity(instance);
     } catch (error) {
       if (request.idProduct != null && error instanceof ForeignKeyConstraintError) {

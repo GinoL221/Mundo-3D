@@ -52,6 +52,7 @@ const SLOT_MIGRATIONS: readonly Mig[] = [
   require('../../../database/migrations/20260902000000-email-confirmation'),
   require('../../../database/migrations/20260927000000-custom-commission-requests'),
   require('../../../database/migrations/20261127000000-custom-commission-requests-user-and-phone'),
+  require('../../../database/migrations/20270101000000-product-archived-at'),
   require('../../../database/slot-migrations/20261102000000-demo-sandbox-fence'),
   require('../../../database/slot-migrations/20261103000000-demo-sandbox-reset-receipt'),
   require('../../../database/slot-migrations/20261226000000-demo-checkout-payment'),
@@ -619,10 +620,12 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
       COUNTS.franchises + 1,
       COUNTS.franchises,
     ]);
+    // Deleting archives the product: it stays in slot A, off sale.
     expect([await countRows(connA, 'Product'), await countRows(connB, 'Product')]).toEqual([
-      COUNTS.products,
+      COUNTS.products + 1,
       COUNTS.products,
     ]);
+    expect(await countRows(connA, 'Product', 'archived_at IS NULL')).toBe(COUNTS.products);
   }, 30_000);
 
   it('4. revokes tokens on DELETE /session, fences reset to available gen 1, and keeps slot B alive', async () => {

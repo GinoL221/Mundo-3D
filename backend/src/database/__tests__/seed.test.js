@@ -172,4 +172,28 @@ describe('syncCatalogData', () => {
       { transaction: { id: 'tx-1' } },
     );
   });
+
+  it('leaves archived products untouched and does not recreate them', async () => {
+    const update = jest.fn();
+    const db = {
+      Category: {
+        findAll: jest.fn().mockResolvedValue([]),
+        create: jest.fn(async (payload) => payload),
+      },
+      Franchise: {
+        findAll: jest.fn().mockResolvedValue([]),
+        create: jest.fn(async (payload) => payload),
+      },
+      Product: {
+        findOne: jest.fn().mockResolvedValue({ stock: 0, archivedAt: new Date(), update }),
+        create: jest.fn(),
+      },
+    };
+
+    const summary = await syncCatalogData(db);
+
+    expect(update).not.toHaveBeenCalled();
+    expect(db.Product.create).not.toHaveBeenCalled();
+    expect(summary).toMatchObject({ productsCreated: 0, productsUpdated: 0 });
+  });
 });

@@ -12,27 +12,27 @@ describe('DeleteProductUseCase', () => {
       findLatest: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
-      delete: jest.fn(),
+      archive: jest.fn(),
     } as unknown as jest.Mocked<ProductRepositoryPort>;
 
     useCase = new DeleteProductUseCase(mockProductRepo);
   });
 
-  it('should call delete on repository and return true if successful', async () => {
-    mockProductRepo.delete.mockResolvedValue(true);
+  it('should archive the product and return true if successful', async () => {
+    mockProductRepo.archive.mockResolvedValue(true);
 
     const result = await useCase.execute(5);
 
     expect(result).toBe(true);
-    expect(mockProductRepo.delete).toHaveBeenCalledWith(5);
+    expect(mockProductRepo.archive).toHaveBeenCalledWith(5);
   });
 
-  it('should call delete on repository and return false if unsuccessful', async () => {
-    mockProductRepo.delete.mockResolvedValue(false);
+  it('should archive the product and return false if unsuccessful', async () => {
+    mockProductRepo.archive.mockResolvedValue(false);
 
     const result = await useCase.execute(999);
 
     expect(result).toBe(false);
-    expect(mockProductRepo.delete).toHaveBeenCalledWith(999);
+    expect(mockProductRepo.archive).toHaveBeenCalledWith(999);
   });
 });

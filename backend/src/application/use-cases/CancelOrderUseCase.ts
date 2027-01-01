@@ -44,7 +44,7 @@ export class CancelOrderUseCase {
 
       for (const item of existing.items) {
         if (item.idProduct !== null) {
-          await this.productRepo.adjustStock(item.idProduct, item.quantity, tx);
+          await this.productRepo.restoreStock(item.idProduct, item.quantity, tx);
         }
       }
 
