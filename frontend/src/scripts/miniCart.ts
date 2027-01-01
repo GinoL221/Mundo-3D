@@ -1,5 +1,6 @@
 import { cartItems, CartService, type CartItem } from '../domains/cart/services/CartService';
-import { isCartCurrent } from '../domains/cart/services/cartState';
+import { getUnavailableLabel } from '../domains/cart/services/cartDisplay';
+import { isCartCurrent, purchasableItems } from '../domains/cart/services/cartState';
 import { isPlaceholderImage } from '../domains/products/adapters/product.adapter';
 import { resolveImageUrl } from '../lib/imageUrl';
 
@@ -114,7 +115,10 @@ function createItemRow(document: Document, item: CartItem): HTMLLIElement {
   const meta = document.createElement('p');
   meta.className = 'mini-cart__meta';
   const subtotal = item.unitPrice * item.quantity;
-  meta.textContent = `${item.quantity} × ${formatPrice(item.unitPrice)} · ${formatPrice(subtotal)}`;
+  const unavailable = getUnavailableLabel(item);
+  if (unavailable) li.classList.add('mini-cart__item--unavailable');
+  meta.textContent =
+    unavailable ?? `${item.quantity} × ${formatPrice(item.unitPrice)} · ${formatPrice(subtotal)}`;
 
   info.appendChild(nameLink);
   info.appendChild(meta);
@@ -185,7 +189,10 @@ export function initializeMiniCart(document: Document): Cleanup {
     }
 
     if (totalEl) {
-      const computedTotal = items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+      const computedTotal = purchasableItems(items).reduce(
+        (sum, item) => sum + item.unitPrice * item.quantity,
+        0,
+      );
       totalEl.textContent = formatPrice(computedTotal);
     }
 

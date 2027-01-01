@@ -5,6 +5,7 @@ import {
   hydrateFromServer,
   mapServerCart,
   mergeCartItems,
+  refreshGuestCart,
   type HydrationResult,
   type ServerCartItemDTO,
 } from './cartHydration';
@@ -299,6 +300,71 @@ describe('hydrateFromServer', () => {
     await vi.advanceTimersByTimeAsync(0);
     return promise;
   }
+
+  describe('availability', () => {
+    it('maps what the server reports and ignores price changes of lines off sale', () => {
+      const dto = (idProduct: number, availability?: ServerCartItemDTO['availability']) => ({
+        idProduct,
+        quantity: 1,
+        unitPrice: 100,
+        ...(availability && { availability }),
+        product: { idProduct, nameProduct: 'A', price: 120, image: null },
+      });
+      const server = mapServerCart([dto(1, 'available'), dto(2, 'unavailable'), dto(3)]);
+
+      expect(server.map((item) => item.availability)).toEqual([
+        'available',
+        'unavailable',
+        undefined,
+      ]);
+      const local = server.map((item) => ({ ...item, unitPrice: 100 }));
+      expect(detectPriceDrift(local, server)).toHaveLength(2);
+    });
+  });
+
+  describe('refreshGuestCart', () => {
+    const row = (productId: number): CartItem => ({
+      productId,
+      name: `P${productId}`,
+      image: '',
+      unitPrice: 100,
+      quantity: 2,
+    });
+
+    it('updates prices and availability from the catalogue', async () => {
+      cartItems.set([row(1), row(2), row(3)]);
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            products: [
+              { idProduct: 1, nameProduct: 'P1', price: 90, stock: 4 },
+              { idProduct: 2, nameProduct: 'P2', price: 100, stock: 0 },
+            ],
+          }),
+      });
+
+      expect(await refreshGuestCart()).toEqual([{ name: 'P1', oldPrice: 100, newPrice: 90 }]);
+      expect(cartItems.get()).toMatchObject([
+        { productId: 1, unitPrice: 90, quantity: 2, availability: 'available' },
+        { productId: 2, availability: 'out_of_stock' },
+        { productId: 3, unitPrice: 100, availability: 'unavailable' },
+      ]);
+    });
+
+    it.each([
+      ['network failure', () => Promise.reject(new Error('down'))],
+      ['server error', () => Promise.resolve({ ok: false })],
+      ['malformed body', () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })],
+    ])('leaves the cart untouched on %s', async (_case, respond) => {
+      const rows = [row(1)];
+      cartItems.set(rows);
+      fetchMock.mockImplementationOnce(respond);
+
+      expect(await refreshGuestCart()).toEqual([]);
+      expect(cartItems.get()).toBe(rows);
+    });
+  });
 
   describe('guest and failure paths', () => {
     it('resolves {ok:false, reason:"guest"} and never calls fetch when there is no session', async () => {

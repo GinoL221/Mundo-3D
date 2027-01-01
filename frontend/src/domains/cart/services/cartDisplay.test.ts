@@ -5,6 +5,7 @@ import {
   formatSyncErrorMessage,
   getCheckoutButtonLabel,
   getHydrationErrorMessage,
+  getUnavailableLabel,
 } from './cartDisplay';
 
 describe('cartDisplay helpers', () => {
@@ -17,6 +18,13 @@ describe('cartDisplay helpers', () => {
       expect(countCartPieces([{ quantity: 2 }, { quantity: 1 }])).toBe(3);
       expect(countCartPieces([{ quantity: 1 }])).toBe(1);
     });
+  });
+
+  it('labels only the lines that cannot be bought', () => {
+    expect(getUnavailableLabel({})).toBeNull();
+    expect(getUnavailableLabel({ availability: 'available' })).toBeNull();
+    expect(getUnavailableLabel({ availability: 'out_of_stock' })).toBe('Sin stock');
+    expect(getUnavailableLabel({ availability: 'unavailable' })).toBe('Ya no está disponible');
   });
 
   describe('formatCartPieceCount', () => {

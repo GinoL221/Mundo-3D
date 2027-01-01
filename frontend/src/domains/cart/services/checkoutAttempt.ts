@@ -1,4 +1,4 @@
-import { cartItems, getCartStorageKey, DEMO_CART_STORAGE_KEY } from './cartState';
+import { DEMO_CART_STORAGE_KEY, getCartStorageKey, purchasableItems } from './cartState';
 
 // The client-supplied dedup token of the checkout whose outcome is still
 // unknown (order-checkout spec, "Idempotency Key on Checkout"). It lives in
@@ -19,7 +19,7 @@ let unverifiableDemoAttempt = false;
 let memoryAttempt: CheckoutAttempt | null = null;
 
 function describeCart(): string {
-  const lines = cartItems.get().map((item) => [item.productId, item.quantity]);
+  const lines = purchasableItems().map((item) => [item.productId, item.quantity]);
   lines.sort((a, b) => a[0] - b[0]);
   return JSON.stringify([getCartStorageKey(), lines]);
 }

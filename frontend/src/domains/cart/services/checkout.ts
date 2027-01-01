@@ -1,7 +1,8 @@
 import { API_URL, authFetch, getSessionUser } from '../../../config';
-import { cartItems, persistCart } from './cartState';
+import { clearPurchasedItems, purchasableItems } from './cartState';
 import { hydrateFromServer } from './cartHydration';
 import { confirmCartSync, discardPendingSync } from './cartSync';
+import { acceptPriceChanges, type PriceChange } from './priceChange';
 import {
   clearCheckoutAttempt,
   getUnresolvedCheckoutKey,
@@ -12,6 +13,7 @@ export type CheckoutErrorCode =
   | 'UNAUTHENTICATED'
   | 'EMPTY_CART'
   | 'CART_CHANGED'
+  | 'PRICE_CHANGED'
   | 'INSUFFICIENT_STOCK'
   | 'CART_SYNC'
   | 'NETWORK'
@@ -26,12 +28,19 @@ export interface StockShortage {
 
 export type CheckoutResult =
   | { ok: true; idOrder: number; totalAmount: number }
-  | { ok: false; code: CheckoutErrorCode; message: string; shortages?: StockShortage[] };
+  | {
+      ok: false;
+      code: CheckoutErrorCode;
+      message: string;
+      shortages?: StockShortage[];
+      lines?: string[];
+    };
 
 interface OrderApiErrorBody {
   error?: string;
   code?: string;
   shortages?: StockShortage[];
+  priceChanges?: PriceChange[];
 }
 
 interface OrderApiSuccessBody {
@@ -114,7 +123,11 @@ export async function checkout(): Promise<CheckoutResult> {
         'Idempotency-Key': idempotencyKey,
       },
       body: JSON.stringify({
-        items: cartItems.get().map(({ productId, quantity }) => ({ productId, quantity })),
+        items: purchasableItems().map(({ productId, quantity, unitPrice }) => ({
+          productId,
+          quantity,
+          unitPrice,
+        })),
       }),
     });
   } catch {
@@ -130,10 +143,9 @@ export async function checkout(): Promise<CheckoutResult> {
     }
     clearCheckoutAttempt();
     // Clear locally WITHOUT scheduling a background sync: the server already
-    // flipped the cart rows to ORDERED, so a redundant PUT /api/cart [] would
+    // flipped the bought rows to ORDERED, so a redundant PUT /api/cart [] would
     // race the transaction that just committed.
-    cartItems.set([]);
-    persistCart([]);
+    clearPurchasedItems();
     discardPendingSync();
     return { ok: true, idOrder: body.idOrder, totalAmount: body.totalAmount };
   }
@@ -163,6 +175,11 @@ export async function checkout(): Promise<CheckoutResult> {
         ? 'Tu carrito había cambiado, así que no creamos el pedido. Ya lo actualizamos: revisalo y volvé a confirmar.'
         : 'Tu carrito había cambiado, así que no creamos el pedido. Recargá la página para ver la versión actual.',
     };
+  }
+
+  if (body.code === 'PRICE_CHANGED' && body.priceChanges?.length) {
+    const lines = acceptPriceChanges(body.priceChanges);
+    return { ok: false, code: 'PRICE_CHANGED', message: lines.join(' '), lines };
   }
 
   return {

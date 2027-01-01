@@ -24,8 +24,8 @@ Branches: `fix/api-input-hardening` (T0) → `feat/product-archive` (T1-T2) → 
 - [x] **T2** (S1, S2) | inline | Repository, use cases and commissions honour the archive; delete archives
 - [x] **T3** (S3, S5, S6, S11) | inline | Cart GET/PUT: availability, stock and current-price total
 - [x] **T4** (S4-S6, S8-S11) | inline | Real and demo checkout: current price, `PRICE_CHANGED`, skip unavailable lines, OpenAPI
-- [ ] **T5** (S4, S5, S7) | Cart UI: unavailable group, price notice, mini cart, guest refresh, archive copy
-- [ ] **T6** (S8) | Checkout UI: reconfirmation in real and demo checkout
+- [x] **T5** (S4, S5, S7) | inline | Cart UI: unavailable group, price notice, mini cart, guest refresh, archive copy
+- [x] **T6** (S8) | inline | Checkout UI: reconfirmation in real and demo checkout
 
 ## Log
 
@@ -40,3 +40,6 @@ Branches: `fix/api-input-hardening` (T0) → `feat/product-archive` (T1-T2) → 
 - **L9** Checkout contract: the order contains the confirmed lines. Lines that are not available may be left out and stay in the cart; a confirmed line that is no longer available gives `INSUFFICIENT_STOCK` with `available: 0`, which the published frontend already shows. Without `items`, the whole cart is ordered, as before.
 - **L10** T3-T4 evidence: backend 2033 tests, 59 integration tests on a disposable MySQL 8.4, 21 demo tests on MySQL 8.0.
 - **L11** Deploy T1-T4 together. A rollback after archiving would put archived products back on sale.
+- **L12** The independent verification of T3-T4 did not run: the verifier's provider reached its usage limit. Native review approved them. It is pending a user request.
+- **L13** Guests have no server cart: `/cart` checks their rows against `GET /api/products`. An archived row a guest had is dropped from the server cart after login, because S3 does not let archived products be added.
+- **L14** T5-T6 evidence: frontend 861 unit tests; 74 browser tests with a mocked API (`cart-availability`, `cart-notice`, `demo-checkout*`, `header-mobile`); screenshots at 375 and 1280 px, light and dark. The full e2e suite against a real backend was not run.

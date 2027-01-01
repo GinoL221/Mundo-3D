@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkout } from './checkout';
-import { cartItems, type CartItem } from './cartState';
+import { cartItems, cartTotal, type CartItem } from './cartState';
 import { discardPendingSync, flushCartSync, hasPendingSync, resetCartSync } from './cartSync';
 import { clearCheckoutAttempt } from './checkoutAttempt';
 import { CartService } from './CartService';
@@ -382,11 +382,53 @@ describe('checkout', () => {
       const result = await checkout();
 
       expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
-        items: [{ productId: 1, quantity: 1 }],
+        items: [{ productId: 1, quantity: 1, unitPrice: 100 }],
       });
       expect(result).toEqual({ ok: false, code: 'CART_CHANGED', message: expect.any(String) });
       expect(cartItems.get()).toMatchObject([{ productId: 2, quantity: 3 }]);
       expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows the current price on PRICE_CHANGED without ordering or retrying', async () => {
+      stubCookie(LOGGED_IN_COOKIE);
+      seedCart([{ productId: 1, name: 'X', image: 'a.jpg', unitPrice: 100, quantity: 2 }]);
+      const priceChanges = [
+        { idProduct: 1, productName: 'X', previousPrice: 100, currentPrice: 80 },
+      ];
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse(409, { error: 'x', code: 'PRICE_CHANGED', priceChanges }),
+      );
+
+      const result = await checkout();
+
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'PRICE_CHANGED',
+        lines: [
+          expect.stringContaining('no creamos el pedido'),
+          expect.stringMatching(/"X": antes .*100.*, ahora .*80/),
+          expect.stringContaining('volvé a confirmar'),
+        ],
+      });
+      expect(cartTotal.get()).toBe(160);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('buys only what is available and keeps the rest in the cart', async () => {
+      stubCookie(LOGGED_IN_COOKIE);
+      const base = { name: 'X', image: '', unitPrice: 100, quantity: 1 };
+      const soldOut: CartItem = { ...base, productId: 2, availability: 'out_of_stock' };
+      const archived: CartItem = { ...base, productId: 3, availability: 'unavailable' };
+      seedCart([{ ...base, productId: 1, availability: 'available' }, soldOut, archived]);
+      expect(cartTotal.get()).toBe(100);
+      fetchMock.mockResolvedValueOnce(jsonResponse(201, SAMPLE_ORDER_DTO));
+
+      expect((await checkout()).ok).toBe(true);
+
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+        items: [{ productId: 1, quantity: 1, unitPrice: 100 }],
+      });
+      expect(cartItems.get()).toEqual([soldOut, archived]);
     });
 
     it('never overwrites the server cart after hydration failed to read it', async () => {

@@ -29,7 +29,15 @@ function jsonResponse(status: number, body: unknown) {
 }
 
 const CART: CartItem[] = [{ productId: 1, name: 'X', image: 'a.jpg', unitPrice: 100, quantity: 2 }];
-const ITEMS = [{ productId: 1, quantity: 2 }];
+const ITEMS = [{ productId: 1, quantity: 2, unitPrice: 100 }];
+const SOLD_OUT: CartItem = {
+  productId: 9,
+  name: 'Agotada',
+  image: '',
+  unitPrice: 50,
+  quantity: 1,
+  availability: 'out_of_stock',
+};
 const CHOICES: DemoCheckoutChoices = {
   delivery: 'shipping',
   address: 'norte',
@@ -237,6 +245,36 @@ describe('demoCheckout', () => {
     expect(hydrate).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(getUnresolvedDemoChoices()).toBeNull();
+  });
+
+  it('shows the current price on PRICE_CHANGED and waits for a new confirmation', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(409, {
+        code: 'PRICE_CHANGED',
+        priceChanges: [{ idProduct: 1, productName: 'X', previousPrice: 100, currentPrice: 130 }],
+      }),
+    );
+
+    const result = await demoCheckout(CHOICES);
+
+    expect(result).toMatchObject({
+      ok: false,
+      unresolved: false,
+      message: expect.stringMatching(/"X": antes .*100.*, ahora .*130/),
+    });
+    expect(cartItems.get()[0].unitPrice).toBe(130);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(getUnresolvedDemoChoices()).toBeNull();
+  });
+
+  it('buys only what is available and keeps the rest in the cart', async () => {
+    cartItems.set([...CART, SOLD_OUT]);
+    fetchMock.mockResolvedValueOnce(jsonResponse(201, ORDER));
+
+    expect((await demoCheckout(CHOICES)).ok).toBe(true);
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).items).toEqual(ITEMS);
+    expect(cartItems.get()).toEqual([SOLD_OUT]);
   });
 
   it('registers a QR order without outcome or redirect, replaying and clearing once', async () => {

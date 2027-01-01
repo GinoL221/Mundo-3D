@@ -75,7 +75,7 @@ test('shows shipping before paying and never follows an untrusted payment link o
     delivery: 'shipping',
     address: 'norte',
     method: 'mercadopago',
-    items: [{ productId: product.idProduct, quantity: 1 }],
+    items: [{ productId: product.idProduct, quantity: 1, unitPrice: product.price }],
   });
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(
     false,

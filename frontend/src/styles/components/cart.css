@@ -68,6 +68,7 @@
 }
 
 .cart__container,
+.cart__lists,
 .cart__items,
 .cart__summary-details,
 .cart__summary-actions {
@@ -245,6 +246,53 @@
   outline-offset: 2px;
 }
 
+/* ── Lines that cannot be bought now ────────────────────────── */
+.cart__lists {
+  gap: var(--space-xl);
+}
+
+.cart__unavailable-title,
+.cart__unavailable-note {
+  margin: 0;
+}
+
+.cart__unavailable-title {
+  font-family: var(--font-heading);
+  font-size: 1.125rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.cart__unavailable-note {
+  margin-block: 2px 12px;
+  color: var(--sys-text-muted);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.cart__item--unavailable {
+  grid-template-columns: 72px minmax(0, 1fr) 44px;
+  grid-template-areas: 'media heading remove';
+}
+
+/* Dims the photo and softens the text: fading the whole row would drop the
+   text below readable contrast. */
+.cart__item--unavailable .cart__item-image {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.cart__item--unavailable .cart__item-name,
+.cart__item--unavailable .cart__item-link {
+  color: var(--sys-text-muted);
+}
+
+.cart__item--unavailable .cart__item-unit {
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
 /* ── Sticky Workshop Summary Card ───────────────────────────── */
 .cart__summary {
   display: grid;
@@ -353,6 +401,11 @@
     padding: 18px 20px;
   }
 
+  .cart__item--unavailable {
+    grid-template-columns: 80px minmax(0, 1fr) 44px;
+    grid-template-areas: 'media heading remove';
+  }
+
   .cart__item-media {
     width: 80px;
     height: 80px;
@@ -377,7 +430,7 @@
     gap: 28px;
   }
 
-  .cart__container:has(> .cart__summary[hidden]) > .cart__items {
+  .cart__container:has(> .cart__summary[hidden]) > .cart__lists {
     grid-column: 1 / -1;
   }
 

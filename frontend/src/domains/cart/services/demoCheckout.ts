@@ -8,7 +8,8 @@ import {
   hasLiveDemoLease,
   safeMercadoPagoUrl,
 } from '../../../config';
-import { cartItems, demoCartEdit, persistCart } from './cartState';
+import { clearPurchasedItems, demoCartEdit, purchasableItems } from './cartState';
+import { acceptPriceChanges, type PriceChange } from './priceChange';
 import { hydrateFromServer } from './cartHydration';
 import { confirmCartSync, discardPendingSync } from './cartSync';
 import {
@@ -60,7 +61,7 @@ const DEMO_ENDED = 'Tu sesión demo venció. Iniciá una nueva demo para finaliz
 const CHECK_ORDERS =
   'No pudimos confirmar si el pedido se registró y el carrito quedó vacío. Revisá Mis pedidos antes de volver a comprar.';
 
-type CartLines = { productId: number; quantity: number }[];
+type CartLines = { productId: number; quantity: number; unitPrice?: number }[];
 
 // The unresolved request: a retry must repeat its choices and lines exactly.
 interface StoredRequest {
@@ -184,7 +185,11 @@ function rememberRequest(request: StoredRequest, lease: DemoLease): void {
 }
 
 function cartLines(): CartLines {
-  return cartItems.get().map(({ productId, quantity }) => ({ productId, quantity }));
+  return purchasableItems().map(({ productId, quantity, unitPrice }) => ({
+    productId,
+    quantity,
+    unitPrice,
+  }));
 }
 
 function sameLines(a: CartLines, b: CartLines): boolean {
@@ -238,7 +243,7 @@ async function rejection(res: Response): Promise<DemoCheckoutResult> {
     return failure(DEMO_ENDED);
   }
 
-  let body: { code?: string; shortages?: StockShortage[] } = {};
+  let body: { code?: string; shortages?: StockShortage[]; priceChanges?: PriceChange[] } = {};
   try {
     body = (await res.json()) as typeof body;
   } catch {
@@ -255,6 +260,9 @@ async function rejection(res: Response): Promise<DemoCheckoutResult> {
         ? 'Tu carrito había cambiado, así que no creamos el pedido. Ya lo actualizamos: revisalo y volvé a confirmar.'
         : 'Tu carrito había cambiado, así que no creamos el pedido. Recargá la página para ver la versión actual.',
     );
+  }
+  if (body.code === 'PRICE_CHANGED' && body.priceChanges?.length) {
+    return failure(acceptPriceChanges(body.priceChanges).join(' '));
   }
   if (body.shortages?.length) {
     return failure(
@@ -329,7 +337,7 @@ export function getDemoInterruption(
 
 /** An unanswered attempt whose cart is gone, so it cannot be retried from here. */
 export function getOrphanedDemoNotice(): DemoNotice | null {
-  if (cartItems.get().length > 0) return null;
+  if (purchasableItems().length > 0) return null;
   const stored = readStoredRequest();
   if (!stored || stored.key !== getPendingCheckoutKey()) return null;
   return matchesStoredRequest(stored) ? { message: CHECK_ORDERS, ordersLink: true } : null;
@@ -456,8 +464,7 @@ export async function demoCheckout(
   clearCheckoutAttempt();
   // A second cart can contain the same pieces. Only clear the original purchase.
   if (edit === demoCartEdit() && sameLines(items, cartLines())) {
-    cartItems.set([]);
-    persistCart([]);
+    clearPurchasedItems();
     discardPendingSync();
   }
   return { ok: true, order };

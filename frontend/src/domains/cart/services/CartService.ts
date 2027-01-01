@@ -12,7 +12,12 @@ import {
   type CartItem,
 } from './cartState';
 import { discardPendingSync, scheduleSync } from './cartSync';
-import { hydrateFromServer, type HydrationResult, type PriceDrift } from './cartHydration';
+import {
+  hydrateFromServer,
+  refreshGuestCart,
+  type HydrationResult,
+  type PriceDrift,
+} from './cartHydration';
 import {
   checkout,
   type CheckoutErrorCode,
@@ -75,7 +80,9 @@ export class CartService {
     let updated: CartItem[];
     if (existing) {
       updated = current.map((i) =>
-        i.productId === product.id ? { ...i, quantity: i.quantity + qty } : i,
+        i.productId === product.id
+          ? { ...i, quantity: i.quantity + qty, unitPrice: product.price, availability: undefined }
+          : i,
       );
     } else {
       updated = [
@@ -141,6 +148,11 @@ export class CartService {
     // Login merges the guest snapshot, never rows left by an expired demo.
     if (options?.mergeLocal && !isCartCurrent()) CartService.loadCartFromStorage();
     return hydrateFromServer(options);
+  }
+
+  /** Current prices and availability for a cart without a session. */
+  static refreshGuestCart(): Promise<PriceDrift[]> {
+    return refreshGuestCart();
   }
 
   // Sole entry point for POST /api/orders (order-checkout spec). Thin

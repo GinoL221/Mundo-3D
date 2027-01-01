@@ -557,6 +557,15 @@ html:has(.home-header:focus-within) {
   line-height: 1.4;
 }
 
+.mini-cart__item--unavailable .mini-cart__thumb {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.mini-cart__item--unavailable .mini-cart__name {
+  color: var(--home-brand-muted);
+}
+
 .mini-cart__remove {
   flex: 0 0 auto;
   display: inline-flex;
