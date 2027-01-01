@@ -56,3 +56,4 @@ Branches: `fix/api-input-hardening` (T0) → `feat/product-archive` (T1-T2) → 
 - **L20** Behavior changes: a registered checkout asks to confirm again if the cart changes while it is being saved, as the demo already did. After login the cart keeps the price the guest saw until `/cart` announces the current one.
 - **L21** Left as is (low): order totals are multiplied without rounding (`0.1 * 3`), and a confirmed price is compared in cents. No overcharge was found with two-decimal prices.
 - **L22** T10-T11 evidence: frontend 872 tests, backend 2034, 62 integration tests on a disposable MySQL. The cart race test fails without the check.
+- **L23** Corrections committed as `931cb795` and `d61a1e0a`: 221 e2e tests passed against a real backend and native review approved them. Known minor limit: an unavailable line removed while an order is unresolved can reappear in the cart if the buyer reloads, or if the retry is rejected. It can be removed again and is never charged.
