@@ -33,6 +33,7 @@ const REQUIRED_SCHEMA = {
     'finish',
     'production_time',
     'stock',
+    'archived_at',
   ],
   ShoppingCart: ['id_cart', 'id_user', 'id_product', 'quantity', 'unit_price', 'cart_status'],
   RememberToken: [
@@ -79,6 +80,7 @@ const REQUIRED_COLUMN_DEFINITIONS = {
     finish: 'VARCHAR(255)',
     production_time: 'INT(11)',
     stock: 'INT(11)!',
+    archived_at: 'DATETIME',
   },
   ShoppingCart: {
     id_cart: 'INT(11)!',

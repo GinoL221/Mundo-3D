@@ -135,6 +135,7 @@ describe('sandbox-bootstrap-slots', () => {
       '20260902000000-email-confirmation.js',
       '20260927000000-custom-commission-requests.js',
       '20261127000000-custom-commission-requests-user-and-phone.js',
+      '20270101000000-product-archived-at.js',
     ]);
     assert.equal(names.includes('20261026000000-demo-sandbox-slots.js'), false);
     assert.deepEqual(names.slice(BUSINESS_MIGRATIONS.length), [

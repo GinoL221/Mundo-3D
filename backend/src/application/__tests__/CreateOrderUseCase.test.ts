@@ -234,8 +234,12 @@ class FakeProductRepository implements ProductRepositoryPort {
     throw new Error('update is not exercised by checkout');
   }
 
-  async delete(): Promise<boolean> {
-    throw new Error('delete is not exercised by checkout');
+  async restoreStock(): Promise<void> {
+    throw new Error('restoreStock is not exercised by checkout');
+  }
+
+  async archive(): Promise<boolean> {
+    throw new Error('archive is not exercised by checkout');
   }
 
   // product-catalog-search: not exercised by checkout, stubbed only to
@@ -503,6 +507,20 @@ describe('CreateOrderUseCase', () => {
     expect(retry.idOrder).toBe(first.idOrder);
     expect(orderRepo.createWithItemsCalls).toBe(1);
     expect(paymentGateway.initiateCalls).toHaveLength(1);
+  });
+
+  it('creates no order when a cart product was archived', async () => {
+    const productA = makeProduct(10, 'Figure A', 5);
+    const archived = makeProduct(20, 'Figure B', 5);
+    const { useCase, orderRepo } = build(
+      [makeCartRow(1, userId, productA, 1), makeCartRow(2, userId, archived, 2)],
+      [productA],
+    );
+
+    await expect(useCase.execute(userId, 'key-archived')).rejects.toMatchObject({
+      shortages: [{ idProduct: 20, productName: 'Figure B', requested: 2, available: 0 }],
+    });
+    expect(orderRepo.createWithItemsCalls).toBe(0);
   });
 
   it('(e) calls the payment gateway strictly after the transaction commits, never inside the transactional callback', async () => {

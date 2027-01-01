@@ -5,7 +5,7 @@
  * (`SequelizeUnitOfWork`, `SequelizeOrderRepository`,
  * `SequelizeProductRepository`) over a live MySQL 8. Closes tasks.md 12.5:
  * cancel is the one admin path that composes a guarded conditional `UPDATE`
- * (the AWAITING_PAYMENT -> CANCELLED transition) with N `adjustStock` calls
+ * (the AWAITING_PAYMENT -> CANCELLED transition) with N `restoreStock` calls
  * (stock restoration) inside ONE shared transaction
  * (`UnitOfWorkPort.runInTransaction`). A mocked/fake `UnitOfWork`
  * (`CancelOrderUseCase.test.ts`) cannot prove these actually share one real
@@ -133,19 +133,16 @@ describe('CancelOrderUseCase — real DB, real adapters', () => {
     });
 
     it('rolls back the whole transaction atomically when a restock step fails mid-transaction: the transition guard UPDATE and any already-applied restock are both undone', async () => {
-      // Real DB, real UnitOfWork/OrderRepository. Only `adjustStock` is
+      // Real DB, real UnitOfWork/OrderRepository. Only `restoreStock` is
       // instrumented: the first call runs the REAL implementation (so its
       // effect is genuinely applied inside the transaction), the second
-      // call simulates a runtime failure (e.g. a dropped connection) — a
-      // realistic mid-transaction fault that the guarded raw UPDATE queries
-      // used elsewhere in this codebase cannot trigger naturally, since a
-      // positive restock delta can never violate their `>= 0` floor guard.
+      // call simulates a runtime failure (e.g. a dropped connection).
       const productRepo = new SequelizeProductRepository();
-      const realAdjustStock = productRepo.adjustStock.bind(productRepo);
-      const adjustStockSpy = jest
-        .spyOn(productRepo, 'adjustStock')
-        .mockImplementationOnce((id: number, delta: number, tx?: TransactionContext) =>
-          realAdjustStock(id, delta, tx),
+      const realRestoreStock = productRepo.restoreStock.bind(productRepo);
+      const restoreStockSpy = jest
+        .spyOn(productRepo, 'restoreStock')
+        .mockImplementationOnce((id: number, quantity: number, tx: TransactionContext) =>
+          realRestoreStock(id, quantity, tx),
         )
         .mockImplementationOnce(() => {
           throw new Error('simulated mid-transaction failure (e.g. a dropped connection)');
@@ -163,7 +160,7 @@ describe('CancelOrderUseCase — real DB, real adapters', () => {
       expect(await readProductStock(fixture.productIds[0])).toBe(3);
       expect(await readProductStock(fixture.productIds[1])).toBe(5);
 
-      adjustStockSpy.mockRestore();
+      restoreStockSpy.mockRestore();
     });
   });
 });

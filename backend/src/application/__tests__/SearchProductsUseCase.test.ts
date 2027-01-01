@@ -40,8 +40,9 @@ describe('SearchProductsUseCase', () => {
       findLatest: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
-      delete: jest.fn(),
+      archive: jest.fn(),
       adjustStock: jest.fn(),
+      restoreStock: jest.fn(),
       searchPaged: jest.fn(),
     };
     useCase = new SearchProductsUseCase(productRepo);

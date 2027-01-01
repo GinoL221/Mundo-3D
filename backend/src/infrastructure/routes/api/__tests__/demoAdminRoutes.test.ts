@@ -104,8 +104,9 @@ function makeSlot(slotId: string) {
 
   const productRepo = {
     findById: jest.fn(async (id: number) => (id === 1 ? product : null)),
-    delete: jest.fn(async (id: number) => id === 1),
+    archive: jest.fn(async (id: number) => id === 1),
     adjustStock: jest.fn(async () => product),
+    restoreStock: jest.fn(async () => undefined),
   };
   const categoryRepo = {
     findAll: jest.fn(async () => [{ idCategory: 1, nameCategory: 'Busto' }]),
@@ -315,7 +316,7 @@ describe('Demo Sandbox ADMIN routes & strict per-slot isolation', () => {
     expect(confirmRes.body.status).toBe(OrderStatus.PAID);
     expect(cancelRes.status).toBe(200);
     expect(cancelRes.body.status).toBe(OrderStatus.CANCELLED);
-    expect(s1.productRepo.adjustStock).toHaveBeenCalledWith(1, 2, expect.anything());
+    expect(s1.productRepo.restoreStock).toHaveBeenCalledWith(1, 2, expect.anything());
     expect([catPost.status, catPut.status, catDel.status]).toEqual([201, 200, 204]);
     expect([franPost.status, franPut.status, franDel.status]).toEqual([201, 200, 204]);
     expect(prodDel.status).toBe(204);
@@ -325,7 +326,7 @@ describe('Demo Sandbox ADMIN routes & strict per-slot isolation', () => {
 
     // Sibling slot-2 is NEVER touched
     expect(s2.userRepo.findAll).not.toHaveBeenCalled();
-    expect(s2.productRepo.delete).not.toHaveBeenCalled();
+    expect(s2.productRepo.archive).not.toHaveBeenCalled();
     expect(s2.orderRepo.transitionStatus).not.toHaveBeenCalled();
     expect(s2.categoryRepo.create).not.toHaveBeenCalled();
     expect(s2.franchiseRepo.create).not.toHaveBeenCalled();

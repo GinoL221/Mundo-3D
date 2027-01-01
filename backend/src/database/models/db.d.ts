@@ -15,6 +15,7 @@ export interface ProductAttributes {
   finish?: string | null;
   productionTime?: number | null;
   stock?: number;
+  archivedAt?: Date | null;
 }
 
 export interface CategoryAttributes {

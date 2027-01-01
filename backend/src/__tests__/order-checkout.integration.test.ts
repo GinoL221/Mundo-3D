@@ -249,7 +249,7 @@ describe('CreateOrderUseCase — real DB, real adapters', () => {
     });
   });
 
-  describe('DELETE /api/products/:id regression (ON DELETE SET NULL)', () => {
+  describe('DELETE /api/products/:id archives an ordered product', () => {
     let fixture: CheckoutFixture;
 
     beforeEach(async () => {
@@ -257,13 +257,10 @@ describe('CreateOrderUseCase — real DB, real adapters', () => {
     });
 
     afterEach(async () => {
-      // The product row is already gone by the time this runs — only clean
-      // up the rest of the fixture (cleanupCheckoutFixture tolerates an
-      // already-deleted product via `deleteTestProduct`'s safe `destroy`).
       await cleanupCheckoutFixture(fixture);
     });
 
-    it('still returns true (the exact value ProductApiController.destroy maps to 204) for a product that has been ordered, and the surviving OrderItem keeps id_product NULL + its product_name snapshot', async () => {
+    it('returns true (the value ProductApiController.destroy maps to 204) and the OrderItem keeps its product link and name', async () => {
       const useCase = buildUseCase();
       const dto = await useCase.execute(fixture.userId, 'delete-regression-key');
       const [idProduct] = fixture.productIds;
@@ -277,7 +274,7 @@ describe('CreateOrderUseCase — real DB, real adapters', () => {
       const db = getTestDb();
       const survivingItem = await db.OrderItem.findOne({ where: { idOrder: dto.idOrder } });
       expect(survivingItem).not.toBeNull();
-      expect(survivingItem.idProduct).toBeNull();
+      expect(survivingItem.idProduct).toBe(idProduct);
       expect(survivingItem.productName).toBe(originalProductName);
     });
   });

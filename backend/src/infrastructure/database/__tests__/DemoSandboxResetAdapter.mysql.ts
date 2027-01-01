@@ -42,6 +42,7 @@ const BUSINESS_MIGRATIONS: readonly MigrationModule[] = [
   require('../../../database/migrations/20260902000000-email-confirmation'),
   require('../../../database/migrations/20260927000000-custom-commission-requests'),
   require('../../../database/migrations/20261127000000-custom-commission-requests-user-and-phone'),
+  require('../../../database/migrations/20270101000000-product-archived-at'),
 ];
 const CONTROL_MIGRATION: MigrationModule = require('../../../database/migrations/20261026000000-demo-sandbox-slots');
 const SLOT_CONTROL_MIGRATIONS: readonly MigrationModule[] = [

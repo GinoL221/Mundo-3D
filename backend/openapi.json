@@ -1502,7 +1502,8 @@
         }
       },
       "delete": {
-        "summary": "Delete a product (ADMIN only)",
+        "summary": "Archive a product (ADMIN only)",
+        "description": "Takes the product off sale and keeps its data for carts and orders.",
         "tags": [
           "Products"
         ],
@@ -1524,7 +1525,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Deleted."
+            "description": "Archived."
           },
           "400": {
             "description": "Non-numeric id."

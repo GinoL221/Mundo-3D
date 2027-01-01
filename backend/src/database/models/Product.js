@@ -74,6 +74,11 @@ module.exports = (sequelize) => {
         defaultValue: 0,
         field: 'stock',
       },
+      archivedAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        field: 'archived_at',
+      },
     },
     {
       tableName: 'Product',

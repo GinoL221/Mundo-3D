@@ -27,6 +27,7 @@
  * (`DB_HOST`/`DB_USER`/`DB_PASS` env vars, see `database/config/config.js`).
  */
 import { SequelizeProductRepository } from '../SequelizeProductRepository';
+import { SequelizeUnitOfWork } from '../../persistence/SequelizeUnitOfWork';
 import {
   bootstrapTestDatabase,
   closeTestDatabase,
@@ -159,6 +160,37 @@ describe('SequelizeProductRepository — real DB', () => {
 
         expect(finalStock).toBe(expectedStock);
       });
+    });
+  });
+
+  describe('archive — real DB', () => {
+    let fixture: TestProductFixture;
+
+    beforeEach(async () => {
+      fixture = await seedProductWithDependencies({ stock: 2 });
+    });
+
+    afterEach(async () => {
+      await cleanupProductFixture(fixture);
+    });
+
+    it('hides the product everywhere, keeps the row and still takes back cancelled units', async () => {
+      const id = fixture.productId;
+
+      expect(await repository.archive(id)).toBe(true);
+      expect(await repository.archive(id)).toBe(false);
+
+      expect(await repository.findById(id)).toBeNull();
+      expect((await repository.findAll()).some((p) => p.idProduct === id)).toBe(false);
+      expect((await repository.findLatest())?.idProduct).not.toBe(id);
+      expect(await repository.adjustStock(id, -1)).toBeNull();
+      const { products } = await repository.searchPaged({ limit: 50, offset: 0 });
+      expect(products.some((p) => p.idProduct === id)).toBe(false);
+
+      await new SequelizeUnitOfWork().runInTransaction((tx) => repository.restoreStock(id, 3, tx));
+      const row = await getTestDb().Product.findByPk(id);
+      expect(row?.stock).toBe(5);
+      expect(row?.archivedAt).toBeInstanceOf(Date);
     });
   });
 

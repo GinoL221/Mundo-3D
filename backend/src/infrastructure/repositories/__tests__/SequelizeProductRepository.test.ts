@@ -10,7 +10,8 @@ jest.mock('../../../database/models/db', () => ({
     findOne: jest.fn(),
     findAndCountAll: jest.fn(),
     create: jest.fn(),
-    destroy: jest.fn(),
+    update: jest.fn(),
+    increment: jest.fn(),
   },
   Category: {},
   Franchise: {},
@@ -683,6 +684,7 @@ describe('SequelizeProductRepository', () => {
                 ],
               },
             ],
+            archivedAt: null,
           },
         }),
       );
@@ -721,18 +723,18 @@ describe('SequelizeProductRepository', () => {
 
       expect(db.Product.findAndCountAll).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { [Op.and]: [{ idCategory: 3 }] },
+          where: { [Op.and]: [{ idCategory: 3 }], archivedAt: null },
         }),
       );
     });
 
-    it('uses an empty where clause when no filters are supplied', async () => {
+    it('only excludes archived products when no filters are supplied', async () => {
       mockSearchResult();
 
       await repository.searchPaged({ limit: 20, offset: 0 });
 
       expect(db.Product.findAndCountAll).toHaveBeenCalledWith(
-        expect.objectContaining({ where: {} }),
+        expect.objectContaining({ where: { archivedAt: null } }),
       );
     });
 
@@ -811,19 +813,56 @@ describe('SequelizeProductRepository', () => {
     });
   });
 
-  describe('delete', () => {
-    it('should return true if deleted successfully', async () => {
-      jest.mocked(db.Product.destroy).mockResolvedValue(1);
+  describe('archive', () => {
+    it('marks an active product and keeps the row', async () => {
+      jest.mocked(db.Product.update).mockResolvedValue([1]);
 
-      const result = await repository.delete(1);
-
-      expect(result).toBe(true);
-      expect(db.Product.destroy).toHaveBeenCalledWith({ where: { idProduct: 1 } });
+      expect(await repository.archive(1)).toBe(true);
+      expect(db.Product.update).toHaveBeenCalledWith(
+        { archivedAt: expect.any(Date) },
+        { where: { idProduct: 1, archivedAt: null } },
+      );
     });
-    it('should return false if product is not found to delete', async () => {
-      jest.mocked(db.Product.destroy).mockResolvedValue(0);
-      const result = await repository.delete(999);
-      expect(result).toBe(false);
+
+    it('returns false when the product is missing or already archived', async () => {
+      jest.mocked(db.Product.update).mockResolvedValue([0]);
+
+      expect(await repository.archive(999)).toBe(false);
+    });
+  });
+
+  describe('archived products', () => {
+    const archived = {
+      idProduct: 1,
+      nameProduct: 'Archived',
+      price: '10.00',
+      archivedAt: new Date(),
+      update: jest.fn(),
+    };
+
+    beforeEach(() => {
+      jest.mocked(db.Product.findByPk).mockResolvedValue(archived as unknown as ProductInstance);
+    });
+
+    it('are missing for reads, edits and stock adjustments', async () => {
+      (db.sequelize.query as unknown as jest.Mock).mockResolvedValueOnce([undefined, 0]);
+
+      expect(await repository.findById(1)).toBeNull();
+      expect(await repository.update(1, { nameProduct: 'New name' })).toBeNull();
+      expect(archived.update).not.toHaveBeenCalled();
+      expect(await repository.adjustStock(1, 3)).toBeNull();
+    });
+
+    it('are excluded from the full list and the latest product', async () => {
+      jest.mocked(db.Product.findAll).mockResolvedValue([]);
+      jest.mocked(db.Product.findOne).mockResolvedValue(null);
+
+      await repository.findAll();
+      await repository.findLatest();
+
+      const active = expect.objectContaining({ where: { archivedAt: null } });
+      expect(db.Product.findAll).toHaveBeenCalledWith(active);
+      expect(db.Product.findOne).toHaveBeenCalledWith(active);
     });
   });
 });
