@@ -9,9 +9,8 @@ import {
   safeMercadoPagoUrl,
 } from '../../../config';
 import { clearPurchasedItems, demoCartEdit, purchasableItems } from './cartState';
-import { acceptPriceChanges, type PriceChange } from './priceChange';
-import { hydrateFromServer } from './cartHydration';
-import { confirmCartSync, discardPendingSync } from './cartSync';
+import { acceptPriceChanges, refreshRejectedCart, type PriceChange } from './priceChange';
+import { confirmCartSync, discardPendingSync, saveHeldCart } from './cartSync';
 import {
   clearCheckoutAttempt,
   clearDemoWarning,
@@ -254,25 +253,24 @@ async function rejection(res: Response): Promise<DemoCheckoutResult> {
     return { ok: false, unresolved: false, expired: true, message: DEMO_ENDED };
   }
   if (body.code === 'CART_CHANGED') {
-    const { ok } = await hydrateFromServer();
-    return failure(
-      ok
-        ? 'Tu carrito había cambiado, así que no creamos el pedido. Ya lo actualizamos: revisalo y volvé a confirmar.'
-        : 'Tu carrito había cambiado, así que no creamos el pedido. Recargá la página para ver la versión actual.',
-    );
+    const { ok, lines } = await refreshRejectedCart();
+    const message = ok
+      ? 'Tu carrito había cambiado, así que no creamos el pedido. Ya lo actualizamos: revisalo y volvé a confirmar.'
+      : 'Tu carrito había cambiado, así que no creamos el pedido. Recargá la página para ver la versión actual.';
+    return failure([message, ...lines].join(' '));
   }
   if (body.code === 'PRICE_CHANGED' && body.priceChanges?.length) {
     return failure(acceptPriceChanges(body.priceChanges).join(' '));
   }
   if (body.shortages?.length) {
-    return failure(
-      body.shortages
-        .map(
-          (item) =>
-            `Sin stock suficiente de "${item.productName}": pediste ${item.requested}, quedan ${item.available}.`,
-        )
-        .join(' '),
+    const shortages = body.shortages.map(
+      (item) =>
+        `Sin stock suficiente de "${item.productName}": pediste ${item.requested}, quedan ${item.available}.`,
     );
+    // Sold out while buying: set it aside, so the rest can be bought.
+    const soldOut = body.shortages.some(({ available }) => available === 0);
+    const lines = soldOut ? (await refreshRejectedCart()).lines : [];
+    return failure([...shortages, ...lines].join(' '));
   }
   return failure(
     readApiErrorMessage(body, 'No pudimos crear el pedido. Revisá los datos y volvé a intentar.'),
@@ -466,6 +464,7 @@ export async function demoCheckout(
   if (edit === demoCartEdit() && sameLines(items, cartLines())) {
     clearPurchasedItems();
     discardPendingSync();
+    saveHeldCart();
   }
   return { ok: true, order };
 }

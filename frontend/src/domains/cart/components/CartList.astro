@@ -420,10 +420,13 @@
     if (!error || !content) return;
     const lines =
       result.code === 'INSUFFICIENT_STOCK' && result.shortages?.length
-        ? result.shortages.map(
-            (item) =>
-              `Sin stock suficiente de "${item.productName}": pediste ${item.requested}, quedan ${item.available}.`,
-          )
+        ? [
+            ...result.shortages.map(
+              (item) =>
+                `Sin stock suficiente de "${item.productName}": pediste ${item.requested}, quedan ${item.available}.`,
+            ),
+            ...(result.lines ?? []),
+          ]
         : (result.lines ?? [result.message]);
     content.replaceChildren(...lines.map((text) => createCalloutLine(text)));
     setHidden(error, false);

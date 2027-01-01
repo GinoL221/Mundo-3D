@@ -1,4 +1,9 @@
-import { DEMO_CART_STORAGE_KEY, getCartStorageKey, purchasableItems } from './cartState';
+import {
+  DEMO_CART_STORAGE_KEY,
+  getCartStorageKey,
+  purchasableItems,
+  type CartItem,
+} from './cartState';
 
 // The client-supplied dedup token of the checkout whose outcome is still
 // unknown (order-checkout spec, "Idempotency Key on Checkout"). It lives in
@@ -18,8 +23,8 @@ let unverifiableDemoAttempt = false;
 // Fallback for when sessionStorage is unavailable (blocked storage, SSR).
 let memoryAttempt: CheckoutAttempt | null = null;
 
-function describeCart(): string {
-  const lines = purchasableItems().map((item) => [item.productId, item.quantity]);
+function describeCart(items?: readonly CartItem[]): string {
+  const lines = purchasableItems(items).map((item) => [item.productId, item.quantity]);
   lines.sort((a, b) => a[0] - b[0]);
   return JSON.stringify([getCartStorageKey(), lines]);
 }
@@ -40,6 +45,11 @@ function readAttempt(): CheckoutAttempt | null {
 export function getUnresolvedCheckoutKey(): string | null {
   const attempt = readAttempt();
   return attempt?.cart === describeCart() ? attempt.key : null;
+}
+
+/** True when `items` still hold the exact purchase whose outcome is unknown. */
+export function isUnresolvedPurchase(items: readonly CartItem[]): boolean {
+  return getUnresolvedCheckoutKey() !== null && readAttempt()?.cart === describeCart(items);
 }
 
 /** Key of the unresolved attempt, whatever the cart holds now. */

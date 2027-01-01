@@ -745,6 +745,19 @@ describe('hydrateFromServer', () => {
       expect(fetchMock.mock.calls[0][1].method).toBe('GET');
     });
 
+    it('announces in the cart a price that changed before logging in', async () => {
+      stubCookie(LOGGED_IN_COOKIE);
+      cartItems.set([buildItem({ productId: 1, unitPrice: 100, quantity: 1 })]);
+      const product = { idProduct: 1, nameProduct: 'A', price: 130, image: null };
+      stubFetch({ get: () => okGetResponse([buildDto({ idProduct: 1, quantity: 1, product })]) });
+
+      await drain(hydrateFromServer({ mergeLocal: true }));
+      const { priceDrifts } = await drain(hydrateFromServer());
+
+      expect(priceDrifts).toEqual([{ name: 'A', oldPrice: 100, newPrice: 130 }]);
+      expect(cartItems.get()[0].unitPrice).toBe(130);
+    });
+
     it('merges local and server carts and issues exactly one PUT carrying the merged set', async () => {
       stubCookie(LOGGED_IN_COOKIE);
       const local = [{ productId: 1, name: 'Local', image: 'l.jpg', unitPrice: 100, quantity: 2 }];
@@ -767,11 +780,12 @@ describe('hydrateFromServer', () => {
 
       expect(result.ok).toBe(true);
       expect(result.syncScheduled).toBe(true);
+      // The seen price stays until /cart announces the current one.
       expect(result.items).toEqual([
-        { productId: 1, name: 'Server Item', image: 's.jpg', unitPrice: 200, quantity: 5 },
+        { productId: 1, name: 'Server Item', image: 's.jpg', unitPrice: 100, quantity: 5 },
       ]);
       expect(cartItems.get()).toEqual([
-        { productId: 1, name: 'Server Item', image: 's.jpg', unitPrice: 200, quantity: 5 },
+        { productId: 1, name: 'Server Item', image: 's.jpg', unitPrice: 100, quantity: 5 },
       ]);
       const putCalls = fetchMock.mock.calls.filter((call) => call[1].method === 'PUT');
       expect(putCalls).toHaveLength(1);

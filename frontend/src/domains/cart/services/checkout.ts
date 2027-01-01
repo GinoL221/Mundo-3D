@@ -1,8 +1,7 @@
 import { API_URL, authFetch, getSessionUser } from '../../../config';
 import { clearPurchasedItems, purchasableItems } from './cartState';
-import { hydrateFromServer } from './cartHydration';
-import { confirmCartSync, discardPendingSync } from './cartSync';
-import { acceptPriceChanges, type PriceChange } from './priceChange';
+import { confirmCartSync, discardPendingSync, saveHeldCart } from './cartSync';
+import { acceptPriceChanges, refreshRejectedCart, type PriceChange } from './priceChange';
 import {
   clearCheckoutAttempt,
   getUnresolvedCheckoutKey,
@@ -71,6 +70,14 @@ function unresolvedResult(): CheckoutResult {
   };
 }
 
+function confirmedLines() {
+  return purchasableItems().map(({ productId, quantity, unitPrice }) => ({
+    productId,
+    quantity,
+    unitPrice,
+  }));
+}
+
 function sessionExpiredResult(): CheckoutResult {
   return {
     ok: false,
@@ -97,6 +104,9 @@ export async function checkout(): Promise<CheckoutResult> {
     };
   }
 
+  // Taken before any await: these are the lines and prices the buyer confirmed.
+  const items = confirmedLines();
+
   // A retry of an unresolved attempt skips the cart sync: the server already
   // confirmed this cart, and if the order was committed, sending it again
   // would recreate the purchased cart.
@@ -111,6 +121,14 @@ export async function checkout(): Promise<CheckoutResult> {
           'No pudimos actualizar tu carrito, así que no creamos el pedido. Revisá los productos y volvé a intentar.',
       };
     }
+    if (JSON.stringify(items) !== JSON.stringify(confirmedLines())) {
+      return {
+        ok: false,
+        code: 'CART_CHANGED',
+        message:
+          'Tu carrito cambió mientras confirmabas, así que no creamos el pedido. Revisalo y volvé a confirmar.',
+      };
+    }
     idempotencyKey = startCheckoutAttempt();
   }
 
@@ -122,13 +140,7 @@ export async function checkout(): Promise<CheckoutResult> {
         'Content-Type': 'application/json',
         'Idempotency-Key': idempotencyKey,
       },
-      body: JSON.stringify({
-        items: purchasableItems().map(({ productId, quantity, unitPrice }) => ({
-          productId,
-          quantity,
-          unitPrice,
-        })),
-      }),
+      body: JSON.stringify({ items }),
     });
   } catch {
     return unresolvedResult();
@@ -143,10 +155,11 @@ export async function checkout(): Promise<CheckoutResult> {
     }
     clearCheckoutAttempt();
     // Clear locally WITHOUT scheduling a background sync: the server already
-    // flipped the bought rows to ORDERED, so a redundant PUT /api/cart [] would
-    // race the transaction that just committed.
+    // flipped the bought rows to ORDERED, so a PUT is only needed for an edit
+    // held while the purchase was unresolved.
     clearPurchasedItems();
     discardPendingSync();
+    saveHeldCart();
     return { ok: true, idOrder: body.idOrder, totalAmount: body.totalAmount };
   }
 
@@ -167,13 +180,15 @@ export async function checkout(): Promise<CheckoutResult> {
   }
 
   if (body.code === 'CART_CHANGED') {
-    const { ok } = await hydrateFromServer();
+    const { ok, lines } = await refreshRejectedCart();
+    const message = ok
+      ? 'Tu carrito había cambiado, así que no creamos el pedido. Ya lo actualizamos: revisalo y volvé a confirmar.'
+      : 'Tu carrito había cambiado, así que no creamos el pedido. Recargá la página para ver la versión actual.';
     return {
       ok: false,
       code: 'CART_CHANGED',
-      message: ok
-        ? 'Tu carrito había cambiado, así que no creamos el pedido. Ya lo actualizamos: revisalo y volvé a confirmar.'
-        : 'Tu carrito había cambiado, así que no creamos el pedido. Recargá la página para ver la versión actual.',
+      message,
+      ...(lines.length > 0 && { lines: [message, ...lines] }),
     };
   }
 
@@ -182,10 +197,15 @@ export async function checkout(): Promise<CheckoutResult> {
     return { ok: false, code: 'PRICE_CHANGED', message: lines.join(' '), lines };
   }
 
+  // Sold out while buying: set it aside, so the rest can be bought.
+  const soldOut = body.shortages?.some(({ available }) => available === 0);
+  const lines = soldOut ? (await refreshRejectedCart()).lines : [];
+
   return {
     ok: false,
     code: toCheckoutErrorCode(body.code),
     message: body.error ?? `Error ${res.status}`,
     shortages: body.shortages,
+    ...(lines.length > 0 && { lines }),
   };
 }

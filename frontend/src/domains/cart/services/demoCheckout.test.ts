@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cartItems, type CartItem } from './cartState';
+import { cartItems, cartTotal, type CartItem } from './cartState';
+import { CartService } from './CartService';
 import * as cartHydration from './cartHydration';
 import * as cartSync from './cartSync';
 import { clearCheckoutAttempt } from './checkoutAttempt';
@@ -275,6 +276,72 @@ describe('demoCheckout', () => {
 
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).items).toEqual(ITEMS);
     expect(cartItems.get()).toEqual([SOLD_OUT]);
+  });
+
+  it('keeps an unresolved purchase when the buyer removes a line it did not include', async () => {
+    cartItems.set([...CART, SOLD_OUT]);
+    fetchMock.mockRejectedValueOnce(new Error('down'));
+    await demoCheckout(CHOICES);
+
+    CartService.removeFromCart(SOLD_OUT.productId);
+    await cartSync.flushCartSync();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(getUnresolvedDemoChoices()).toEqual(CHOICES);
+
+    fetchMock.mockResolvedValueOnce(jsonResponse(201, ORDER));
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, {}));
+    expect((await demoCheckout(CHOICES)).ok).toBe(true);
+
+    const [first, retry, saved] = fetchMock.mock.calls;
+    expect(retry[1].headers['Idempotency-Key']).toBe(first[1].headers['Idempotency-Key']);
+    expect(saved[1].method).toBe('PUT');
+    expect(JSON.parse(saved[1].body)).toEqual({ items: [] });
+    expect(cartItems.get()).toEqual([]);
+  });
+
+  it('explains the prices that changed along with the cart', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(409, { code: 'CART_CHANGED' }));
+    vi.spyOn(cartHydration, 'hydrateFromServer').mockResolvedValue({
+      ok: true,
+      items: CART,
+      priceDrifts: [{ name: 'B', oldPrice: 100, newPrice: 130 }],
+      syncScheduled: false,
+    });
+
+    expect(await demoCheckout(CHOICES)).toMatchObject({
+      message: expect.stringMatching(/"B": antes .*100.*, ahora .*130/),
+    });
+  });
+
+  it('sets aside a product that sold out, so the rest can be bought', async () => {
+    cartItems.set([...CART, { ...SOLD_OUT, availability: 'available' }]);
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(409, {
+        code: 'INSUFFICIENT_STOCK',
+        shortages: [{ idProduct: 9, productName: 'Agotada', requested: 1, available: 0 }],
+      }),
+    );
+    const row = (item: CartItem, availability: string) => ({
+      idProduct: item.productId,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      availability,
+      product: {
+        idProduct: item.productId,
+        nameProduct: item.name,
+        price: item.unitPrice,
+        image: null,
+      },
+    });
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(200, { items: [row(CART[0], 'available'), row(SOLD_OUT, 'out_of_stock')] }),
+    );
+
+    expect(await demoCheckout(CHOICES)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('"Agotada"'),
+    });
+    expect(cartTotal.get()).toBe(200);
   });
 
   it('registers a QR order without outcome or redirect, replaying and clearing once', async () => {

@@ -121,15 +121,20 @@ export function detectPriceDrift(local: CartItem[], server: CartItem[]): PriceDr
   return drifts;
 }
 
+/** The last price the buyer saw for each line that was already in the cart. */
+function withSeenPrices(seen: CartItem[], current: CartItem[]): CartItem[] {
+  const seenById = new Map(seen.map((item) => [item.productId, item.unitPrice]));
+  return current.map((item) => ({
+    ...item,
+    unitPrice: seenById.get(item.productId) ?? item.unitPrice,
+  }));
+}
+
 // A line off sale shows no price, so the buyer has not seen a new one. Keeping
 // the last seen price lets the change be announced once it can be bought again.
 function keepSeenPrices(seen: CartItem[], current: CartItem[]): CartItem[] {
-  const seenById = new Map(seen.map((item) => [item.productId, item.unitPrice]));
-  return current.map((item) =>
-    isPurchasable(item)
-      ? item
-      : { ...item, unitPrice: seenById.get(item.productId) ?? item.unitPrice },
-  );
+  const withSeen = withSeenPrices(seen, current);
+  return current.map((item, index) => (isPurchasable(item) ? item : withSeen[index]));
 }
 
 interface CatalogueProductDTO {
@@ -302,7 +307,9 @@ export async function hydrateFromServer(options?: {
       return { ok: true, items: server, priceDrifts, syncScheduled: false };
     }
 
-    const merged = mergeCartItems(initialLocal, server);
+    // Login leaves this page before it can show a notice. Keeping the price the
+    // guest saw lets /cart announce the change; checkout verifies it anyway.
+    const merged = withSeenPrices(initialLocal, mergeCartItems(initialLocal, server));
     claimCart();
     cartItems.set(merged);
     persistCart(merged);

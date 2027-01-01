@@ -28,7 +28,9 @@ Branches: `fix/api-input-hardening` (T0) → `feat/product-archive` (T1-T2) → 
 - [x] **T6** (S8) | inline | Checkout UI: reconfirmation in real and demo checkout
 - [x] **T7** (S4, S5, S7, S8, S10) | inline | `45163a12` | Restock notice, mini cart links, demo reconfirmation and expiry coverage
 - [x] **T8** (S1) | inline | Check concurrent commission creation and archive
-- [ ] **T9** (S3-S11) | independent verification blocked on quota | T3-T6
+- [x] **T9** (S3-S11) | independent verification | Ran on `c78a7cf6`: changes needed, see L19
+- [x] **T10** (S3) | inline | Cart save: an archived line removed by another save does not come back
+- [x] **T11** (S5, S7, S8, S10) | inline | Checkout UI: no duplicate purchase, no unconfirmed price, no lost price notice, sold-out lines set aside
 
 ## Log
 
@@ -50,3 +52,7 @@ Branches: `fix/api-input-hardening` (T0) → `feat/product-archive` (T1-T2) → 
 - **L16** T7: 864 frontend tests, lint, formatting, Astro check, 24 repeated expiry cases and 75 mocked browser cases passed. Earlier runs failed (73/75, 74/75); the trace showed network changes and mixed origins. The successful run used `localhost:4459` for both app and API without changing timeouts. Independent verification and the commission race remain open.
 - **L17** T8: creating a commission locks the unarchived product row and inserts in the same transaction. The real-database test failed before the fix (`created`) and passes after it. Backend 2034 tests, 61 integration tests on a disposable MySQL. It belongs to S1, so it ships with the backend, before the UI.
 - **L18** Full e2e suite against a real backend and an isolated database: 221 passed. The first run was 220/221, because `demo-buyer.spec.ts` still expected an order without `unitPrice`. This closes the gap noted in L14. Native review approved T8 (`a54a6fc2`); its one suggestion is open: the concurrency test waits a fixed 300 ms and does not assert that the request is still pending.
+- **L19** The independent verification (user: "la hacemos") found two high and three medium problems, all inferred from the code. Each one was reproduced with a failing test before its fix. High: removing an unavailable line while an order was unresolved opened a new attempt and could buy the same pieces twice; a registered checkout read prices after waiting for the cart to save, so it could send one the buyer had not seen. Medium: a concurrent cart save restored an archived line; `CART_CHANGED` and login dropped price changes; a line that sold out while buying kept blocking the rest.
+- **L20** Behavior changes: a registered checkout asks to confirm again if the cart changes while it is being saved, as the demo already did. After login the cart keeps the price the guest saw until `/cart` announces the current one.
+- **L21** Left as is (low): order totals are multiplied without rounding (`0.1 * 3`), and a confirmed price is compared in cents. No overcharge was found with two-decimal prices.
+- **L22** T10-T11 evidence: frontend 872 tests, backend 2034, 62 integration tests on a disposable MySQL. The cart race test fails without the check.

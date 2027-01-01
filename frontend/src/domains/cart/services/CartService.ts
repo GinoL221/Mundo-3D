@@ -11,7 +11,8 @@ import {
   type APICartSyncPayload,
   type CartItem,
 } from './cartState';
-import { discardPendingSync, scheduleSync } from './cartSync';
+import { discardPendingSync, holdCartSync, scheduleSync } from './cartSync';
+import { isUnresolvedPurchase } from './checkoutAttempt';
 import {
   hydrateFromServer,
   refreshGuestCart,
@@ -116,10 +117,15 @@ export class CartService {
   static removeFromCart(productId: number): void {
     if (!CartService.ensureCurrentCart()) return;
     const current = cartItems.get();
-    CartService.applyMutation(
-      current.filter((item) => item.productId !== productId),
-      current,
-    );
+    const updated = current.filter((item) => item.productId !== productId);
+    // Removing what could not be bought does not start a different purchase.
+    if (isUnresolvedPurchase(updated)) {
+      cartItems.set(updated);
+      persistCart(updated);
+      holdCartSync();
+      return;
+    }
+    CartService.applyMutation(updated, current);
   }
 
   private static applyMutation(updated: CartItem[], previous: CartItem[]): void {

@@ -1,4 +1,5 @@
 import { formatPrice } from '../../../lib/format/price';
+import { hydrateFromServer } from './cartHydration';
 import { applyCurrentPrices } from './cartState';
 
 /** One line of a `409 PRICE_CHANGED` response. */
@@ -11,6 +12,17 @@ export interface PriceChange {
 
 export function formatPriceChange(name: string, oldPrice: number, newPrice: number): string {
   return `"${name}": antes ${formatPrice(oldPrice)}, ahora ${formatPrice(newPrice)}.`;
+}
+
+/** Loads the server's cart after a rejection, with the price changes it brought. */
+export async function refreshRejectedCart(): Promise<{ ok: boolean; lines: string[] }> {
+  const { ok, priceDrifts } = await hydrateFromServer();
+  return {
+    ok,
+    lines: (priceDrifts ?? []).map(({ name, oldPrice, newPrice }) =>
+      formatPriceChange(name, oldPrice, newPrice),
+    ),
+  };
 }
 
 /** Updates the cart and explains it. The buyer has to confirm the purchase again. */
