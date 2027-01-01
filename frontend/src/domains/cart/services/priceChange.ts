@@ -1,6 +1,9 @@
-import { formatPrice } from '../../../lib/format/price';
 import { hydrateFromServer } from './cartHydration';
 import { applyCurrentPrices } from './cartState';
+
+// Domains do not import shared code; priceChange.test.ts keeps both formats equal.
+const priceFormatter = new Intl.NumberFormat('es-AR');
+const formatPrice = (amount: number): string => `$ ${priceFormatter.format(amount)}`;
 
 /** One line of a `409 PRICE_CHANGED` response. */
 export interface PriceChange {
