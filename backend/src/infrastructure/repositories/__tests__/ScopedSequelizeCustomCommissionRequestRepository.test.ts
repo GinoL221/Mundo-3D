@@ -1,4 +1,4 @@
-import { ForeignKeyConstraintError, Op } from 'sequelize';
+import { ForeignKeyConstraintError, Op, Transaction } from 'sequelize';
 import type { CustomCommissionRequestInstance } from '../../../database/models/db';
 import { SelectedProductNotFoundException } from '../../../domain/exceptions/SelectedProductNotFoundException';
 import { ScopedSequelizeCustomCommissionRequestRepository } from '../ScopedSequelizeCustomCommissionRequestRepository';
@@ -12,9 +12,17 @@ test('keeps creation, expiry boundaries, purge counts and errors on the injected
   const findAll = jest.fn();
   const destroy = jest.fn();
   const model = { create, findAll, destroy };
+  const findProduct = jest.fn().mockResolvedValue({ idProduct: 44 });
+  const transaction = {} as Transaction;
   const repository = new ScopedSequelizeCustomCommissionRequestRepository({
     CustomCommissionRequest:
       model as unknown as typeof import('../../../database/models/db').CustomCommissionRequest,
+    Product: {
+      findOne: findProduct,
+    } as unknown as typeof import('../../../database/models/db').Product,
+    sequelize: {
+      transaction: (run: (tx: Transaction) => unknown) => run(transaction),
+    } as unknown as typeof import('../../../database/models/db').sequelize,
   });
   const createdAt = new Date('2026-09-01T00:00:00Z');
   const expiresAt = new Date('2026-10-01T00:00:00Z');
@@ -31,7 +39,13 @@ test('keeps creation, expiry boundaries, purge counts and errors on the injected
   const row = { ...input, idCustomCommissionRequest: 8 } as CustomCommissionRequestInstance;
   create.mockResolvedValueOnce(row);
   expect(await repository.create(input)).toEqual({ ...input, idCustomCommissionRequest: 8 });
-  expect(create).toHaveBeenCalledWith(input);
+  expect(create).toHaveBeenCalledWith(input, { transaction });
+  expect(findProduct).toHaveBeenCalledWith({
+    attributes: ['idProduct'],
+    where: { idProduct: 44, archivedAt: null },
+    lock: Transaction.LOCK.SHARE,
+    transaction,
+  });
   findAll.mockResolvedValueOnce([{ ...row, idProduct: undefined }]);
   expect(await repository.listActive(expiresAt)).toEqual([
     { ...input, idProduct: null, idCustomCommissionRequest: 8 },
@@ -51,6 +65,10 @@ test('keeps creation, expiry boundaries, purge counts and errors on the injected
   destroy.mockResolvedValueOnce(3);
   await expect(repository.purgeExpired(expiresAt)).resolves.toBe(3);
   expect(destroy).toHaveBeenCalledWith({ where: { expiresAt: { [Op.lte]: expiresAt } } });
+
+  findProduct.mockResolvedValueOnce(null);
+  await expect(repository.create(input)).rejects.toBeInstanceOf(SelectedProductNotFoundException);
+  expect(create).toHaveBeenCalledTimes(1);
 
   const fk = new ForeignKeyConstraintError({ message: 'fk failure' });
   create.mockRejectedValueOnce(fk);
