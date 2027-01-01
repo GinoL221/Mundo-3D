@@ -150,17 +150,15 @@ describe('api/categories routes', () => {
       expect(mockCreateExecute).not.toHaveBeenCalled();
     });
 
-    it('returns 201 for STAFF with a valid nameCategory', async () => {
-      mockCreateExecute.mockResolvedValue({ idCategory: 1, nameCategory: 'Action Figures' });
-
+    it('returns 403 for STAFF (create is ADMIN-only)', async () => {
       const res = await request(app)
         .post('/api/categories')
         .set('Cookie', staffAuth.cookie)
         .set('X-CSRF-Token', staffAuth.csrfToken)
         .send({ nameCategory: 'Action Figures' });
 
-      expect(res.status).toBe(201);
-      expect(mockCreateExecute).toHaveBeenCalledWith({ nameCategory: 'Action Figures' });
+      expect(res.status).toBe(403);
+      expect(mockCreateExecute).not.toHaveBeenCalled();
     });
 
     it('returns 201 for ADMIN with a valid nameCategory', async () => {
@@ -253,17 +251,15 @@ describe('api/categories routes', () => {
       expect(mockUpdateExecute).not.toHaveBeenCalled();
     });
 
-    it('returns 200 for STAFF', async () => {
-      mockUpdateExecute.mockResolvedValue({ idCategory: 1, nameCategory: 'Updated Name' });
-
+    it('returns 403 for STAFF (update is ADMIN-only)', async () => {
       const res = await request(app)
         .put('/api/categories/1')
         .set('Cookie', staffAuth.cookie)
         .set('X-CSRF-Token', staffAuth.csrfToken)
         .send({ nameCategory: 'Updated Name' });
 
-      expect(res.status).toBe(200);
-      expect(mockUpdateExecute).toHaveBeenCalledWith(1, { nameCategory: 'Updated Name' });
+      expect(res.status).toBe(403);
+      expect(mockUpdateExecute).not.toHaveBeenCalled();
     });
 
     it('returns 200 for ADMIN', async () => {

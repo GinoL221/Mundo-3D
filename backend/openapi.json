@@ -2024,7 +2024,7 @@
         }
       },
       "post": {
-        "summary": "Create a franchise (ADMIN/STAFF)",
+        "summary": "Create a franchise (ADMIN only)",
         "tags": [
           "Franchises"
         ],
@@ -2073,7 +2073,7 @@
             "description": "Not authenticated."
           },
           "403": {
-            "description": "Authenticated but not ADMIN/STAFF."
+            "description": "Authenticated but not ADMIN."
           },
           "409": {
             "description": "DUPLICATE_FRANCHISE_NAME."
@@ -2117,7 +2117,7 @@
         }
       },
       "put": {
-        "summary": "Update a franchise (ADMIN/STAFF)",
+        "summary": "Update a franchise (ADMIN only)",
         "tags": [
           "Franchises"
         ],
@@ -2176,7 +2176,7 @@
             "description": "Not authenticated."
           },
           "403": {
-            "description": "Authenticated but not ADMIN/STAFF."
+            "description": "Authenticated but not ADMIN."
           },
           "404": {
             "description": "Franchise not found."
@@ -2378,7 +2378,7 @@
         }
       },
       "post": {
-        "summary": "Create a category (ADMIN/STAFF)",
+        "summary": "Create a category (ADMIN only)",
         "tags": [
           "Categories"
         ],
@@ -2427,7 +2427,7 @@
             "description": "Not authenticated."
           },
           "403": {
-            "description": "Authenticated but not ADMIN/STAFF."
+            "description": "Authenticated but not ADMIN."
           },
           "409": {
             "description": "DUPLICATE_CATEGORY_NAME."
@@ -2471,7 +2471,7 @@
         }
       },
       "put": {
-        "summary": "Update a category (ADMIN/STAFF)",
+        "summary": "Update a category (ADMIN only)",
         "tags": [
           "Categories"
         ],
@@ -2530,7 +2530,7 @@
             "description": "Not authenticated."
           },
           "403": {
-            "description": "Authenticated but not ADMIN/STAFF."
+            "description": "Authenticated but not ADMIN."
           },
           "404": {
             "description": "Category not found."

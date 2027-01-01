@@ -4,9 +4,8 @@ import { GetFranchiseByIdUseCase } from '../../../application/use-cases/GetFranc
 import { CreateFranchiseUseCase } from '../../../application/use-cases/CreateFranchiseUseCase';
 import { UpdateFranchiseUseCase } from '../../../application/use-cases/UpdateFranchiseUseCase';
 import { DeleteFranchiseUseCase } from '../../../application/use-cases/DeleteFranchiseUseCase';
-import { Role } from '../../../domain/Role';
 import { FranchiseApiController } from '../../controllers/FranchiseApiController';
-import { apiAuthMiddleware, adminGuard, requireRoles } from '../../middlewares/auth';
+import { apiAuthMiddleware, adminGuard } from '../../middlewares/auth';
 import { csrfGuard } from '../../middlewares/csrf';
 import handleValidationErrors from '../../middlewares/handleValidationErrors';
 import {
@@ -38,7 +37,7 @@ const controller = new FranchiseApiController(
  *           application/json:
  *             schema: { type: array, items: { $ref: '#/components/schemas/Franchise' } }
  *   post:
- *     summary: Create a franchise (ADMIN/STAFF)
+ *     summary: Create a franchise (ADMIN only)
  *     tags: [Franchises]
  *     security: [{ cookieAuth: [], csrfHeader: [] }]
  *     requestBody:
@@ -57,7 +56,7 @@ const controller = new FranchiseApiController(
  *             schema: { $ref: '#/components/schemas/Franchise' }
  *       '400': { description: Validation error (missing/blank nameFranchise). }
  *       '401': { description: Not authenticated. }
- *       '403': { description: Authenticated but not ADMIN/STAFF. }
+ *       '403': { description: Authenticated but not ADMIN. }
  *       '409': { description: DUPLICATE_FRANCHISE_NAME. }
  * /franchises/{id}:
  *   get:
@@ -77,7 +76,7 @@ const controller = new FranchiseApiController(
  *       '400': { description: Non-numeric id. }
  *       '404': { description: Franchise not found. }
  *   put:
- *     summary: Update a franchise (ADMIN/STAFF)
+ *     summary: Update a franchise (ADMIN only)
  *     tags: [Franchises]
  *     security: [{ cookieAuth: [], csrfHeader: [] }]
  *     parameters:
@@ -101,7 +100,7 @@ const controller = new FranchiseApiController(
  *             schema: { $ref: '#/components/schemas/Franchise' }
  *       '400': { description: Non-numeric id or validation error. }
  *       '401': { description: Not authenticated. }
- *       '403': { description: Authenticated but not ADMIN/STAFF. }
+ *       '403': { description: Authenticated but not ADMIN. }
  *       '404': { description: Franchise not found. }
  *       '409': { description: DUPLICATE_FRANCHISE_NAME. }
  *   delete:
@@ -127,7 +126,7 @@ router.post(
   '/franchises',
   apiAuthMiddleware,
   csrfGuard,
-  requireRoles(Role.ADMIN, Role.STAFF),
+  adminGuard,
   franchiseCreateValidators,
   handleValidationErrors,
   controller.create,
@@ -136,7 +135,7 @@ router.put(
   '/franchises/:id',
   apiAuthMiddleware,
   csrfGuard,
-  requireRoles(Role.ADMIN, Role.STAFF),
+  adminGuard,
   franchiseUpdateValidators,
   handleValidationErrors,
   controller.update,
