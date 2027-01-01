@@ -2,10 +2,18 @@
 
 This is **not installed or authorized for production**. It accepts exactly `health` or
 `deploy sha256:<64 lowercase hexadecimal characters>` through a forced SSH command.
-The client receives only `ok` or a fixed failure; neither Docker output nor runtime
+The client receives only one of the fixed results below; neither Docker output nor runtime
 configuration is returned. The root helper independently checks its arguments and an
-administrator-controlled repository and digest allowlist. It does not confirm a backup,
+administrator-controlled repository and approved digest. It does not confirm a backup,
 review image provenance, or approve migrations.
+
+| Result | Exit | Meaning |
+| --- | --- | --- |
+| `ok` | 0 | The service answers and runs the pinned image; after `deploy`, the requested one |
+| `unresolved deployment, service ready` | 3 | `health` only: an earlier deployment needs review; the running container answers, whichever image it has |
+| `unresolved deployment, service not ready` | 3 | `health` only: same, and the service does not answer |
+| `request failed` | 1 | Refused or failed; the stage is in the server log |
+| `invalid request` | 2 | Not one of the two accepted commands |
 
 ## Separate approval and host review required
 
@@ -29,13 +37,13 @@ The fixed host layout to be reviewed is:
 | --- | --- |
 | `/usr/local/lib/mundo3d-restricted-deploy/{frontend.py,helper.py}` | Root-owned reviewed programs |
 | `/etc/mundo3d/restricted-deploy/repository` | One lowercase fully qualified image repository, no tag or digest |
-| `/etc/mundo3d/restricted-deploy/approved-digests` | One approved `sha256:` digest per line |
+| `/etc/mundo3d/restricted-deploy/approved-digest` | The single approved `sha256:` digest, one line |
 | `/etc/mundo3d/restricted-deploy/docker/` | Empty, root-controlled Docker client configuration directory (no registry credentials) |
 | `/opt/mundo3d/compose.yaml`, `/opt/mundo3d/.env` | Fixed trusted Compose and existing runtime files |
-| `/var/lib/mundo3d/restricted-deploy/lock` | Pre-created root-owned regular lock file |
+| `/var/lib/mundo3d/restricted-deploy/lock` | Pre-created root-owned regular lock file, mode `0600` |
 | `/var/lib/mundo3d/restricted-deploy/image.env` | Root-owned nonsecret Compose interpolation pin |
 | `/var/lib/mundo3d/restricted-deploy/image.env.next` | Exclusive staging file for atomic pin replacement |
-| `/var/lib/mundo3d/restricted-deploy/uncertain` | Fail-closed operation fence and prior/target evidence |
+| `/var/lib/mundo3d/restricted-deploy/uncertain` | Fail-closed operation fence: prior/target images and stages reached |
 | `/var/lib/mundo3d/restricted-deploy/last-deploy` | Prior/target evidence after a confirmed success |
 
 The hard-coded Compose project is `mundo-3d`, service is `mundo-3d-backend`, and project
@@ -65,23 +73,32 @@ review requirements, not installation instructions or authorization.
 
 1. A person confirms a usable backup and reviews image provenance, content, compatibility,
    and migrations. A digest, successful health check, or allowlist entry is not that approval.
-2. A separate administrator explicitly approves the digest by updating the root-owned
-   allowlist while holding the same exclusive lock used by deployments. This administrative
-   action is not exposed through SSH deployment commands; an administrator must not change
-   approvals concurrently with an operation. Approvals are reusable: before **every** deployment a person must separately confirm a
-   usable backup. The allowlist is neither backup confirmation nor a single-use token.
-3. Send the exact command. Under a nonblocking exclusive lock, the helper checks the current
-   running image and rechecks approval before the mutation fence. It fsyncs prior/target
-   evidence, atomically replaces and fsyncs the pin, pulls, rechecks approval, and starts only
-   the fixed service. It polls readiness for at most 120 seconds, rechecking the intended
-   container and image; it never repeats pull or up. Every subprocess is bounded by both its
-   own timeout and a 540-second monotonic operation deadline; the SSH frontend waits 600
-   seconds. An interrupted or timed-out operation can leave Docker work in progress: stop and
-   inspect rather than retrying.
-4. On any failure or interruption after the fence, stop. An operator must inspect the
-   `uncertain` evidence, actual container/image and migration/backup state before separately
-   authorizing recovery and manual marker removal. Health does not clear the marker. There is
-   no automatic retry, rollback or demo bootstrap. A helper success records `last-deploy`.
+2. A separate administrator approves the digest by replacing the single line in the
+   root-owned `approved-digest` while holding the same exclusive lock used by deployments.
+   Only one digest can be approved, so the SSH key cannot return to an older release. The
+   approval is not consumed: before **every** deployment a person must separately confirm a
+   usable backup. It is neither backup confirmation nor a single-use token.
+3. Send the exact command. Under a nonblocking exclusive lock, the helper:
+   1. Checks the approval and that the running image matches the pin. If the requested image
+      is already running, it only checks readiness and changes nothing.
+   2. Pulls the image, for at most 240 seconds, and checks the approval again. A failure up
+      to here changes neither the service nor the pin, and the command can be sent again.
+   3. Writes the `uncertain` fence, replaces the pin and starts only the fixed service.
+   4. Polls readiness for at most 120 seconds, rechecking the container and image. It never
+      repeats the start.
+
+   Subprocesses share a 540-second deadline; the SSH frontend stops waiting after 600
+   seconds without stopping the helper. An interrupted or timed-out operation can leave
+   Docker work in progress: send `health` and inspect rather than retrying.
+4. On any failure or interruption after the fence, stop. Further deployments are refused and
+   `health` reports the unresolved state without clearing it. Read `uncertain` as root: its
+   last `stage=` line is the last stage entered. From `stage=up` on, migrations may have run.
+   Inspect the container, image, migrations and backup before separately authorizing recovery
+   and manual removal of the marker and any leftover `image.env.next`. There is no automatic
+   retry, rollback or demo bootstrap. A success records `last-deploy`.
+
+Every failure inside the helper also logs `mundo3d-restricted-deploy: failed stage=<name>`
+to the server's syslog, with no other detail.
 
 The marker is a local crash fence, not a substitute for reliable storage, external audit, or
 operator incident handling. A host crash or filesystem I/O failure during the final marker
@@ -95,7 +112,7 @@ the old runtime-file pin and revert the selected image. Before any mutating oper
 the same lock and then inspect the uncertain marker while holding it; if present, stop for
 separately authorized recovery. Keep the lock through the operation: checking the marker
 before acquiring the lock is not sufficient. Do not print Compose configuration or logs.
-For example, the read-only service status operation is:
+The read-only service status operation is:
 
 ```sh
 sudo /usr/bin/flock -n /var/lib/mundo3d/restricted-deploy/lock /usr/bin/env -i \
@@ -106,8 +123,22 @@ sudo /usr/bin/flock -n /var/lib/mundo3d/restricted-deploy/lock /usr/bin/env -i \
   -f /opt/mundo3d/compose.yaml ps
 ```
 
+To apply an authorized change to the runtime file, such as a demo setting, check the marker
+inside the same lock. It exits without starting anything when the lock is taken or the marker
+exists:
+
+```sh
+sudo /usr/bin/flock -n /var/lib/mundo3d/restricted-deploy/lock /bin/sh -c '
+  test ! -e /var/lib/mundo3d/restricted-deploy/uncertain || exit 1
+  exec /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C \
+    DOCKER_CONFIG=/etc/mundo3d/restricted-deploy/docker \
+    /usr/bin/docker compose --project-name mundo-3d --project-directory /opt/mundo3d \
+    --env-file /var/lib/mundo3d/restricted-deploy/image.env \
+    -f /opt/mundo3d/compose.yaml up -d --no-deps mundo-3d-backend'
+```
+
 Only an authorized operator may select another Compose operation, after its own safety
-review. Never use this status example as approval to deploy, recover, or change the pin.
+review. Never use these examples as approval to deploy, recover, or change the pin.
 Human intervention after a failure must reconcile the marker, staging file, persistent pin,
 actual running image, migration state and backup before separately authorizing recovery.
 

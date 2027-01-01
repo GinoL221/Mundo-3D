@@ -6,6 +6,7 @@ import re
 import stat
 import subprocess
 import sys
+import syslog
 import time
 
 ROOT = '/etc/mundo3d/restricted-deploy'
@@ -21,8 +22,14 @@ ID = re.compile(r'sha256:[0-9a-f]{64}\Z', re.ASCII)
 ENV = {'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent', 'LANG': 'C',
        'DOCKER_CONFIG': ROOT + '/docker'}
 DEADLINE = None
+# Keep below the frontend timeout, so a valid operation cannot outlive its request.
 OPERATION_SECONDS = 540
+PULL_SECONDS = 240
 READINESS_SECONDS = 120
+STAGE = 'request'  # Fixed names only: logged on the server, never sent to the SSH client.
+OK = ('ok\n', 0)
+UNRESOLVED_READY = ('unresolved deployment, service ready\n', 3)
+UNRESOLVED_DOWN = ('unresolved deployment, service not ready\n', 3)
 
 
 class Refused(Exception):
@@ -66,16 +73,13 @@ def read_small(path):
     return data
 
 
-def run(args, image=None, timeout=30):
-    env = dict(ENV)
-    if image is not None:
-        env['MUNDO3D_BACKEND_IMAGE'] = image
+def run(args, timeout=30):
     if DEADLINE is not None:
         timeout = min(timeout, DEADLINE - time.monotonic())
         if timeout <= 0:
             raise Refused()
     result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, env=env, timeout=timeout,
+                            stderr=subprocess.DEVNULL, env=ENV, timeout=timeout,
                             check=False)
     if result.returncode != 0 or len(result.stdout) > 4096:
         raise Refused()
@@ -112,8 +116,8 @@ def ready(container):
 
 
 def approved(digest):
-    approvals = read_small(ROOT + '/approved-digests').splitlines()
-    if not approvals or any(not DIGEST.fullmatch(item) for item in approvals) or digest not in approvals:
+    # Exactly one approval: an older release cannot be redeployed once its successor is approved.
+    if not DIGEST.fullmatch(digest) or read_small(ROOT + '/approved-digest') != digest + '\n':
         raise Refused()
 
 
@@ -127,16 +131,27 @@ def pin(repository):
 
 def write_pin(target):
     staging = STATE + '/image.env.next'
-    fd = os.open(staging, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    write_record(staging, os.O_CREAT | os.O_EXCL, 'MUNDO3D_BACKEND_IMAGE=' + target + '\n')
+    os.replace(staging, STATE + '/image.env')
+    sync_dir()
+
+
+def write_record(path, flags, text):
+    fd = os.open(path, os.O_WRONLY | flags | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
-        data = ('MUNDO3D_BACKEND_IMAGE=' + target + '\n').encode('ascii')
+        data = text.encode('ascii')
         if os.write(fd, data) != len(data):
             raise Refused()
         os.fsync(fd)
     finally:
         os.close(fd)
-    os.replace(staging, STATE + '/image.env')
-    sync_dir()
+
+
+def enter(stage, marker=None):
+    global STAGE
+    STAGE = stage
+    if marker is not None:
+        write_record(marker, os.O_APPEND, 'stage=' + stage + '\n')
 
 
 def wait_ready(repository, target):
@@ -177,13 +192,71 @@ def sync_dir():
         os.close(fd)
 
 
+def verified_current(repository):
+    selected = pin(repository)
+    container, image, _ = current(repository)
+    if image != selected:
+        raise Refused()
+    return container, image
+
+
+def unresolved_health(repository):
+    """Report whether the service answers without clearing the marker."""
+    try:
+        ready(current(repository)[0])
+    except (Refused, subprocess.SubprocessError):
+        return UNRESOLVED_DOWN
+    return UNRESOLVED_READY
+
+
+def deploy(repository, digest, marker):
+    target = repository + '@' + digest
+    enter('approval')
+    approved(digest)
+    if os.path.lexists(STATE + '/image.env.next'):
+        raise Refused()
+    enter('current')
+    container, prior = verified_current(repository)
+    if prior == target:
+        ready(container)  # Repeated request: keep the recorded previous image.
+        return OK
+    # Pull before the fence: a registry failure leaves nothing to recover.
+    enter('pull')
+    run([DOCKER, 'pull', '--quiet', target], timeout=PULL_SECONDS)
+    enter('approval')
+    approved(digest)
+    evidence = 'previous=' + prior + '\ntarget=' + target + '\n'
+    # O_EXCL is the durable fail-closed fence before the service or its pin may change.
+    enter('fence')
+    write_record(marker, os.O_CREAT | os.O_EXCL, evidence)
+    sync_dir()
+    enter('pin', marker)
+    write_pin(target)
+    enter('up', marker)  # From here on, migrations may have started.
+    compose('up', '-d', '--no-deps', SERVICE, timeout=120)
+    enter('readiness', marker)
+    wait_ready(repository, target)
+    # Keep prior/target evidence after a confirmed success as well.
+    enter('evidence', marker)
+    evidence_path = STATE + '/last-deploy'
+    if os.path.lexists(evidence_path):
+        trusted(evidence_path, secret=True)
+    write_record(evidence_path, os.O_CREAT | os.O_TRUNC, evidence)
+    sync_dir()
+    os.unlink(marker)
+    sync_dir()
+    return OK
+
+
 def operate(argv):
     global DEADLINE
     DEADLINE = time.monotonic() + OPERATION_SECONDS
+    enter('request')
     if not (argv == ['health'] or (len(argv) == 2 and argv[0] == 'deploy' and DIGEST.fullmatch(argv[1]))):
         raise Refused()
     if os.geteuid() != 0:
         raise Refused()
+    enter('trust')
     for path in (ROOT, STATE, ROOT + '/docker'):
         trusted(path, directory=True)
     try:
@@ -199,65 +272,35 @@ def operate(argv):
     if not REPOSITORY.fullmatch(repository):
         raise Refused()
     lock_path = STATE + '/lock'
-    trusted(lock_path)
+    trusted(lock_path, secret=True)  # A readable lock could be held by any local user.
+    enter('lock')
     lock = os.open(lock_path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         marker = STATE + '/uncertain'
         if os.path.lexists(marker):
-            raise Refused()
-        if argv[0] == 'deploy':
-            approved(argv[1])
-        selected = pin(repository)
-        container, prior, _ = current(repository)
-        if prior != selected:
-            raise Refused()
+            enter('unresolved')
+            if argv[0] != 'health':
+                raise Refused()
+            return unresolved_health(repository)
         if argv[0] == 'health':
-            ready(container)
-            return
-        target = repository + '@' + argv[1]
-        approved(argv[1])
-        # O_EXCL is the durable fail-closed fence before Docker may mutate anything.
-        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        try:
-            evidence = ('previous=' + prior + '\ntarget=' + target + '\n').encode('ascii')
-            if os.write(fd, evidence) != len(evidence):
-                raise Refused()
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        sync_dir()
-        write_pin(target)
-        compose('pull', SERVICE, timeout=120)
-        approved(argv[1])
-        compose('up', '-d', '--no-deps', SERVICE, timeout=120)
-        wait_ready(repository, target)
-        # Keep prior/target evidence after a confirmed success as well.
-        evidence_path = STATE + '/last-deploy'
-        if os.path.lexists(evidence_path):
-            trusted(evidence_path, secret=True)
-        evidence_fd = os.open(evidence_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        try:
-            if os.write(evidence_fd, evidence) != len(evidence):
-                raise Refused()
-            os.fsync(evidence_fd)
-        finally:
-            os.close(evidence_fd)
-        sync_dir()
-        os.unlink(marker)
-        sync_dir()
+            enter('health')
+            ready(verified_current(repository)[0])
+            return OK
+        return deploy(repository, argv[1], marker)
     finally:
         os.close(lock)
 
 
 def main():
     try:
-        operate(sys.argv[1:])
+        message, code = operate(sys.argv[1:])
     except (Refused, OSError, ValueError, UnicodeError, subprocess.SubprocessError):
+        syslog.syslog('mundo3d-restricted-deploy: failed stage=' + STAGE)
         sys.stderr.write('request failed\n')
         return 1
-    sys.stdout.write('ok\n')
-    return 0
+    sys.stdout.write(message)
+    return code
 
 
 if __name__ == '__main__':

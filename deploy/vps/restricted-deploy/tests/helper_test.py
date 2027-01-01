@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SPEC = importlib.util.spec_from_file_location('helper', pathlib.Path(__file__).resolve().parents[1] / 'helper.py')
 assert SPEC is not None and SPEC.loader is not None
@@ -31,13 +31,14 @@ class HelperTests(unittest.TestCase):
         base = pathlib.Path(self.tmp.name)
         (base / 'docker').mkdir()
         (base / 'repository').write_text(REPO + '\n')
-        (base / 'approved-digests').write_text(B + '\n')
+        (base / 'approved-digest').write_text(B + '\n')
         (base / 'image.env').write_text('MUNDO3D_BACKEND_IMAGE=' + REPO + '@' + A + '\n')
         (base / 'lock').touch()
         self.base = base
         self.patches = [patch.object(h, 'ROOT', str(base)), patch.object(h, 'STATE', str(base)),
                         patch.object(h, 'COMPOSE', str(base / 'compose')),
                         patch.object(h, 'RUNTIME', str(base / 'runtime')),
+                        patch.object(h, 'DEADLINE', None), patch.object(h.syslog, 'syslog'),
                         patch.object(h.os, 'geteuid', return_value=0), patch.object(h, 'trusted')]
         for p in self.patches:
             p.start()
@@ -64,6 +65,20 @@ class HelperTests(unittest.TestCase):
         self.rp.start()
         self.addCleanup(self.cp.stop)
         self.addCleanup(self.rp.stop)
+
+    def ops(self):
+        return [c[0][1] if c[0][0] == h.DOCKER else c[0][0] for c in self.calls]
+
+    def assert_untouched(self):
+        self.assertFalse((self.base / 'uncertain').exists())
+        self.assertEqual((self.base / 'image.env').read_text(), 'MUNDO3D_BACKEND_IMAGE=' + REPO + '@' + A + '\n')
+        self.assertNotIn('up', self.ops())
+
+    def public(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(h.sys, 'argv', ['helper.py', *args]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = h.main()
+        return code, out.getvalue(), err.getvalue()
 
     def test_grammar_and_approval_are_nonmutating(self):
         for args in [[], ['health', 'x'], ['deploy'], ['deploy', A], ['deploy', B.upper()], ['deploy', B, 'x']]:
@@ -122,32 +137,69 @@ class HelperTests(unittest.TestCase):
             h.operate(['deploy', B])
         self.assertTrue((self.base / 'uncertain').exists())
         self.assertEqual((self.base / 'image.env').read_text(), 'MUNDO3D_BACKEND_IMAGE=' + REPO + '@' + A + '\n')
-        self.assertNotIn('pull', [c[0][0] for c in self.calls])
+        self.assertNotIn('up', self.ops())
 
-    def test_approval_revoked_before_fence_causes_no_mutation(self):
-        old = h.current
-        def revoke(repository):
-            result = old(repository)
-            (self.base / 'approved-digests').write_text(A + '\n')
-            return result
-        with patch.object(h, 'current', side_effect=revoke), self.assertRaises(h.Refused):
-            h.operate(['deploy', B])
-        self.assertFalse((self.base / 'uncertain').exists())
-        self.assertEqual((self.base / 'image.env').read_text(), 'MUNDO3D_BACKEND_IMAGE=' + REPO + '@' + A + '\n')
-        self.assertNotIn('pull', [c[0][0] for c in self.calls])
-
-    def test_approval_revoked_during_pull_blocks_up_and_preserves_marker(self):
-        old = h.compose.side_effect
-        def revoke(*args, **kwargs):
-            result = old(*args, **kwargs)
-            if args[0] == 'pull':
-                (self.base / 'approved-digests').write_text(A + '\n')
-            return result
-        h.compose.side_effect = revoke
+    def test_approval_revoked_during_pull_changes_nothing(self):
+        old = h.run.side_effect
+        def revoke(args, **kwargs):
+            if args[1] == 'pull':
+                (self.base / 'approved-digest').write_text(A + '\n')
+            return old(args, **kwargs)
+        h.run.side_effect = revoke
         with self.assertRaises(h.Refused):
             h.operate(['deploy', B])
-        self.assertTrue((self.base / 'uncertain').exists())
-        self.assertNotIn('up', [c[0][0] for c in self.calls])
+        self.assertIn('pull', self.ops())
+        self.assert_untouched()
+
+    def test_only_one_digest_can_be_approved(self):
+        (self.base / 'approved-digest').write_text(A + '\n' + B + '\n')
+        with self.assertRaises(h.Refused):
+            h.operate(['deploy', B])
+        self.assertEqual(self.calls, [])
+        self.assert_untouched()
+
+    def test_pull_failure_changes_nothing_and_can_be_retried(self):
+        old = h.run.side_effect
+        def fail(args, **kwargs):
+            if args[1] == 'pull':
+                raise subprocess.TimeoutExpired('docker', 1)
+            return old(args, **kwargs)
+        h.run.side_effect = fail
+        self.assertEqual(self.public('deploy', B), (1, '', 'request failed\n'))
+        h.syslog.syslog.assert_called_once_with('mundo3d-restricted-deploy: failed stage=pull')
+        self.assert_untouched()
+        h.run.side_effect = old
+        self.assertEqual(self.public('deploy', B), (0, 'ok\n', ''))
+        self.assertIn((h.DOCKER, 'pull', '--quiet', REPO + '@' + B), [c[0] for c in self.calls])
+
+    def test_leftover_staging_pin_is_refused_before_fence(self):
+        (self.base / 'image.env.next').touch()
+        with self.assertRaises(h.Refused):
+            h.operate(['deploy', B])
+        self.assertEqual(self.calls, [])
+        self.assert_untouched()
+
+    def test_repeating_the_running_digest_keeps_evidence(self):
+        h.operate(['deploy', B])
+        evidence = (self.base / 'last-deploy').read_text()
+        self.calls.clear()
+        self.assertEqual(self.public('deploy', B), (0, 'ok\n', ''))
+        self.assertEqual((self.base / 'last-deploy').read_text(), evidence)
+        self.assertNotIn('pull', self.ops())
+        self.assertNotIn('up', self.ops())
+        self.assertIn('exec', self.ops())
+
+    def test_pin_or_image_mismatch_is_refused_before_mutation(self):
+        self.actual = REPO + '@' + B
+        with self.assertRaises(h.Refused):
+            h.operate(['health'])
+        self.actual = REPO + '@' + A
+        old = h.run.side_effect
+        h.run.side_effect = lambda args, **kw: 'sha256:' + 'e' * 64 if args[1] == 'image' else old(args, **kw)
+        with self.assertRaises(h.Refused):
+            h.operate(['deploy', B])
+        self.assertNotIn('pull', self.ops())
+        self.assert_untouched()
 
     def test_health_and_deploy_verify_image_and_readiness(self):
         h.operate(['health'])
@@ -155,27 +207,31 @@ class HelperTests(unittest.TestCase):
         h.operate(['deploy', B])
         self.assertFalse((self.base / 'uncertain').exists())
         self.assertEqual((self.base / 'last-deploy').read_text(), 'previous=' + REPO + '@' + A + '\ntarget=' + REPO + '@' + B + '\n')
-        operations = [c[0][0] for c in self.calls]
+        operations = self.ops()
         self.assertIn('pull', operations)
         self.assertIn('up', operations)
         execs = [c for c in self.calls if c[0][:2] == (h.DOCKER, 'exec')]
         self.assertEqual(len(execs), 2)
         self.assertEqual(execs[-1][0][2], CID)
 
-    def test_failure_after_marker_retains_evidence_and_blocks_health(self):
+    def test_failure_after_marker_records_stage_and_health_reports_it(self):
         old = h.compose.side_effect
         def fail(*args, **kwargs):
-            if args[0] == 'pull':
+            if args[0] == 'up':
                 raise subprocess.TimeoutExpired('docker', 120)
             return old(*args, **kwargs)
         h.compose.side_effect = fail
-        with self.assertRaises(subprocess.TimeoutExpired):
-            h.operate(['deploy', B])
-        self.assertEqual((self.base / 'uncertain').read_text(), 'previous=' + REPO + '@' + A + '\ntarget=' + REPO + '@' + B + '\n')
-        count = len(self.calls)
-        with self.assertRaises(h.Refused):
-            h.operate(['health'])
-        self.assertEqual(len(self.calls), count)
+        self.assertEqual(self.public('deploy', B), (1, '', 'request failed\n'))
+        h.syslog.syslog.assert_called_once_with('mundo3d-restricted-deploy: failed stage=up')
+        marker = 'previous=' + REPO + '@' + A + '\ntarget=' + REPO + '@' + B + '\nstage=pin\nstage=up\n'
+        self.assertEqual((self.base / 'uncertain').read_text(), marker)
+        self.assertEqual(self.public('health'), (3, 'unresolved deployment, service ready\n', ''))
+        with patch.object(h, 'ready', side_effect=h.Refused()):
+            self.assertEqual(self.public('health'), (3, 'unresolved deployment, service not ready\n', ''))
+        before = len(self.calls)
+        self.assertEqual(self.public('deploy', B), (1, '', 'request failed\n'))
+        self.assertEqual(len(self.calls), before)
+        self.assertEqual((self.base / 'uncertain').read_text(), marker)
 
     def test_nonempty_docker_config_is_rejected_without_calls(self):
         (self.base / 'docker' / 'config.json').write_text('untrusted fixture')
@@ -202,8 +258,8 @@ class HelperTests(unittest.TestCase):
         self.actual = REPO + '@' + 'not-a-digest'
         with self.assertRaises(h.Refused):
             h.operate(['deploy', B])
-        self.assertFalse((self.base / 'uncertain').exists())
-        self.assertNotIn('pull', [c[0][0] for c in self.calls])
+        self.assertNotIn('pull', self.ops())
+        self.assert_untouched()
 
     def test_interrupted_mutation_retains_marker(self):
         old = h.compose.side_effect
@@ -216,14 +272,14 @@ class HelperTests(unittest.TestCase):
             h.operate(['deploy', B])
         self.assertTrue((self.base / 'uncertain').exists())
 
-    def test_process_killed_after_fence_blocks_later_public_health(self):
+    def test_process_killed_after_fence_is_reported_and_blocks_deploy(self):
         ready_read, ready_write = os.pipe()
         child = os.fork()
         if child == 0:
             os.close(ready_read)
             old = h.compose.side_effect
             def pause(*args, **kwargs):
-                if args[0] == 'pull':
+                if args[0] == 'up':
                     os.write(ready_write, b'1')
                     signal.pause()
                 return old(*args, **kwargs)
@@ -241,21 +297,18 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(os.WTERMSIG(status), signal.SIGKILL)
         finally:
             os.close(ready_read)
-        self.assertEqual((self.base / 'uncertain').read_text(), 'previous=' + REPO + '@' + A + '\ntarget=' + REPO + '@' + B + '\n')
-        out, err = io.StringIO(), io.StringIO()
-        with patch.object(h.sys, 'argv', ['helper.py', 'health']), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            self.assertEqual(h.main(), 1)
-        self.assertEqual(out.getvalue(), '')
-        self.assertEqual(err.getvalue(), 'request failed\n')
-        self.assertEqual(self.calls, [])
-        self.assertTrue((self.base / 'uncertain').exists())
+        marker = 'previous=' + REPO + '@' + A + '\ntarget=' + REPO + '@' + B + '\nstage=pin\nstage=up\n'
+        self.assertEqual((self.base / 'uncertain').read_text(), marker)
+        self.assertEqual(self.public('health'), (3, 'unresolved deployment, service ready\n', ''))
+        self.assertEqual(self.public('deploy', B), (1, '', 'request failed\n'))
+        self.assertEqual((self.base / 'uncertain').read_text(), marker)
 
     def test_frontend_rejected_requests_never_call_sudo_or_change_state(self):
         frontend = pathlib.Path(__file__).resolve().parents[1] / 'frontend.py'
         for command in ['', 'health ', 'health; id', 'deploy', 'deploy ' + B + ' extra']:
             before = {p.name: p.read_bytes() for p in self.base.iterdir() if p.is_file()}
             out, err = io.StringIO(), io.StringIO()
-            with self.subTest(command=command), patch.dict(os.environ, {'SSH_ORIGINAL_COMMAND': command}, clear=True), patch.object(h.sys, 'argv', [str(frontend)]), patch.object(subprocess, 'run') as call, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as exit_code:
+            with self.subTest(command=command), patch.dict(os.environ, {'SSH_ORIGINAL_COMMAND': command}, clear=True), patch.object(h.sys, 'argv', [str(frontend)]), patch.object(subprocess, 'Popen') as call, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as exit_code:
                 runpy.run_path(str(frontend), run_name='__main__')
             self.assertEqual(exit_code.exception.code, 2)
             self.assertEqual(out.getvalue(), '')
@@ -288,14 +341,40 @@ class HelperTests(unittest.TestCase):
                 h.trusted('/parent/file')
         trust_patch.start()
 
+    def test_trust_accepts_valid_paths_and_rejects_each_violation(self):
+        trust_patch = self.patches[-1]
+        trust_patch.stop()
+        def info(kind, mode, links=1):
+            return SimpleNamespace(st_uid=0, st_mode=kind | mode, st_nlink=links)
+        folder, private, public = info(stat.S_IFDIR, 0o755), info(stat.S_IFREG, 0o600), info(stat.S_IFREG, 0o644)
+        for leaf, options, accepted in [
+            (public, {}, True), (private, {'secret': True}, True), (folder, {'directory': True}, True),
+            (public, {'secret': True}, False), (info(stat.S_IFREG, 0o600, 2), {}, False),
+            (folder, {}, False), (private, {'directory': True}, False),
+        ]:
+            with self.subTest(leaf=leaf, options=options), patch.object(h.os, 'lstat', side_effect=[folder, folder, leaf]):
+                if accepted:
+                    h.trusted('/parent/file', **options)
+                else:
+                    with self.assertRaises(h.Refused):
+                        h.trusted('/parent/file', **options)
+        trust_patch.start()
+
     def test_subprocess_environment_and_timeout(self):
         self.rp.stop()
         with patch.object(h.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, b'')) as call:
-            h.run(['/usr/bin/docker', 'version'], image=REPO + '@' + B)
+            h.run(['/usr/bin/docker', 'version'])
         kwargs = call.call_args.kwargs
-        self.assertEqual(kwargs['env'], {**h.ENV, 'MUNDO3D_BACKEND_IMAGE': REPO + '@' + B})
+        self.assertEqual(kwargs['env'], h.ENV)
         self.assertEqual(kwargs['timeout'], 30)
         self.assertEqual(kwargs['stderr'], subprocess.DEVNULL)
+        self.rp.start()
+
+    def test_subprocess_failure_or_oversized_output_is_refused(self):
+        self.rp.stop()
+        for result in [subprocess.CompletedProcess([], 1, b''), subprocess.CompletedProcess([], 0, b'x' * 4097)]:
+            with self.subTest(code=result.returncode), patch.object(h.subprocess, 'run', return_value=result), self.assertRaises(h.Refused):
+                h.run(['/usr/bin/docker', 'version'])
         self.rp.start()
 
     def test_subprocess_deadline_caps_timeout(self):
@@ -307,20 +386,30 @@ class HelperTests(unittest.TestCase):
 
     def test_frontend_valid_requests_use_fixed_sudo_and_hide_output(self):
         frontend = pathlib.Path(__file__).resolve().parents[1] / 'frontend.py'
-        for command, result, code, output, error in [
-            ('health', subprocess.CompletedProcess([], 0, b'ok\n'), 0, 'ok\n', ''),
-            ('deploy ' + B, subprocess.CompletedProcess([], 1, b'secret fixture'), 1, '', 'request failed\n'),
-            ('health', subprocess.CompletedProcess([], 0, b'ok\nsecret fixture'), 1, '', 'request failed\n'),
+        ready, down = b'unresolved deployment, service ready\n', b'unresolved deployment, service not ready\n'
+        for command, returncode, stdout, code, output, error in [
+            ('health', 0, b'ok\n', 0, 'ok\n', ''),
+            ('health', 3, ready, 3, ready.decode(), ''),
+            ('health', 3, down, 3, down.decode(), ''),
+            ('health', 0, ready, 1, '', 'request failed\n'),
+            ('deploy ' + B, 1, b'secret fixture', 1, '', 'request failed\n'),
+            ('health', 0, b'ok\nsecret fixture', 1, '', 'request failed\n'),
+            ('deploy ' + B, None, subprocess.TimeoutExpired('sudo', 600), 1, '', 'request failed\n'),
         ]:
             out, err = io.StringIO(), io.StringIO()
-            with self.subTest(command=command), patch.dict(h.os.environ, {'SSH_ORIGINAL_COMMAND': command, 'DOCKER_HOST': 'evil', 'PYTHONPATH': '/evil'}, clear=True), patch.object(h.sys, 'argv', [str(frontend)]), patch.object(subprocess, 'run', return_value=result) as call, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as exit_code:
+            process = Mock(returncode=returncode)
+            process.communicate.side_effect = [stdout if isinstance(stdout, Exception) else (stdout, None)]
+            with self.subTest(command=command, stdout=stdout), patch.dict(h.os.environ, {'SSH_ORIGINAL_COMMAND': command, 'DOCKER_HOST': 'evil', 'PYTHONPATH': '/evil'}, clear=True), patch.object(h.sys, 'argv', [str(frontend)]), patch.object(subprocess, 'Popen', return_value=process) as call, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as exit_code:
                 runpy.run_path(str(frontend), run_name='__main__')
             self.assertEqual(exit_code.exception.code, code)
             self.assertEqual(out.getvalue(), output)
             self.assertEqual(err.getvalue(), error)
             self.assertEqual(call.call_args.args[0], ['/usr/bin/sudo', '-n', '/usr/bin/python3', '-I', '/usr/local/lib/mundo3d-restricted-deploy/helper.py', *command.split(' ')])
             self.assertEqual(call.call_args.kwargs['env'], {'PATH': '/usr/bin:/bin', 'LANG': 'C'})
-            self.assertEqual(call.call_args.kwargs['timeout'], 600)
+            process.communicate.assert_called_once_with(timeout=600)
+            # The child runs as root: waiting for it after the timeout could block forever.
+            process.wait.assert_not_called()
+            process.kill.assert_not_called()
 
     def test_public_helper_hides_errors(self):
         with patch.object(h, 'operate', side_effect=OSError('secret fixture')), patch.object(h.sys, 'argv', ['helper.py', 'health']):

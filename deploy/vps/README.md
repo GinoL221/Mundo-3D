@@ -44,7 +44,7 @@ enters a crash loop: each restart re-runs migrations.
 
 A proposed bounded SSH deployment interface and its local-only tests are documented in
 [`restricted-deploy/README.md`](restricted-deploy/README.md). It is not installed or approved
-for production. Installation, digest allowlisting, backup confirmation, and real host
+for production. Installation, digest approval, backup confirmation, and real host
 validation each remain human-controlled. After installation, the nonsecret persistent pin and
 canonical Compose context replace the legacy manual image-interpolation procedure below.
 
@@ -65,6 +65,8 @@ here. Use `DEMO_SANDBOX_RECOVER_ON_BOOT=true` only while this VPS is the single 
 
 ## Shutdown
 
-Before restricted-interface installation, `docker compose stop` sends SIGTERM to the image's supervisor (PID 1), which forwards it to the
+`docker compose stop` sends SIGTERM to the image's supervisor (PID 1), which forwards it to the
 server for its graceful drain. `init: true` is deliberately not used: tini would deliver the
-signal to the supervisor during migrations and stop it mid-migration.
+signal to the supervisor during migrations and stop it mid-migration. After
+restricted-interface installation the behavior is the same, but run it through the
+[canonical Compose context](restricted-deploy/README.md#canonical-manual-compose-context-after-installation).
