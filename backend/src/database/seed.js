@@ -226,6 +226,9 @@ async function syncCatalogData(db) {
         ...txOpts,
       });
 
+      // An archived product keeps its data and stays off sale.
+      if (existing?.archivedAt) continue;
+
       if (existing) {
         const nextStock = Number(existing.stock ?? 0) > 0 ? Number(existing.stock) : mapped.stock;
         await existing.update({ ...mapped, stock: nextStock }, txOpts);

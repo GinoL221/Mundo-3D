@@ -42,6 +42,7 @@ export interface ProductRepositoryPort {
       | 'Finish'
       | 'ProductionTime'
       | 'Stock'
+      | 'archived'
     >,
   ): Promise<Product>;
   // `stock` is intentionally excluded — PUT /api/products/:id MUST NOT modify stock

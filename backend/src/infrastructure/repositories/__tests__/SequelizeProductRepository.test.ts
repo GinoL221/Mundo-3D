@@ -300,12 +300,11 @@ describe('SequelizeProductRepository', () => {
 
   describe('update', () => {
     it('should update the product and return updated entity', async () => {
-      const mockUpdate = jest.fn();
+      const mockUpdate = jest.mocked(db.Product.update).mockResolvedValue([1]);
       const mockInstance = {
         idProduct: 1,
         nameProduct: 'Product A',
         price: '100.50',
-        update: mockUpdate,
       };
 
       const mockFetchedInstance = {
@@ -327,7 +326,12 @@ describe('SequelizeProductRepository', () => {
 
       const result = await repository.update(1, { nameProduct: 'Product A Updated', price: 120.0 });
 
-      expect(mockUpdate).toHaveBeenCalledWith({ nameProduct: 'Product A Updated', price: 120.0 });
+      expect(mockUpdate).toHaveBeenCalledWith(
+        { nameProduct: 'Product A Updated', price: 120.0 },
+        {
+          where: { idProduct: 1, archivedAt: null },
+        },
+      );
       expect(result?.nameProduct).toBe('Product A Updated');
       expect(result?.price).toBe(120.0);
 
@@ -337,10 +341,9 @@ describe('SequelizeProductRepository', () => {
     });
 
     it('should update other fields like description, image, idCategory, idFranchise', async () => {
-      const mockUpdate = jest.fn();
+      const mockUpdate = jest.mocked(db.Product.update).mockResolvedValue([1]);
       const mockInstance = {
         idProduct: 1,
-        update: mockUpdate,
       };
 
       const mockFetchedInstance = {
@@ -365,12 +368,17 @@ describe('SequelizeProductRepository', () => {
         idFranchise: 21,
       });
 
-      expect(mockUpdate).toHaveBeenCalledWith({
-        descriptionProduct: 'New Desc',
-        image: 'new.jpg',
-        idCategory: 11,
-        idFranchise: 21,
-      });
+      expect(mockUpdate).toHaveBeenCalledWith(
+        {
+          descriptionProduct: 'New Desc',
+          image: 'new.jpg',
+          idCategory: 11,
+          idFranchise: 21,
+        },
+        {
+          where: { idProduct: 1, archivedAt: null },
+        },
+      );
       expect(result?.descriptionProduct).toBe('New Desc');
       expect(result?.image).toBe('new.jpg');
     });
@@ -379,6 +387,15 @@ describe('SequelizeProductRepository', () => {
       jest.mocked(db.Product.findByPk).mockResolvedValue(null);
       const result = await repository.update(999, { nameProduct: 'New Name' });
       expect(result).toBeNull();
+    });
+
+    it('returns null when the product is archived after it was read', async () => {
+      jest
+        .mocked(db.Product.findByPk)
+        .mockResolvedValue({ idProduct: 1 } as unknown as ProductInstance);
+      jest.mocked(db.Product.update).mockResolvedValue([0]);
+
+      expect(await repository.update(1, { nameProduct: 'New name' })).toBeNull();
     });
   });
 
@@ -443,8 +460,8 @@ describe('SequelizeProductRepository', () => {
     });
 
     it('should NOT accept stock through update — persisted stock must be unchanged (spec: Product Update)', async () => {
-      const mockUpdate = jest.fn();
-      const mockInstance = { idProduct: 1, stock: 5, update: mockUpdate };
+      const mockUpdate = jest.mocked(db.Product.update).mockResolvedValue([1]);
+      const mockInstance = { idProduct: 1, stock: 5 };
       const mockFetchedInstance = {
         idProduct: 1,
         nameProduct: 'Product A',
@@ -463,9 +480,15 @@ describe('SequelizeProductRepository', () => {
         stock: 999,
       });
 
-      expect(mockUpdate).toHaveBeenCalledWith({ nameProduct: 'Product A' });
+      expect(mockUpdate).toHaveBeenCalledWith(
+        { nameProduct: 'Product A' },
+        {
+          where: { idProduct: 1, archivedAt: null },
+        },
+      );
       expect(mockUpdate).not.toHaveBeenCalledWith(
         expect.objectContaining({ stock: expect.anything() }),
+        expect.anything(),
       );
       expect(result?.stock).toBe(5);
     });
@@ -837,7 +860,6 @@ describe('SequelizeProductRepository', () => {
       nameProduct: 'Archived',
       price: '10.00',
       archivedAt: new Date(),
-      update: jest.fn(),
     };
 
     beforeEach(() => {
@@ -849,7 +871,7 @@ describe('SequelizeProductRepository', () => {
 
       expect(await repository.findById(1)).toBeNull();
       expect(await repository.update(1, { nameProduct: 'New name' })).toBeNull();
-      expect(archived.update).not.toHaveBeenCalled();
+      expect(db.Product.update).not.toHaveBeenCalled();
       expect(await repository.adjustStock(1, 3)).toBeNull();
     });
 

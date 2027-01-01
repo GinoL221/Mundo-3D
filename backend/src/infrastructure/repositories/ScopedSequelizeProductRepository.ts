@@ -55,6 +55,7 @@ export class ScopedSequelizeProductRepository implements ProductRepositoryPort {
         ? Number(instance.productionTime)
         : null,
       instance.stock !== null && instance.stock !== undefined ? Number(instance.stock) : null,
+      Boolean(instance.archivedAt),
     );
   }
 
@@ -78,7 +79,8 @@ export class ScopedSequelizeProductRepository implements ProductRepositoryPort {
   }
 
   async findById(id: number): Promise<Product | null> {
-    return this.findByIdInternal(id);
+    const product = await this.findByIdInternal(id);
+    return product?.archived ? null : product;
   }
 
   // Private, transaction-aware follow-up read used by `adjustStock`. The
@@ -103,7 +105,7 @@ export class ScopedSequelizeProductRepository implements ProductRepositoryPort {
       ],
       transaction,
     });
-    if (!instance || instance.archivedAt) return null;
+    if (!instance) return null;
     return this.toEntity(instance);
   }
 
@@ -148,6 +150,7 @@ export class ScopedSequelizeProductRepository implements ProductRepositoryPort {
       | 'Finish'
       | 'ProductionTime'
       | 'Stock'
+      | 'archived'
     >,
   ): Promise<Product> {
     const instance = await this.db.Product.create({
@@ -215,9 +218,15 @@ export class ScopedSequelizeProductRepository implements ProductRepositoryPort {
     if (product.finish !== undefined) updatedData.finish = product.finish;
     if (product.productionTime !== undefined) updatedData.productionTime = product.productionTime;
 
-    await instance.update(updatedData);
+    // The product can be archived after the read above.
+    if (Object.keys(updatedData).length > 0) {
+      const [updated] = await this.db.Product.update(updatedData, {
+        where: { idProduct: id, archivedAt: null },
+      });
+      if (updated === 0) return null;
+    }
 
-    return this.findById(id);
+    return this.findByIdInternal(id);
   }
 
   // Every other method treats an archived product as missing, except

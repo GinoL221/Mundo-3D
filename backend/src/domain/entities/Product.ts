@@ -23,6 +23,7 @@ export class Product {
     public readonly finish?: string | null,
     public readonly productionTime?: number | null,
     public readonly stock?: number | null,
+    public readonly archived: boolean = false,
   ) {
     if (price <= 0.0) {
       throw new Error('Price must be greater than 0.00');
