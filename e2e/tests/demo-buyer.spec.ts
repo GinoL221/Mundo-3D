@@ -235,7 +235,9 @@ test('completes full Buyer demo flow over /api/demo/* with m3d_demo_csrf and cle
     delivery: 'pickup',
     method: 'card',
     outcome: 'approved',
-    items: [{ productId: homeProducts[0].idProduct, quantity: 1 }],
+    items: [
+      { productId: homeProducts[0].idProduct, quantity: 1, unitPrice: homeProducts[0].price },
+    ],
   });
   expect(checkoutKey).not.toBe('');
   await page.getByRole('link', { name: 'Seguir mi pedido' }).click();
