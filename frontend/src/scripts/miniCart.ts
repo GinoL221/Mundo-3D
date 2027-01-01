@@ -1,5 +1,6 @@
 import { cartItems, CartService, type CartItem } from '../domains/cart/services/CartService';
-import { isCartCurrent } from '../domains/cart/services/cartState';
+import { getUnavailableLabel } from '../domains/cart/services/cartDisplay';
+import { isCartCurrent, purchasableItems } from '../domains/cart/services/cartState';
 import { isPlaceholderImage } from '../domains/products/adapters/product.adapter';
 import { resolveImageUrl } from '../lib/imageUrl';
 
@@ -106,17 +107,23 @@ function createItemRow(document: Document, item: CartItem): HTMLLIElement {
   const info = document.createElement('div');
   info.className = 'mini-cart__info';
 
-  const nameLink = document.createElement('a');
-  nameLink.className = 'mini-cart__name';
-  nameLink.href = `/product?id=${encodeURIComponent(String(item.productId))}`;
-  nameLink.textContent = item.name;
+  // An archived product has no page to open.
+  const name = document.createElement(item.availability === 'unavailable' ? 'span' : 'a');
+  name.className = 'mini-cart__name';
+  if (item.availability !== 'unavailable') {
+    (name as HTMLAnchorElement).href = `/product?id=${encodeURIComponent(String(item.productId))}`;
+  }
+  name.textContent = item.name;
 
   const meta = document.createElement('p');
   meta.className = 'mini-cart__meta';
   const subtotal = item.unitPrice * item.quantity;
-  meta.textContent = `${item.quantity} × ${formatPrice(item.unitPrice)} · ${formatPrice(subtotal)}`;
+  const unavailable = getUnavailableLabel(item);
+  if (unavailable) li.className += ' mini-cart__item--unavailable';
+  meta.textContent =
+    unavailable ?? `${item.quantity} × ${formatPrice(item.unitPrice)} · ${formatPrice(subtotal)}`;
 
-  info.appendChild(nameLink);
+  info.appendChild(name);
   info.appendChild(meta);
 
   const removeBtn = document.createElement('button');
@@ -185,7 +192,10 @@ export function initializeMiniCart(document: Document): Cleanup {
     }
 
     if (totalEl) {
-      const computedTotal = items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+      const computedTotal = purchasableItems(items).reduce(
+        (sum, item) => sum + item.unitPrice * item.quantity,
+        0,
+      );
       totalEl.textContent = formatPrice(computedTotal);
     }
 

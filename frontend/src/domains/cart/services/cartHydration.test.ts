@@ -5,6 +5,7 @@ import {
   hydrateFromServer,
   mapServerCart,
   mergeCartItems,
+  refreshGuestCart,
   type HydrationResult,
   type ServerCartItemDTO,
 } from './cartHydration';
@@ -299,6 +300,116 @@ describe('hydrateFromServer', () => {
     await vi.advanceTimersByTimeAsync(0);
     return promise;
   }
+
+  describe('availability', () => {
+    it('announces a price that changed while a saved line was out of stock', async () => {
+      stubCookie(`m3d_user=${encodeURIComponent(JSON.stringify({ idUser: 1, idRole: 2 }))}`);
+      cartItems.set([{ productId: 1, name: 'A', image: '', unitPrice: 100, quantity: 1 }]);
+      const respond = (availability: ServerCartItemDTO['availability']) =>
+        fetchMock.mockResolvedValueOnce({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              items: [
+                {
+                  idProduct: 1,
+                  quantity: 1,
+                  unitPrice: 100,
+                  availability,
+                  product: { idProduct: 1, nameProduct: 'A', price: 130, image: null },
+                },
+              ],
+              total: 0,
+            }),
+        });
+
+      respond('out_of_stock');
+      expect((await drain(hydrateFromServer())).priceDrifts).toEqual([]);
+      respond('available');
+      expect((await drain(hydrateFromServer())).priceDrifts).toEqual([
+        { name: 'A', oldPrice: 100, newPrice: 130 },
+      ]);
+    });
+
+    it('maps what the server reports and ignores price changes of lines off sale', () => {
+      const dto = (idProduct: number, availability?: ServerCartItemDTO['availability']) => ({
+        idProduct,
+        quantity: 1,
+        unitPrice: 100,
+        ...(availability && { availability }),
+        product: { idProduct, nameProduct: 'A', price: 120, image: null },
+      });
+      const server = mapServerCart([dto(1, 'available'), dto(2, 'unavailable'), dto(3)]);
+
+      expect(server.map((item) => item.availability)).toEqual([
+        'available',
+        'unavailable',
+        undefined,
+      ]);
+      const local = server.map((item) => ({ ...item, unitPrice: 100 }));
+      expect(detectPriceDrift(local, server)).toHaveLength(2);
+    });
+  });
+
+  describe('refreshGuestCart', () => {
+    const row = (productId: number): CartItem => ({
+      productId,
+      name: `P${productId}`,
+      image: '',
+      unitPrice: 100,
+      quantity: 2,
+    });
+
+    it('updates prices and availability from the catalogue', async () => {
+      cartItems.set([row(1), row(2), row(3)]);
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            products: [
+              { idProduct: 1, nameProduct: 'P1', price: 90, stock: 4 },
+              { idProduct: 2, nameProduct: 'P2', price: 100, stock: 0 },
+            ],
+          }),
+      });
+
+      expect(await refreshGuestCart()).toEqual([{ name: 'P1', oldPrice: 100, newPrice: 90 }]);
+      expect(cartItems.get()).toMatchObject([
+        { productId: 1, unitPrice: 90, quantity: 2, availability: 'available' },
+        { productId: 2, availability: 'out_of_stock' },
+        { productId: 3, unitPrice: 100, availability: 'unavailable' },
+      ]);
+    });
+
+    it('announces a price that changed while the product was out of stock', async () => {
+      cartItems.set([row(1)]);
+      const respond = (stock: number) =>
+        fetchMock.mockResolvedValueOnce({
+          ok: true,
+          json: () =>
+            Promise.resolve({ products: [{ idProduct: 1, nameProduct: 'P1', price: 130, stock }] }),
+        });
+
+      respond(0);
+      expect(await refreshGuestCart()).toEqual([]);
+      respond(3);
+      expect(await refreshGuestCart()).toEqual([{ name: 'P1', oldPrice: 100, newPrice: 130 }]);
+      expect(cartItems.get()).toMatchObject([{ unitPrice: 130, availability: 'available' }]);
+    });
+
+    it.each([
+      ['network failure', () => Promise.reject(new Error('down'))],
+      ['server error', () => Promise.resolve({ ok: false })],
+      ['malformed body', () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })],
+    ])('leaves the cart untouched on %s', async (_case, respond) => {
+      const rows = [row(1)];
+      cartItems.set(rows);
+      fetchMock.mockImplementationOnce(respond);
+
+      expect(await refreshGuestCart()).toEqual([]);
+      expect(cartItems.get()).toBe(rows);
+    });
+  });
 
   describe('guest and failure paths', () => {
     it('resolves {ok:false, reason:"guest"} and never calls fetch when there is no session', async () => {
@@ -634,6 +745,19 @@ describe('hydrateFromServer', () => {
       expect(fetchMock.mock.calls[0][1].method).toBe('GET');
     });
 
+    it('announces in the cart a price that changed before logging in', async () => {
+      stubCookie(LOGGED_IN_COOKIE);
+      cartItems.set([buildItem({ productId: 1, unitPrice: 100, quantity: 1 })]);
+      const product = { idProduct: 1, nameProduct: 'A', price: 130, image: null };
+      stubFetch({ get: () => okGetResponse([buildDto({ idProduct: 1, quantity: 1, product })]) });
+
+      await drain(hydrateFromServer({ mergeLocal: true }));
+      const { priceDrifts } = await drain(hydrateFromServer());
+
+      expect(priceDrifts).toEqual([{ name: 'A', oldPrice: 100, newPrice: 130 }]);
+      expect(cartItems.get()[0].unitPrice).toBe(130);
+    });
+
     it('merges local and server carts and issues exactly one PUT carrying the merged set', async () => {
       stubCookie(LOGGED_IN_COOKIE);
       const local = [{ productId: 1, name: 'Local', image: 'l.jpg', unitPrice: 100, quantity: 2 }];
@@ -656,11 +780,12 @@ describe('hydrateFromServer', () => {
 
       expect(result.ok).toBe(true);
       expect(result.syncScheduled).toBe(true);
+      // The seen price stays until /cart announces the current one.
       expect(result.items).toEqual([
-        { productId: 1, name: 'Server Item', image: 's.jpg', unitPrice: 200, quantity: 5 },
+        { productId: 1, name: 'Server Item', image: 's.jpg', unitPrice: 100, quantity: 5 },
       ]);
       expect(cartItems.get()).toEqual([
-        { productId: 1, name: 'Server Item', image: 's.jpg', unitPrice: 200, quantity: 5 },
+        { productId: 1, name: 'Server Item', image: 's.jpg', unitPrice: 100, quantity: 5 },
       ]);
       const putCalls = fetchMock.mock.calls.filter((call) => call[1].method === 'PUT');
       expect(putCalls).toHaveLength(1);

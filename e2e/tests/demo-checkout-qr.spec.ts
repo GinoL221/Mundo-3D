@@ -90,7 +90,7 @@ async function pendingQr(page: Page) {
   expect(submitted).toEqual({
     delivery: 'pickup',
     method: 'qr',
-    items: [{ productId: product.idProduct, quantity: 1 }],
+    items: [{ productId: product.idProduct, quantity: 1, unitPrice: product.price }],
   });
 
   await page.getByRole('link', { name: 'Ir a pagar' }).click();

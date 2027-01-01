@@ -383,6 +383,25 @@ describe('initializeMiniCart', () => {
     cleanup();
   });
 
+  it('labels lines that cannot be bought and leaves them out of the total', () => {
+    const base = { name: 'Cubo', image: '', unitPrice: 1000, quantity: 1 };
+    cartItems.set([
+      { ...base, productId: 1, availability: 'available' },
+      { ...base, productId: 2, availability: 'out_of_stock' },
+      { ...base, productId: 3, availability: 'unavailable' },
+    ]);
+    const fixture = createMiniCartFixture();
+    const cleanup = initializeMiniCart(fixture.document as unknown as Document);
+
+    const rows = fixture.list.querySelectorAll('.mini-cart__item');
+    const meta = [...rows].map((row) => row.querySelector('.mini-cart__meta')!.textContent);
+    expect(meta.slice(1)).toEqual(['Sin stock', 'Ya no está disponible']);
+    expect(rows[1].querySelector('.mini-cart__name')!.href).toBe('/product?id=2');
+    expect(rows[2].querySelector('.mini-cart__name')!.href).toBeFalsy();
+    expect(fixture.total.textContent).toBe('$ 1.000');
+    cleanup();
+  });
+
   it('restores keyboard focus to the next remove button and then to the empty-state link when removing items', () => {
     vi.spyOn(CartService, 'removeFromCart').mockImplementation((productId: number) => {
       cartItems.set(cartItems.get().filter((item) => item.productId !== productId));

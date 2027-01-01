@@ -11,8 +11,14 @@ import {
   type APICartSyncPayload,
   type CartItem,
 } from './cartState';
-import { discardPendingSync, scheduleSync } from './cartSync';
-import { hydrateFromServer, type HydrationResult, type PriceDrift } from './cartHydration';
+import { discardPendingSync, holdCartSync, scheduleSync } from './cartSync';
+import { isUnresolvedPurchase } from './checkoutAttempt';
+import {
+  hydrateFromServer,
+  refreshGuestCart,
+  type HydrationResult,
+  type PriceDrift,
+} from './cartHydration';
 import {
   checkout,
   type CheckoutErrorCode,
@@ -75,7 +81,9 @@ export class CartService {
     let updated: CartItem[];
     if (existing) {
       updated = current.map((i) =>
-        i.productId === product.id ? { ...i, quantity: i.quantity + qty } : i,
+        i.productId === product.id
+          ? { ...i, quantity: i.quantity + qty, unitPrice: product.price, availability: undefined }
+          : i,
       );
     } else {
       updated = [
@@ -109,10 +117,15 @@ export class CartService {
   static removeFromCart(productId: number): void {
     if (!CartService.ensureCurrentCart()) return;
     const current = cartItems.get();
-    CartService.applyMutation(
-      current.filter((item) => item.productId !== productId),
-      current,
-    );
+    const updated = current.filter((item) => item.productId !== productId);
+    // Removing what could not be bought does not start a different purchase.
+    if (isUnresolvedPurchase(updated)) {
+      cartItems.set(updated);
+      persistCart(updated);
+      holdCartSync();
+      return;
+    }
+    CartService.applyMutation(updated, current);
   }
 
   private static applyMutation(updated: CartItem[], previous: CartItem[]): void {
@@ -141,6 +154,11 @@ export class CartService {
     // Login merges the guest snapshot, never rows left by an expired demo.
     if (options?.mergeLocal && !isCartCurrent()) CartService.loadCartFromStorage();
     return hydrateFromServer(options);
+  }
+
+  /** Current prices and availability for a cart without a session. */
+  static refreshGuestCart(): Promise<PriceDrift[]> {
+    return refreshGuestCart();
   }
 
   // Sole entry point for POST /api/orders (order-checkout spec). Thin

@@ -261,8 +261,12 @@ for (const trigger of ['quantity', 'submit', 'silent'] as const) {
 
     if (trigger === 'submit') {
       await page.locator('.cart__btn-checkout').click();
+      // Expire at submission, not while the dialog is loading payment options.
+      const pay = page.getByRole('button', { name: /^Pagar / });
+      await expect(pay).toBeVisible();
+      await expect(pay).toBeEnabled();
       expired = true;
-      await page.getByRole('button', { name: /^Pagar / }).click();
+      await pay.click();
       await expect(page.locator('#demo-checkout-notice')).toContainText('No reenviamos');
     } else {
       expired = true;

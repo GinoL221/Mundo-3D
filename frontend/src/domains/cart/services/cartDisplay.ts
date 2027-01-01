@@ -1,4 +1,4 @@
-import type { CartItem } from './cartState';
+import { isPurchasable, type CartItem } from './cartState';
 import type { HydrationResult } from './cartHydration';
 
 const DEFAULT_SYNC_ERROR = 'No se pudo sincronizar el carrito con el servidor.';
@@ -8,6 +8,12 @@ const HYDRATION_ERROR_MESSAGE =
 
 export function countCartPieces(items: readonly Pick<CartItem, 'quantity'>[]): number {
   return items.reduce((sum, item) => sum + item.quantity, 0);
+}
+
+/** Why a line cannot be bought now, or null when it can. */
+export function getUnavailableLabel(item: Pick<CartItem, 'availability'>): string | null {
+  if (isPurchasable(item)) return null;
+  return item.availability === 'out_of_stock' ? 'Sin stock' : 'Ya no está disponible';
 }
 
 export function formatCartPieceCount(count: number): string {

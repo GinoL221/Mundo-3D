@@ -41,9 +41,17 @@
 </div>
 
 <div class="cart__container" id="cart-container">
-  <section class="cart__items system-section" id="cart-items-container" aria-label="Productos en el carrito" aria-busy="true">
-    <p class="ui-state cart__loading" id="cart-loading" role="status">Cargando tu carrito…</p>
-  </section>
+  <div class="cart__lists">
+    <section class="cart__items system-section" id="cart-items-container" aria-label="Productos en el carrito" aria-busy="true">
+      <p class="ui-state cart__loading" id="cart-loading" role="status">Cargando tu carrito…</p>
+    </section>
+
+    <section class="cart__unavailable" id="cart-unavailable" aria-labelledby="cart-unavailable-title" hidden>
+      <h2 class="cart__unavailable-title" id="cart-unavailable-title">No disponibles</h2>
+      <p class="cart__unavailable-note" id="cart-unavailable-note">No suman al total. Podés comprar el resto.</p>
+      <div class="cart__items" id="cart-unavailable-items"></div>
+    </section>
+  </div>
 
   <section class="cart__summary system-section" id="cart-summary" aria-labelledby="cart-summary-title" hidden>
     <div class="cart__summary-details">
@@ -127,6 +135,7 @@
     formatSyncErrorMessage,
     getCheckoutButtonLabel,
     getHydrationErrorMessage,
+    getUnavailableLabel,
   } from '../services/cartDisplay';
   import { resolveImageUrl } from '../../../lib/imageUrl';
   import { formatPrice } from '../../../lib/format/price';
@@ -137,7 +146,8 @@
     if (element) element.hidden = hidden;
   };
 
-  import { isServerCart, isCartCurrent, rememberCartOwner, verifyCartRenewal, wasCartRenewed } from '../services/cartState';
+  import { formatPriceChange } from '../services/priceChange';
+  import { isPurchasable, isServerCart, isCartCurrent, purchasableItems, rememberCartOwner, verifyCartRenewal, wasCartRenewed } from '../services/cartState';
 
   let cartOwner = getDemoLease();
   let ownerItems = cartItems.get();
@@ -224,7 +234,7 @@
     contentEl.replaceChildren(
       ...drifts.map((drift) =>
         createCalloutLine(
-          `El precio de "${drift.name}" cambió de ${formatPrice(drift.oldPrice)} a ${formatPrice(drift.newPrice)}.`,
+          `Cambió el precio de ${formatPriceChange(drift.name, drift.oldPrice, drift.newPrice)}`,
         ),
       ),
     );
@@ -253,10 +263,15 @@
   function renderCart(): void {
     const container = document.getElementById('cart-items-container');
     const summaryEl = document.getElementById('cart-summary');
-    if (!container) return;
+    const unavailableEl = document.getElementById('cart-unavailable');
+    const unavailableItemsEl = document.getElementById('cart-unavailable-items');
+    if (!container || !unavailableItemsEl) return;
 
     document.getElementById('cart-loading')?.remove();
     container.replaceChildren();
+    unavailableItemsEl.replaceChildren();
+    setHidden(container, false);
+    setHidden(unavailableEl, true);
     container.setAttribute('aria-busy', 'false');
     const items = cartItems.get();
     if (items !== ownerItems) {
@@ -290,10 +305,19 @@
       const price = clone.querySelector('.cart__item-price');
       const quantity = clone.querySelector('.cart__item-qty');
       const subtotal = clone.querySelector('.cart__item-subtotal');
+      const unavailable = getUnavailableLabel(item);
 
       if (nameLink) {
-        nameLink.href = `/product?id=${item.productId}`;
         nameLink.textContent = item.name;
+        // An archived product has no page to open.
+        if (item.availability === 'unavailable') nameLink.replaceWith(item.name);
+        else nameLink.href = `/product?id=${item.productId}`;
+      }
+      if (unavailable) {
+        clone.querySelector('.cart__item')?.classList.add('cart__item--unavailable');
+        clone.querySelector('.cart__item-unit')?.replaceChildren(unavailable);
+        clone.querySelector('.cart__stepper')?.remove();
+        clone.querySelector('.cart__item-subtotal-wrap')?.remove();
       }
       if (price) price.textContent = formatPrice(item.unitPrice);
       if (quantity) quantity.textContent = String(item.quantity);
@@ -326,13 +350,17 @@
           if (!leaveStaleCart()) CartService.removeFromCart(item.productId);
         });
       }
-      container.appendChild(clone);
+      (unavailable ? unavailableItemsEl : container).appendChild(clone);
     }
 
-    setHidden(summaryEl, false);
+    const buyable = purchasableItems(items);
+    setHidden(unavailableEl, items.every(isPurchasable));
+    setHidden(document.getElementById('cart-unavailable-note'), buyable.length === 0);
+    setHidden(container, buyable.length === 0);
+    setHidden(summaryEl, buyable.length === 0);
     const count = document.getElementById('cart-count');
     const total = document.getElementById('cart-total');
-    if (count) count.textContent = formatCartPieceCount(countCartPieces(items));
+    if (count) count.textContent = formatCartPieceCount(countCartPieces(buyable));
     if (total) total.textContent = formatPrice(cartTotal.get());
     syncCheckoutButtonLabel(false);
   }
@@ -361,6 +389,12 @@
     subscribed = true;
     void CartService.hydrateFromServer().then((result) => {
       if (load !== latestLoad) return;
+      if (result.reason === 'guest') {
+        void CartService.refreshGuestCart().then((drifts) => {
+          if (load === latestLoad) renderPriceDrift(drifts);
+        });
+        return;
+      }
       renderPriceDrift(result.priceDrifts);
       const hydrationError = getHydrationErrorMessage(result);
       if (hydrationError) {
@@ -375,7 +409,7 @@
     if (!button) return;
     button.disabled = busy;
     // An edit made while the order is being created would belong to neither cart.
-    document.getElementById('cart-items-container')?.toggleAttribute('inert', busy);
+    document.querySelector('.cart__lists')?.toggleAttribute('inert', busy);
     button.setAttribute('aria-busy', String(busy));
     syncCheckoutButtonLabel(busy);
   }
@@ -386,11 +420,14 @@
     if (!error || !content) return;
     const lines =
       result.code === 'INSUFFICIENT_STOCK' && result.shortages?.length
-        ? result.shortages.map(
-            (item) =>
-              `Sin stock suficiente de "${item.productName}": pediste ${item.requested}, quedan ${item.available}.`,
-          )
-        : [result.message];
+        ? [
+            ...result.shortages.map(
+              (item) =>
+                `Sin stock suficiente de "${item.productName}": pediste ${item.requested}, quedan ${item.available}.`,
+            ),
+            ...(result.lines ?? []),
+          ]
+        : (result.lines ?? [result.message]);
     content.replaceChildren(...lines.map((text) => createCalloutLine(text)));
     setHidden(error, false);
   }
@@ -412,6 +449,8 @@
     const content = document.getElementById('checkout-error-content');
     content?.replaceChildren();
     setHidden(error, true);
+    // A new rejection can bring newer prices than this notice.
+    renderPriceDrift([]);
     try {
       const result = await CartService.checkout();
       if (result.ok) window.location.href = `/order?id=${result.idOrder}`;

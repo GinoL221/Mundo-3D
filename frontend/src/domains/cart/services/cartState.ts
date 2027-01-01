@@ -9,12 +9,25 @@ export function getCartStorageKey(): string {
   return isDemoSessionActive() ? DEMO_CART_STORAGE_KEY : STANDARD_CART_STORAGE_KEY;
 }
 
+export type CartAvailability = 'available' | 'out_of_stock' | 'unavailable';
+
 export interface CartItem {
   productId: number;
   name: string;
   image: string;
   unitPrice: number;
   quantity: number;
+  /** Missing in carts saved before the server reported it: still buyable. */
+  availability?: CartAvailability;
+}
+
+export function isPurchasable(item: Pick<CartItem, 'availability'>): boolean {
+  return !item.availability || item.availability === 'available';
+}
+
+/** What is being bought. The rest stays in the cart without adding to the total. */
+export function purchasableItems(items: readonly CartItem[] = cartItems.get()): CartItem[] {
+  return items.filter(isPurchasable);
 }
 
 export interface APICartSyncPayload {
@@ -95,8 +108,25 @@ export function isCartCurrent(): boolean {
 
 // Computed total
 export const cartTotal = computed(cartItems, (items) =>
-  items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0),
+  purchasableItems(items).reduce((sum, item) => sum + item.unitPrice * item.quantity, 0),
 );
+
+/** Shows the prices the server will charge, after it rejected the ones the buyer saw. */
+export function applyCurrentPrices(changes: { idProduct: number; currentPrice: number }[]): void {
+  const prices = new Map(changes.map((change) => [change.idProduct, change.currentPrice]));
+  const updated = cartItems
+    .get()
+    .map((item) => ({ ...item, unitPrice: prices.get(item.productId) ?? item.unitPrice }));
+  cartItems.set(updated);
+  persistCart(updated);
+}
+
+/** Empties the cart after a purchase, except for what could not be bought. */
+export function clearPurchasedItems(): void {
+  const remaining = cartItems.get().filter((item) => !isPurchasable(item));
+  cartItems.set(remaining);
+  persistCart(remaining);
+}
 
 // Unlike hydration, a buyer edit starts a distinct cart even if its lines match.
 // Store only an opaque change token, never a credential or product information.

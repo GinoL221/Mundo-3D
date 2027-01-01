@@ -8,9 +8,9 @@ import {
   hasLiveDemoLease,
   safeMercadoPagoUrl,
 } from '../../../config';
-import { cartItems, demoCartEdit, persistCart } from './cartState';
-import { hydrateFromServer } from './cartHydration';
-import { confirmCartSync, discardPendingSync } from './cartSync';
+import { clearPurchasedItems, demoCartEdit, purchasableItems } from './cartState';
+import { acceptPriceChanges, refreshRejectedCart, type PriceChange } from './priceChange';
+import { confirmCartSync, discardPendingSync, saveHeldCart } from './cartSync';
 import {
   clearCheckoutAttempt,
   clearDemoWarning,
@@ -60,7 +60,7 @@ const DEMO_ENDED = 'Tu sesión demo venció. Iniciá una nueva demo para finaliz
 const CHECK_ORDERS =
   'No pudimos confirmar si el pedido se registró y el carrito quedó vacío. Revisá Mis pedidos antes de volver a comprar.';
 
-type CartLines = { productId: number; quantity: number }[];
+type CartLines = { productId: number; quantity: number; unitPrice?: number }[];
 
 // The unresolved request: a retry must repeat its choices and lines exactly.
 interface StoredRequest {
@@ -184,7 +184,11 @@ function rememberRequest(request: StoredRequest, lease: DemoLease): void {
 }
 
 function cartLines(): CartLines {
-  return cartItems.get().map(({ productId, quantity }) => ({ productId, quantity }));
+  return purchasableItems().map(({ productId, quantity, unitPrice }) => ({
+    productId,
+    quantity,
+    unitPrice,
+  }));
 }
 
 function sameLines(a: CartLines, b: CartLines): boolean {
@@ -238,7 +242,7 @@ async function rejection(res: Response): Promise<DemoCheckoutResult> {
     return failure(DEMO_ENDED);
   }
 
-  let body: { code?: string; shortages?: StockShortage[] } = {};
+  let body: { code?: string; shortages?: StockShortage[]; priceChanges?: PriceChange[] } = {};
   try {
     body = (await res.json()) as typeof body;
   } catch {
@@ -249,22 +253,24 @@ async function rejection(res: Response): Promise<DemoCheckoutResult> {
     return { ok: false, unresolved: false, expired: true, message: DEMO_ENDED };
   }
   if (body.code === 'CART_CHANGED') {
-    const { ok } = await hydrateFromServer();
-    return failure(
-      ok
-        ? 'Tu carrito había cambiado, así que no creamos el pedido. Ya lo actualizamos: revisalo y volvé a confirmar.'
-        : 'Tu carrito había cambiado, así que no creamos el pedido. Recargá la página para ver la versión actual.',
-    );
+    const { ok, lines } = await refreshRejectedCart();
+    const message = ok
+      ? 'Tu carrito había cambiado, así que no creamos el pedido. Ya lo actualizamos: revisalo y volvé a confirmar.'
+      : 'Tu carrito había cambiado, así que no creamos el pedido. Recargá la página para ver la versión actual.';
+    return failure([message, ...lines].join(' '));
+  }
+  if (body.code === 'PRICE_CHANGED' && body.priceChanges?.length) {
+    return failure(acceptPriceChanges(body.priceChanges).join(' '));
   }
   if (body.shortages?.length) {
-    return failure(
-      body.shortages
-        .map(
-          (item) =>
-            `Sin stock suficiente de "${item.productName}": pediste ${item.requested}, quedan ${item.available}.`,
-        )
-        .join(' '),
+    const shortages = body.shortages.map(
+      (item) =>
+        `Sin stock suficiente de "${item.productName}": pediste ${item.requested}, quedan ${item.available}.`,
     );
+    // Sold out while buying: set it aside, so the rest can be bought.
+    const soldOut = body.shortages.some(({ available }) => available === 0);
+    const lines = soldOut ? (await refreshRejectedCart()).lines : [];
+    return failure([...shortages, ...lines].join(' '));
   }
   return failure(
     readApiErrorMessage(body, 'No pudimos crear el pedido. Revisá los datos y volvé a intentar.'),
@@ -329,7 +335,7 @@ export function getDemoInterruption(
 
 /** An unanswered attempt whose cart is gone, so it cannot be retried from here. */
 export function getOrphanedDemoNotice(): DemoNotice | null {
-  if (cartItems.get().length > 0) return null;
+  if (purchasableItems().length > 0) return null;
   const stored = readStoredRequest();
   if (!stored || stored.key !== getPendingCheckoutKey()) return null;
   return matchesStoredRequest(stored) ? { message: CHECK_ORDERS, ordersLink: true } : null;
@@ -456,9 +462,9 @@ export async function demoCheckout(
   clearCheckoutAttempt();
   // A second cart can contain the same pieces. Only clear the original purchase.
   if (edit === demoCartEdit() && sameLines(items, cartLines())) {
-    cartItems.set([]);
-    persistCart([]);
+    clearPurchasedItems();
     discardPendingSync();
+    saveHeldCart();
   }
   return { ok: true, order };
 }

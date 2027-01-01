@@ -329,7 +329,9 @@ function initAdminProductsListContent(isAdmin: boolean): void {
         const originalLabel = deleteBtn.textContent ?? 'Eliminar';
         deleteBtn.addEventListener('click', () => {
           if (
-            !window.confirm(`¿Eliminar "${product.nameProduct}"? Esta acción no se puede deshacer.`)
+            !window.confirm(
+              `¿Eliminar "${product.nameProduct}"? Sale del catálogo y deja de venderse. No vas a poder volver a publicarla desde el panel.`,
+            )
           ) {
             return;
           }

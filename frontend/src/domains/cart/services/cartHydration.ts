@@ -1,11 +1,20 @@
 import {
   API_URL,
+  apiFetch,
   authFetch,
   demoCredentialGeneration,
   getSessionUser,
   isOperationalRole,
 } from '../../../config';
-import { cartItems, claimCart, persistCart, type CartItem } from './cartState';
+import {
+  cartItems,
+  claimCart,
+  isPurchasable,
+  persistCart,
+  purchasableItems,
+  type CartAvailability,
+  type CartItem,
+} from './cartState';
 import { flushCartSync, hasPendingSync, scheduleSync } from './cartSync';
 import { invalidateCheckoutAttempt, getUnresolvedCheckoutKey } from './checkoutAttempt';
 
@@ -15,6 +24,7 @@ export interface ServerCartItemDTO {
   idProduct: number;
   quantity: number;
   unitPrice: number;
+  availability?: CartAvailability;
   product: { idProduct: number; nameProduct: string; price: number; image: string | null };
 }
 
@@ -50,6 +60,7 @@ export function mapServerCart(dtos: ServerCartItemDTO[]): CartItem[] {
     image: dto.product.image ?? '',
     unitPrice: dto.product.price,
     quantity: dto.quantity,
+    ...(dto.availability && { availability: dto.availability }),
   }));
 }
 
@@ -98,7 +109,7 @@ export function detectPriceDrift(local: CartItem[], server: CartItem[]): PriceDr
 
   for (const serverItem of server) {
     const localItem = localByProduct.get(serverItem.productId);
-    if (localItem && localItem.unitPrice !== serverItem.unitPrice) {
+    if (isPurchasable(serverItem) && localItem && localItem.unitPrice !== serverItem.unitPrice) {
       drifts.push({
         name: serverItem.name,
         oldPrice: localItem.unitPrice,
@@ -108,6 +119,63 @@ export function detectPriceDrift(local: CartItem[], server: CartItem[]): PriceDr
   }
 
   return drifts;
+}
+
+/** The last price the buyer saw for each line that was already in the cart. */
+function withSeenPrices(seen: CartItem[], current: CartItem[]): CartItem[] {
+  const seenById = new Map(seen.map((item) => [item.productId, item.unitPrice]));
+  return current.map((item) => ({
+    ...item,
+    unitPrice: seenById.get(item.productId) ?? item.unitPrice,
+  }));
+}
+
+// A line off sale shows no price, so the buyer has not seen a new one. Keeping
+// the last seen price lets the change be announced once it can be bought again.
+function keepSeenPrices(seen: CartItem[], current: CartItem[]): CartItem[] {
+  const withSeen = withSeenPrices(seen, current);
+  return current.map((item, index) => (isPurchasable(item) ? item : withSeen[index]));
+}
+
+interface CatalogueProductDTO {
+  idProduct: number;
+  nameProduct: string;
+  price: number;
+  stock: number;
+}
+
+// A guest has no server cart, so its rows are checked against the catalogue,
+// which leaves archived products out. Any failure keeps the cart as it is.
+export async function refreshGuestCart(): Promise<PriceDrift[]> {
+  if (getSessionUser() || cartItems.get().length === 0) return [];
+  const generation = demoCredentialGeneration();
+  try {
+    const res = await apiFetch(`${API_URL}/api/products`);
+    if (!res.ok) return [];
+    const { products } = (await res.json()) as { products?: CatalogueProductDTO[] };
+    if (!Array.isArray(products)) return [];
+    if (getSessionUser() || demoCredentialGeneration() !== generation) return [];
+
+    const byId = new Map(products.map((product) => [product.idProduct, product]));
+    // Read after the response: the buyer may have edited the cart meanwhile.
+    const current = cartItems.get();
+    const refreshed = current.map((item): CartItem => {
+      const product = byId.get(item.productId);
+      if (!product) return { ...item, availability: 'unavailable' };
+      return {
+        ...item,
+        name: product.nameProduct,
+        unitPrice: product.price,
+        availability: product.stock === 0 ? 'out_of_stock' : 'available',
+      };
+    });
+    const adopted = keepSeenPrices(current, refreshed);
+    cartItems.set(adopted);
+    persistCart(adopted);
+    return detectPriceDrift(current, refreshed);
+  } catch {
+    return [];
+  }
 }
 
 // Reconciles local cart state against GET /api/cart. Never rejects and never
@@ -227,18 +295,21 @@ export async function hydrateFromServer(options?: {
         };
       }
 
-      // An active cart on the server was not ordered, so its next checkout is a
+      // Buyable lines on the server were not ordered, so the next checkout is a
       // new attempt and must not replay an earlier order.
-      if (server.length > 0) invalidateCheckoutAttempt();
+      if (purchasableItems(server).length > 0) invalidateCheckoutAttempt();
 
       const priceDrifts = detectPriceDrift(initialLocal, server);
+      server = keepSeenPrices(initialLocal, server);
       claimCart(server);
       cartItems.set(server);
       persistCart(server);
       return { ok: true, items: server, priceDrifts, syncScheduled: false };
     }
 
-    const merged = mergeCartItems(initialLocal, server);
+    // Login leaves this page before it can show a notice. Keeping the price the
+    // guest saw lets /cart announce the change; checkout verifies it anyway.
+    const merged = withSeenPrices(initialLocal, mergeCartItems(initialLocal, server));
     claimCart();
     cartItems.set(merged);
     persistCart(merged);

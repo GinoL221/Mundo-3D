@@ -166,6 +166,21 @@ export function scheduleSync(items: CartItem[], previousItems: CartItem[]): void
   debounceTimer = setTimeout(() => void flushCartSync(), SYNC_DEBOUNCE_MS); // Quiet window, re-armed every call.
 }
 
+// For an edit that leaves an unresolved purchase as it was. Saving the cart now
+// would put lines that may already be ordered back on sale to the buyer, and
+// closing the attempt would let them be bought twice. The cart is saved by
+// saveHeldCart() after the purchase, or by the next confirmCartSync().
+export function holdCartSync(): void {
+  if (getSessionUser()) serverCartUncertain = true;
+}
+
+/** After a purchase: saves what is left if an edit was held during it. */
+export function saveHeldCart(): void {
+  if (!serverCartUncertain) return;
+  const items = cartItems.get();
+  void syncToBackend(items, items);
+}
+
 // Clears both timers and resets all scheduler state without issuing a
 // request. Production caller: CartService.loadCartFromStorage(), which
 // re-establishes the baseline from localStorage and therefore invalidates

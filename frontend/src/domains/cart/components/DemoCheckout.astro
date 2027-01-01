@@ -129,6 +129,7 @@
 
 <script>
   import { cartItems, cartTotal } from '../services/CartService';
+  import { purchasableItems } from '../services/cartState';
   import {
     demoCheckout,
     acknowledgeUnverifiableDemoAttempt,
@@ -233,7 +234,7 @@
     const cost = demoShippingCost(choices.delivery);
     const total = cartTotal.get() + cost;
     byId('demo-lines')?.replaceChildren(
-      ...cartItems.get().map((item) => {
+      ...purchasableItems().map((item) => {
         const line = document.createElement('li');
         const name = document.createElement('span');
         const amount = document.createElement('span');
@@ -382,13 +383,13 @@
     queueMicrotask(() => {
       const orphan = getOrphanedDemoNotice();
       if (orphan) showNotice(orphan, true);
-      else if (orphanShown && cartItems.get().length > 0) showNotice(null);
+      else if (orphanShown && purchasableItems().length > 0) showNotice(null);
     });
   });
 
   cartItems.subscribe(() => {
     if (checkLease() || !root || root.hidden || finished || busy) return;
-    if (cartItems.get().length === 0) close();
+    if (purchasableItems().length === 0) close();
     else {
       reviewedCart = cartItems.get();
       render();
@@ -405,7 +406,7 @@
     render();
     const result = await demoCheckout(choices, openedLease);
     busy = false;
-    const notice = getDemoInterruption(openedLease, result, cartItems.get().length === 0);
+    const notice = getDemoInterruption(openedLease, result, purchasableItems().length === 0);
     if (notice) {
       interrupt(notice);
       return;
