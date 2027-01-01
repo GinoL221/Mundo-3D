@@ -218,6 +218,16 @@ Use the root `Dockerfile` when deploying as a container image (Render **New → 
 2. Leave Render's command/entrypoint unset and configure health check `/health/ready`.
 3. Provide the same environment variables listed in step 4 above in the Render dashboard (`PUBLIC_API_URL` is not needed by the backend container).
 
+### Prepared restricted SSH deployment (not installed)
+
+The proposed [`restricted deployment interface`](../deploy/vps/restricted-deploy/README.md)
+requires separate installation approval and real host verification. Before each deployment,
+a person confirms a usable backup and reviews image provenance and migrations; a separate
+administrator approves the digest. If an operation leaves an uncertain marker, stop and
+inspect the host state before any separately authorized recovery. Mock tests do not prove
+SSH, sudo, Docker, or host isolation, and the interface performs no automatic rollback or
+sandbox bootstrap.
+
 ### Self-managed VPS alternative — Docker + Caddy (`deploy/vps/`)
 
 The same image runs on a self-managed Docker host behind an existing Caddy reverse proxy: no published ports, shared external `web` network, pinned image digest, and a rehearsal-safe environment template. Setup, updates, rollback and the single-host demo sandbox rule live in [`deploy/vps/README.md`](../deploy/vps/README.md). Cloudflare Pages currently points `BACKEND_API_URL` at the VPS hostname.
@@ -322,7 +332,7 @@ Existing slots need `20261226000000-demo-checkout-payment`, `20261227000000-demo
 
 > **Destructive for demo data:** `db:sandbox:bootstrap` wipes and reseeds **every** slot in `DEMO_SANDBOX_SLOTS_JSON`. Get approval first, and confirm the host and that each listed schema is a disposable sandbox slot.
 
-1. **Disable before merging to `main`.** The merge publishes the frontend through Cloudflare Pages immediately, but the old backend lacks `/api/demo/orders/checkout`. Do not merge until the disabled status is verified. On the VPS, a person sets `DEMO_SANDBOX_ENABLED=false` and `DEMO_SANDBOX_RECOVER_ON_BOOT=false` in `.env`, then runs `docker compose up -d` in `~/stacks/mundo-3d`. From the workstation, confirm the demo returns `404`:
+1. **Disable before merging to `main`.** The merge publishes the frontend through Cloudflare Pages immediately, but the old backend lacks `/api/demo/orders/checkout`. Do not merge until the disabled status is verified. On the VPS, a person sets `DEMO_SANDBOX_ENABLED=false` and `DEMO_SANDBOX_RECOVER_ON_BOOT=false` in `.env`, then applies the change using the approved deployment procedure. Before restricted-interface installation this is `docker compose up -d` in `~/stacks/mundo-3d`; after installation use the [canonical Compose context](../deploy/vps/restricted-deploy/README.md#canonical-manual-compose-context-after-installation), not plain Compose. From the workstation, confirm the demo returns `404`:
    ```sh
    SMOKE_TEST_BASE_URL=https://mundo3d-api.ginolencina.com.ar SMOKE_EXPECT_DEMO_ENABLED=false pnpm --filter backend deploy:smoke-test
    ```
@@ -333,6 +343,6 @@ Existing slots need `20261226000000-demo-checkout-payment`, `20261227000000-demo
    pnpm --filter backend db:sandbox:bootstrap
    ```
 4. **Verify.** Require `DML user verified & seed clean` for every slot and the final `Completed bootstrap` line. On any failure, keep the demo disabled, fix the cause and check which slots already applied each migration before rerunning. MySQL/TiDB DDL is not rolled back automatically. The payment and grace migrations cannot be reversed; the attempts migration has a destructive `down` that removes the journal. Do not use it to roll back the application.
-5. **Deploy and re-enable.** Deploy the new image by digest with the demo still disabled ([`deploy/vps/README.md`](../deploy/vps/README.md)). Then set `DEMO_SANDBOX_ENABLED=true`, run `docker compose up -d`, repeat the smoke test with `SMOKE_EXPECT_DEMO_ENABLED=true`, and check one simulated demo purchase.
+5. **Deploy and re-enable.** Deploy the new image by digest with the demo still disabled ([`deploy/vps/README.md`](../deploy/vps/README.md)). Then set `DEMO_SANDBOX_ENABLED=true` and apply it using the approved deployment procedure: before restricted-interface installation use `docker compose up -d`; after installation use the [canonical Compose context](../deploy/vps/restricted-deploy/README.md#canonical-manual-compose-context-after-installation). Repeat the smoke test with `SMOKE_EXPECT_DEMO_ENABLED=true`, and check one simulated demo purchase.
 
 The existing database-wide `SELECT, INSERT, UPDATE, DELETE` slot grants cover the new tables. Do not add privileges. Rolling the image back can leave both tables in place: the payment table's `Order` foreign key cascades deletes, and the grace table has no references (an older reset does not empty it).
