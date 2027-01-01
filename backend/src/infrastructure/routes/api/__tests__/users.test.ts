@@ -281,31 +281,60 @@ describe('api/users admin routes — guard matrix', () => {
 
       expect(res.status).toBe(400);
       expect(res.body.errors).toEqual([
-        { type: 'field', value: '', msg: 'Ingresá tu nombre', path: 'firstName', location: 'body' },
+        { type: 'field', msg: 'Ingresá tu nombre', path: 'firstName', location: 'body' },
         {
           type: 'field',
-          value: '',
           msg: 'Ingresá tu apellido',
           path: 'lastName',
           location: 'body',
         },
-        { type: 'field', value: '', msg: 'Ingresá tu correo', path: 'email', location: 'body' },
+        { type: 'field', msg: 'Ingresá tu correo', path: 'email', location: 'body' },
         {
           type: 'field',
-          value: '',
           msg: 'Ingresá tu contraseña',
           path: 'password',
           location: 'body',
         },
         {
           type: 'field',
-          value: '',
           msg: 'Confirmá tu contraseña',
           path: 'confirmPassword',
           location: 'body',
         },
       ]);
       expect(mockRegisterExecute).not.toHaveBeenCalled();
+    });
+  });
+
+  it('POST /api/users/register does not echo submitted passwords in validation errors', async () => {
+    const res = await request(app).post('/api/users/register').send({
+      firstName: 'Ana',
+      lastName: 'Paz',
+      email: 'ana@test.com',
+      password: 'weaksecret',
+      confirmPassword: 'othersecret',
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body.errors.map(({ path }: { path: string }) => path)).toEqual([
+      'password',
+      'confirmPassword',
+    ]);
+    expect(res.text).not.toContain('weaksecret');
+    expect(res.text).not.toContain('othersecret');
+  });
+
+  describe('POST /api/users/login', () => {
+    // The limiter skips a non-string email, and an array would become SQL IN.
+    it.each([
+      ['email', { email: ['victim@test.com'], password: 'Password1!' }],
+      ['password', { email: 'a@test.com', password: ['Password1!'] }],
+    ])('returns 400 when %s is an array', async (field, body) => {
+      const res = await request(app).post('/api/users/login').send(body);
+
+      expect(res.status).toBe(400);
+      expect(res.body.errors).toEqual([expect.objectContaining({ path: field })]);
+      expect(mockAuthenticateExecute).not.toHaveBeenCalled();
     });
   });
 

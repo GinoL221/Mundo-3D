@@ -32,8 +32,9 @@ export class UserApiController {
 
   login = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const email = req.body.Email || req.body.email;
-      const password = req.body.Password || req.body.password;
+      // The route already copied `Email`/`Password` here. Reading them again
+      // would authenticate fields that were neither validated nor throttled.
+      const { email, password } = req.body;
       const remember = req.body.remember === true || req.body.remember === 'true';
 
       const userDto = await this.authenticateUserUseCase.execute({ email, password });

@@ -119,6 +119,20 @@ describe('api/products mutation routes — guard matrix', () => {
   });
 
   describe('POST /api/products', () => {
+    it('returns 400 for a price that rounds to 0.00 without creating', async () => {
+      const res = await request(app)
+        .post('/api/products')
+        .set('Cookie', staffAuth.cookie)
+        .set('X-CSRF-Token', staffAuth.csrfToken)
+        .send({ ...validProductFields, price: '0.001' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.errors).toEqual(
+        expect.arrayContaining([expect.objectContaining({ path: 'price' })]),
+      );
+      expect(mockCreateExecute).not.toHaveBeenCalled();
+    });
+
     it('returns 401 without an auth cookie', async () => {
       const res = await request(app).post('/api/products').send(validProductFields);
 
@@ -204,6 +218,39 @@ describe('api/products mutation routes — guard matrix', () => {
   });
 
   describe('PUT /api/products/:id', () => {
+    // An empty value used to skip validation and reach the database: a stored
+    // price of 0 makes the Product entity throw, which breaks every catalogue read.
+    it.each([
+      ['empty price', { price: '' }, 'price'],
+      ['null price', { price: null }, 'price'],
+      ['price that rounds to 0.00', { price: '0.001' }, 'price'],
+      ['empty name', { nameProduct: '' }, 'nameProduct'],
+      ['null name', { nameProduct: null }, 'nameProduct'],
+    ])('returns 400 for %s without updating', async (_case, body, field) => {
+      const res = await request(app)
+        .put('/api/products/1')
+        .set('Cookie', staffAuth.cookie)
+        .set('X-CSRF-Token', staffAuth.csrfToken)
+        .send(body);
+
+      expect(res.status).toBe(400);
+      expect(res.body.errors).toEqual([expect.objectContaining({ path: field })]);
+      expect(mockUpdateExecute).not.toHaveBeenCalled();
+    });
+
+    it('accepts the smallest storable price', async () => {
+      mockUpdateExecute.mockResolvedValue({ idProduct: 1, price: 0.01 });
+
+      const res = await request(app)
+        .put('/api/products/1')
+        .set('Cookie', staffAuth.cookie)
+        .set('X-CSRF-Token', staffAuth.csrfToken)
+        .send({ price: '0.01' });
+
+      expect(res.status).toBe(200);
+      expect(mockUpdateExecute).toHaveBeenCalledWith(1, { price: 0.01 });
+    });
+
     it('returns 401 without an auth cookie', async () => {
       const res = await request(app)
         .put('/api/products/1')

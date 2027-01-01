@@ -67,8 +67,18 @@ export const validationsUsers = [
 ];
 
 export const loginValidation = [
-  body('email').trim().isEmail().withMessage('Ingresá un correo válido'),
+  // Strings only: accountLoginLimiter does not count any other type.
+  body('email')
+    .isString()
+    .withMessage('Ingresá un correo válido')
+    .bail()
+    .trim()
+    .isEmail()
+    .withMessage('Ingresá un correo válido'),
   body('password')
+    .isString()
+    .withMessage('Ingresá tu contraseña')
+    .bail()
     .trim()
     .notEmpty()
     .withMessage('Ingresá tu contraseña')
