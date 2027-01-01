@@ -90,6 +90,48 @@ async function openHome(page: Page, viewport: MatrixCase, theme: Theme): Promise
   });
 }
 
+test('aligns affordable cards with the latest grid on desktop', async ({ page }) => {
+  await installHomeProductFixtures(page);
+  await page.setViewportSize({ width: 1367, height: 900 });
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#home-product-grid .home-product-card')).toHaveCount(4);
+  await expect(page.locator('#home-cheap-grid .home-product-card')).toHaveCount(5);
+
+  await expect(page.locator('#home-cheap-grid .home-product-card:visible')).toHaveCount(4);
+  const grids = await page.evaluate(() =>
+    ['#home-product-grid', '#home-cheap-grid'].map((selector) => {
+      const grid = document.querySelector<HTMLElement>(selector);
+      if (!grid) throw new Error(`Missing grid: ${selector}`);
+      const style = getComputedStyle(grid);
+      return {
+        columns: style.gridTemplateColumns,
+        columnGap: style.columnGap,
+        rowGap: style.rowGap,
+      };
+    }),
+  );
+  expect(grids[0].columns.trim().split(/\s+/)).toHaveLength(4);
+  expect(grids[1]).toEqual(grids[0]);
+});
+
+test('preserves affordable grid columns on smaller screens', async ({ page }) => {
+  await installHomeProductFixtures(page);
+  for (const { width, columns } of [
+    { width: 375, columns: 2 },
+    { width: 960, columns: 3 },
+    { width: 1199, columns: 3 },
+  ]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    const grid = page.locator('#home-cheap-grid');
+    await expect(grid.locator('.home-product-card')).toHaveCount(5);
+    const actual = await grid.evaluate(
+      (element) => getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/).length,
+    );
+    expect(actual).toBe(columns);
+  }
+});
+
 test.describe('Home responsive contract', () => {
   for (const viewport of matrix.flatMap((item) => themes.map((theme) => ({ ...item, theme })))) {
     const testName =

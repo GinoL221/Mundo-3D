@@ -14,6 +14,50 @@ test.describe('Product Search & Filter E2E', () => {
     page.on('console', (msg) => console.log(`[Browser Console] ${msg.type()}: ${msg.text()}`));
   });
 
+  for (const width of [375, 1367]) {
+    test(`catalog keeps only the filter search at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto('/products/?search=Totoro');
+
+      await expect(page.locator('.home-header__search')).toHaveCount(0);
+      await expect(page.locator('.home-header__search-mobile')).toHaveCount(0);
+      await expect(page.locator('#product-search-input')).toBeVisible();
+      await expect(page.locator('#product-search-input')).toHaveValue('Totoro');
+      await expect(page.locator('#navbar-cart-trigger')).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+      if (width < 1024) {
+        const logo = (await page.locator('.home-header__logo').boundingBox())!;
+        const cart = (await page.locator('#navbar-cart-trigger').boundingBox())!;
+        expect(logo.x + logo.width).toBeLessThanOrEqual(cart.x);
+        await page.locator('#home-menu-toggle').click();
+        await expect(page.locator('#home-primary-navigation')).toBeVisible();
+      }
+    });
+  }
+
+  test('home keeps the desktop search and submits to the catalog', async ({ page }) => {
+    await page.setViewportSize({ width: 1367, height: 800 });
+    await page.goto('/');
+    const search = page.locator('#header-catalog-search');
+    await expect(search).toBeVisible();
+    await search.fill('Totoro');
+    await search.press('Enter');
+    await expect(page).toHaveURL(/\/products\/?\?search=Totoro/);
+    await expect(page.locator('#product-search-input')).toHaveValue('Totoro');
+  });
+
+  test('home keeps the mobile search link', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.goto('/');
+    const search = page.locator('.home-header__search-mobile');
+    await expect(search).toBeVisible();
+    await search.click();
+    await expect(page).toHaveURL(/\/products\/?$/);
+    await expect(page.locator('#product-search-input')).toBeVisible();
+  });
+
   test('typing a search term and submitting filters the grid to matching products only', async ({ page }) => {
     await page.goto('/products');
     await expect(page.locator('#product-grid-container .product-card')).toHaveCount(18);

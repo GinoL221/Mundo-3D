@@ -19,6 +19,26 @@ interface Notice {
 }
 
 let notice: Notice | null = null;
+const feedbackTimers = new Map<HTMLButtonElement, number>();
+
+function clearQuickAddFeedback(button: HTMLButtonElement): void {
+  window.clearTimeout(feedbackTimers.get(button));
+  feedbackTimers.delete(button);
+  button.classList.remove('is-added');
+  const label = button.querySelector('.home-feat__add-label');
+  if (label) label.textContent = 'Agregar al carrito';
+}
+
+export function showQuickAddFeedback(button: HTMLButtonElement, duration: number): void {
+  window.clearTimeout(feedbackTimers.get(button));
+  button.classList.add('is-added');
+  const label = button.querySelector('.home-feat__add-label');
+  if (label) label.textContent = 'Agregado al carrito';
+  feedbackTimers.set(
+    button,
+    window.setTimeout(() => clearQuickAddFeedback(button), duration),
+  );
+}
 
 function createNotice(): Notice | null {
   const card = document.querySelector?.<HTMLElement>('.cart-notice__card');
@@ -132,6 +152,7 @@ function createNotice(): Notice | null {
   });
   window.addEventListener('pagehide', hide);
   window.addEventListener('cart-sync-error', (event) => {
+    for (const button of feedbackTimers.keys()) clearQuickAddFeedback(button);
     failed = true;
     pause();
     const message = (event as CustomEvent<{ message?: string }>).detail?.message || SYNC_ERROR;

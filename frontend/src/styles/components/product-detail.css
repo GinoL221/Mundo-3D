@@ -2,6 +2,7 @@
 
 .product-detail__main {
   width: 100%;
+  max-width: none;
   min-width: 0;
   padding: 0;
   overflow-x: clip;

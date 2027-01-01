@@ -64,12 +64,16 @@ for (const width of [375, 1280]) {
         /^Agregar (.*) al carrito$/,
         '$1',
       );
+      await expect(add.locator('svg use')).toHaveAttribute('href', '#i-cart');
+      await expect(page.locator('#i-cart')).toHaveCount(1);
       await add.scrollIntoViewIfNeeded();
       const scrollBefore = await page.evaluate(() => window.scrollY);
       const heightBefore = await page.evaluate(() => document.documentElement.scrollHeight);
       await add.click();
 
       await expect(notice(page)).toBeVisible();
+      await expect(add).toHaveClass(/is-added/);
+      await expect(add.locator('svg')).toBeVisible();
       await expect(noticeText(page)).toHaveText(`Agregaste ${name}`);
       await expect(live).toContainText(`Agregaste ${name}`);
       await expect(notice(page).getByRole('link', { name: 'Ver carrito' })).toHaveAttribute(
@@ -95,8 +99,10 @@ for (const width of [375, 1280]) {
       const header = await headerBox(page);
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
+      expect(box.y - (header.y + header.height)).toBeLessThanOrEqual(16);
       if (width < 640) {
-        expect(812 - (box.y + box.height)).toBeLessThanOrEqual(24);
+        expect(Math.abs(box.x + box.width / 2 - width / 2)).toBeLessThanOrEqual(2);
       } else {
         const cart = (await page.locator('#navbar-cart-trigger').boundingBox())!;
         expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
@@ -108,6 +114,65 @@ for (const width of [375, 1280]) {
       await expect(notice(page)).toBeHidden();
     });
   }
+}
+
+for (const surface of [...surfaces, { name: 'wide home', path: '/', add: '.home-feat__add' }]) {
+  test(`restarts quick-add feedback on ${surface.name}`, async ({ page }) => {
+    await page.clock.install();
+    await mockApi(page);
+    await page.goto(surface.path);
+    const add = page.locator(surface.add).first();
+    await add.click();
+    await expect(add).toHaveClass(/is-added/);
+    if (surface.name === 'wide home') await expect(add).toContainText('Agregado al carrito');
+    await page.clock.runFor(900);
+    await add.click();
+    await page.clock.runFor(700);
+    await expect(add).toHaveClass(/is-added/);
+    if (surface.name === 'wide home') await expect(add).toContainText('Agregado al carrito');
+    await expect(add.locator('svg')).toBeVisible();
+    await page.clock.runFor(1000);
+    await expect(add).not.toHaveClass(/is-added/);
+    if (surface.name === 'wide home') await expect(add).toContainText('Agregar al carrito');
+  });
+}
+
+for (const surface of surfaces) {
+  test(`clears active quick-add feedback immediately on sync error on ${surface.name}`, async ({ page }) => {
+    await page.clock.install();
+    await mockApi(page);
+    await page.goto(surface.path);
+    const selector = surface.name === 'home' ? '.home-product-card__add, .home-feat__add' : surface.add;
+    const buttons = page.locator(selector);
+    await buttons.nth(1).waitFor();
+    if (surface.name === 'home') await page.locator('.home-product-card__add').first().waitFor();
+    const result = await buttons.evaluateAll((elements: HTMLButtonElement[]) => {
+      const wide = elements.find((button) => button.matches('.home-feat__add'));
+      const compact = elements.find((button) => button.matches('.home-product-card__add'));
+      const selected = wide && compact ? [wide, compact] : elements.slice(0, 2);
+      selected.forEach((button) => button.click());
+      const before = selected.map((button) => button.classList.contains('is-added'));
+      window.dispatchEvent(new CustomEvent('cart-sync-error', { detail: { message: 'Error de prueba' } }));
+      return {
+        before,
+        after: selected.map((button) => button.classList.contains('is-added')),
+        labels: selected.map((button) => button.querySelector('.home-feat__add-label')?.textContent),
+      };
+    });
+    expect(result.before).toEqual([true, true]);
+    expect(result.after).toEqual([false, false]);
+    expect(result.labels.filter(Boolean)).not.toContain('Agregado al carrito');
+    await expect(noticeText(page)).toHaveText('Error de prueba');
+
+    // A timer from before the error must not cancel a later successful add.
+    await page.clock.runFor(900);
+    const next = buttons.first();
+    await next.click();
+    await page.clock.runFor(700);
+    await expect(next).toHaveClass(/is-added/);
+    await page.clock.runFor(1000);
+    await expect(next).not.toHaveClass(/is-added/);
+  });
 }
 
 test('keeps one notice and replaces it with the next product', async ({ page }) => {

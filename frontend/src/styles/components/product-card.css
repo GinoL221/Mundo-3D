@@ -193,21 +193,10 @@
   outline-offset: 2px;
 }
 
-.product-card__add-check {
-  display: none;
-}
-
 .product-card__add.is-added {
   background: var(--success-text);
   border-color: var(--success-text);
-}
-
-.product-card__add.is-added .product-card__add-plus {
-  display: none;
-}
-
-.product-card__add.is-added .product-card__add-check {
-  display: block;
+  color: var(--surface);
 }
 
 .is-operational-role .product-card__add {

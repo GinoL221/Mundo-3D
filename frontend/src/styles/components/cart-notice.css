@@ -1,9 +1,11 @@
 /* Quick-add confirmation. It sits below the header layer so header menus open over it. */
 .cart-notice__card {
   position: fixed;
+  top: calc(var(--sys-header-height) + var(--space-sm));
   right: var(--space-sm);
-  bottom: calc(var(--space-md) + env(safe-area-inset-bottom, 0px));
   left: var(--space-sm);
+  max-width: 340px;
+  margin-inline: auto;
   z-index: 19;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -104,11 +106,10 @@
 
 @media (min-width: 640px) {
   .cart-notice__card {
-    top: calc(var(--sys-header-height) + var(--space-sm));
     right: var(--cart-notice-right, var(--sys-frame-gutter, var(--space-md)));
-    bottom: auto;
     left: auto;
     width: 340px;
+    margin-inline: 0;
   }
 }
 

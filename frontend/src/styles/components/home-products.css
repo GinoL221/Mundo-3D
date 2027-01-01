@@ -173,7 +173,7 @@
   transform: scale(1.04);
 }
 
-/* ── Compact Product Tiles (4-Up Latest & 6-Up Under-Budget) ─ */
+/* ── Compact Product Tiles ────────────────────────────────── */
 .home-products__grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -183,8 +183,14 @@
 
 .home-cheap__grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 28px 16px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 32px 24px;
+}
+
+@media (min-width: 1200px) {
+  .home-cheap__grid > .home-product-card:nth-child(n + 5) {
+    display: none;
+  }
 }
 
 .home-product-card {
@@ -323,7 +329,7 @@
 .home-product-card__add.is-added,
 .home-feat__add.is-added {
   background: var(--success-text);
-  color: #ffffff;
+  color: var(--surface);
 }
 
 /* ── Loading Skeletons ─────────────────────────────────────── */

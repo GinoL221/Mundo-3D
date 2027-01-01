@@ -28,6 +28,38 @@ async function mockProduct(
   });
 }
 
+test('keeps detail bands full width and their content aligned on wide screens', async ({ page }) => {
+  await mockProduct(page);
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await page.goto('/product?id=1');
+  await expect(page.locator('#product-content')).toBeVisible();
+
+  const geometry = await page.evaluate(() => {
+    const rect = (selector: string) => {
+      const element = document.querySelector<HTMLElement>(selector);
+      if (!element) throw new Error(`Missing element: ${selector}`);
+      const { left, right, width } = element.getBoundingClientRect();
+      return { left, right, width };
+    };
+    return {
+      topbar: rect('.product-detail__topbar'),
+      band: rect('.product-detail__workshop-band'),
+      topbarInner: rect('.product-detail__topbar-inner'),
+      bandInner: rect('.product-detail__workshop-inner'),
+      card: rect('.product-detail__card'),
+      overflow: document.documentElement.scrollWidth > window.innerWidth,
+    };
+  });
+  for (const band of [geometry.topbar, geometry.band]) {
+    expect(band.left).toBeCloseTo(0, 1);
+    expect(band.right).toBeCloseTo(1920, 1);
+  }
+  expect(geometry.card.width).toBeCloseTo(1312, 1);
+  expect(geometry.topbarInner).toEqual(geometry.card);
+  expect(geometry.bandInner).toEqual(geometry.card);
+  expect(geometry.overflow).toBe(false);
+});
+
 test('uses a large local photo on desktop', async ({ page }) => {
   await mockProduct(page, { image: 'figura_mario.jpg' });
   await page.setViewportSize({ width: 1280, height: 900 });

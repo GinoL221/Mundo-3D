@@ -17,7 +17,7 @@ import {
   type FetchProductsResult,
 } from '../domains/products/services/product.service';
 import { setCatalogPhoto } from '../lib/catalogPhoto';
-import { showCartNotice } from './cartNotice';
+import { showCartNotice, showQuickAddFeedback } from './cartNotice';
 import { resolveImageUrl } from '../lib/imageUrl';
 import {
   buildHomeSections,
@@ -84,7 +84,7 @@ function setPlateCell(container: ParentNode, selector: string, value: string | n
   return true;
 }
 
-function wireQuickAddButton(button: HTMLButtonElement, product: Product, isWide: boolean): void {
+function wireQuickAddButton(button: HTMLButtonElement, product: Product): void {
   if (isOperationalRole(getSessionUser())) {
     button.style.display = 'none';
     return;
@@ -110,17 +110,7 @@ function wireQuickAddButton(button: HTMLButtonElement, product: Product, isWide:
       1,
       () => {
         showCartNotice(product, button);
-        button.classList.add('is-added');
-        const label = button.querySelector('.home-feat__add-label');
-        if (isWide && label) {
-          label.textContent = 'Agregado al carrito';
-        }
-        window.setTimeout(() => {
-          button.classList.remove('is-added');
-          if (isWide && label) {
-            label.textContent = 'Agregar al carrito';
-          }
-        }, 1200);
+        showQuickAddFeedback(button, 1200);
       },
     );
   });
@@ -179,7 +169,7 @@ function createCompactCard(
     priceEl.textContent = formatPrice(product.price);
   }
   if (addBtn) {
-    wireQuickAddButton(addBtn, product, false);
+    wireQuickAddButton(addBtn, product);
   }
 
   return clone;
@@ -260,7 +250,7 @@ function createWideFeaturedCard(
     actionsWrap.style.display = 'none';
   }
   if (addBtn) {
-    wireQuickAddButton(addBtn, product, true);
+    wireQuickAddButton(addBtn, product);
   }
 
   return clone;
