@@ -26,6 +26,9 @@ Branches: `fix/api-input-hardening` (T0) → `feat/product-archive` (T1-T2) → 
 - [x] **T4** (S4-S6, S8-S11) | inline | Real and demo checkout: current price, `PRICE_CHANGED`, skip unavailable lines, OpenAPI
 - [x] **T5** (S4, S5, S7) | inline | Cart UI: unavailable group, price notice, mini cart, guest refresh, archive copy
 - [x] **T6** (S8) | inline | Checkout UI: reconfirmation in real and demo checkout
+- [x] **T7** (S4, S5, S7, S8, S10) | inline | `45163a12` | Restock notice, mini cart links, demo reconfirmation and expiry coverage
+- [ ] **T8** (S1) | blocked on exploration | Check concurrent commission creation and archive
+- [ ] **T9** (S3-S11) | independent verification blocked on quota | T3-T6
 
 ## Log
 
@@ -43,3 +46,5 @@ Branches: `fix/api-input-hardening` (T0) → `feat/product-archive` (T1-T2) → 
 - **L12** The independent verification of T3-T4 did not run: the verifier's provider reached its usage limit. Native review approved them. It is pending a user request.
 - **L13** Guests have no server cart: `/cart` checks their rows against `GET /api/products`. An archived row a guest had is dropped from the server cart after login, because S3 does not let archived products be added.
 - **L14** T5-T6 evidence: frontend 861 unit tests; 74 browser tests with a mocked API (`cart-availability`, `cart-notice`, `demo-checkout*`, `header-mobile`); screenshots at 375 and 1280 px, light and dark. The full e2e suite against a real backend was not run.
+- **L15** Local commits: T1-T2 `83c3d597`, `8a8f0c8c`; T3-T4 `6d47d416`, `dbdc35e6`; T5-T6 `78562e66` (native review approved). Keep branch boundaries for review: the aggregate exceeds 400 lines. No publication authorized.
+- **L16** T7: 864 frontend tests, lint, formatting, Astro check, 24 repeated expiry cases and 75 mocked browser cases passed. Earlier runs failed (73/75, 74/75); the trace showed network changes and mixed origins. The successful run used `localhost:4459` for both app and API without changing timeouts. Independent verification and the commission race remain open.
