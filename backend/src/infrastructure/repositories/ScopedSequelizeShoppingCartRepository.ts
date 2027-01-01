@@ -35,6 +35,16 @@ export class ScopedSequelizeShoppingCartRepository implements ShoppingCartReposi
       instance.image,
       instance.idCategory,
       instance.idFranchise,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      instance.stock ?? null,
+      Boolean(instance.archivedAt),
     );
   }
 

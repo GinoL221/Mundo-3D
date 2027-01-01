@@ -12,6 +12,7 @@ import {
   DEFAULT_PAGE_SIZE,
 } from '../../application/use-cases/ListMyOrdersUseCase';
 import { CartChangedException } from '../../domain/exceptions/CartChangedException';
+import { PriceChangedException } from '../../domain/exceptions/PriceChangedException';
 import { EmptyCartException } from '../../domain/exceptions/EmptyCartException';
 import { InsufficientStockException } from '../../domain/exceptions/InsufficientStockException';
 import { OrderNotFoundException } from '../../domain/exceptions/OrderNotFoundException';
@@ -143,6 +144,15 @@ export class OrderApiController {
       res.status(409).json({
         error: 'El carrito cambió desde la última vez que lo viste',
         code: 'CART_CHANGED',
+      });
+      return true;
+    }
+    if (error instanceof PriceChangedException) {
+      res.status(409).json({
+        error:
+          'El precio de uno o más productos cambió. Revisá el nuevo total y confirmá la compra.',
+        code: 'PRICE_CHANGED',
+        priceChanges: error.priceChanges,
       });
       return true;
     }

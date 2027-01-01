@@ -23,6 +23,7 @@ import { SequelizeShoppingCartRepository } from '../infrastructure/repositories/
 import { SequelizeProductRepository } from '../infrastructure/repositories/SequelizeProductRepository';
 import { ManualPaymentGateway } from '../infrastructure/payments/ManualPaymentGateway';
 import { EmptyCartException } from '../domain/exceptions/EmptyCartException';
+import { PriceChangedException } from '../domain/exceptions/PriceChangedException';
 import { InsufficientStockException } from '../domain/exceptions/InsufficientStockException';
 import { DuplicateIdempotencyKeyException } from '../domain/exceptions/DuplicateIdempotencyKeyException';
 import { LoggerPort } from '../domain/ports/LoggerPort';
@@ -144,33 +145,53 @@ describe('CreateOrderUseCase — real DB, real adapters', () => {
     });
   });
 
-  describe("price freeze: the committed order uses the cart row's unit_price, not the product's current price", () => {
+  describe('current price and lines that cannot be bought', () => {
     let fixture: CheckoutFixture;
 
     beforeEach(async () => {
-      // Product is seeded at price 10 (seedCheckoutFixture's per-index
-      // price); the cart row is deliberately overridden to a different
-      // price (80), simulating a product price change that happened after
-      // the item was added to the cart.
-      fixture = await seedCheckoutFixture([5], [2], [80]);
+      // Products cost 10 and 20; the first cart row was saved at 80.
+      fixture = await seedCheckoutFixture([5, 5], [2, 1], [80, 20]);
     });
 
     afterEach(async () => {
       await cleanupCheckoutFixture(fixture);
     });
 
-    it("commits the order line item at the cart's frozen unit_price (80), never the product's current price (10)", async () => {
+    it('rolls everything back when the confirmed price changed, then charges the current one', async () => {
       const useCase = buildUseCase();
+      const [first, second] = fixture.productIds;
+      const items = (unitPrice: number) => [
+        { productId: first, quantity: 2, unitPrice },
+        { productId: second, quantity: 1 },
+      ];
 
-      const dto = await useCase.execute(fixture.userId, 'price-freeze-key');
+      await expect(useCase.execute(fixture.userId, 'price-key', items(80))).rejects.toThrow(
+        PriceChangedException,
+      );
+      expect(await readProductStock(first)).toBe(5);
+      expect(await readProductStock(second)).toBe(5);
+      expect(await readActiveCartCount(fixture.userId)).toBe(2);
+      expect(await countOrdersForUser(fixture.userId)).toBe(0);
 
-      expect(dto.items).toHaveLength(1);
-      expect(dto.items[0].unitPrice).toBe(80);
-      expect(dto.totalAmount).toBe(160);
+      const dto = await useCase.execute(fixture.userId, 'price-key', items(10));
+      expect(dto.items.find((item) => item.idProduct === first)?.unitPrice).toBe(10);
 
-      const db = getTestDb();
-      const product = await db.Product.findByPk(fixture.productIds[0]);
-      expect(Number(product.price)).toBe(10);
+      await getTestDb().Product.update({ price: 99 }, { where: { idProduct: first } });
+      const replay = await useCase.execute(fixture.userId, 'price-key', items(99));
+      expect(replay.totalAmount).toBe(dto.totalAmount);
+    });
+
+    it('leaves an archived product in the cart and orders the rest', async () => {
+      const [first, second] = fixture.productIds;
+      await new SequelizeProductRepository().archive(second);
+
+      const dto = await buildUseCase().execute(fixture.userId, 'archived-key', [
+        { productId: first, quantity: 2, unitPrice: 10 },
+      ]);
+
+      expect(dto.totalAmount).toBe(20);
+      expect(await readActiveCartCount(fixture.userId)).toBe(1);
+      expect(await readProductStock(second)).toBe(5);
     });
   });
 

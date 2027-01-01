@@ -6,8 +6,11 @@ const IDEMPOTENCY_KEY_HEADER = 'idempotency-key';
 
 function isConfirmedItem(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) return false;
-  const { productId, quantity } = value as Record<string, unknown>;
-  return [productId, quantity].every((field) => Number.isInteger(field) && Number(field) >= 1);
+  const { productId, quantity, unitPrice } = value as Record<string, unknown>;
+  return (
+    [productId, quantity].every((field) => Number.isInteger(field) && Number(field) >= 1) &&
+    (unitPrice === undefined || (Number.isFinite(unitPrice) && Number(unitPrice) > 0))
+  );
 }
 
 // `POST /api/orders` requires a client-generated `Idempotency-Key` header

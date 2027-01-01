@@ -1,3 +1,4 @@
+import { CartStatus, ShoppingCart } from '../../domain/entities/ShoppingCart';
 import { SyncCartUseCase } from '../use-cases/SyncCartUseCase';
 import { ShoppingCartRepositoryPort } from '../../domain/ports/ShoppingCartRepositoryPort';
 import { ProductRepositoryPort } from '../../domain/ports/ProductRepositoryPort';
@@ -59,6 +60,7 @@ describe('SyncCartUseCase', () => {
 
   it('should skip product and not call sync if product is not found in catalog', async () => {
     productRepoMock.findById.mockResolvedValue(null);
+    cartRepoMock.findByUserId.mockResolvedValue([]);
 
     const items = [{ productId: 999, quantity: 1 }];
 
@@ -66,6 +68,26 @@ describe('SyncCartUseCase', () => {
 
     expect(productRepoMock.findById).toHaveBeenCalledWith(999);
     expect(cartRepoMock.syncCart).toHaveBeenCalledWith(5, []);
+  });
+
+  it('keeps an archived product only if the cart already had it', async () => {
+    const archived = Object.assign(new Product(10, 'Old', 90, null, null, 1, 2), {
+      archived: true,
+    });
+    productRepoMock.findById.mockResolvedValue(null);
+    cartRepoMock.findByUserId.mockResolvedValue([
+      new ShoppingCart(1, 5, 10, 1, 80, CartStatus.ACTIVE, archived),
+      new ShoppingCart(2, 5, 11, 1, 80, CartStatus.ORDERED, archived),
+    ]);
+
+    await useCase.execute(5, [
+      { productId: 10, quantity: 1 },
+      { productId: 11, quantity: 1 },
+    ]);
+
+    expect(cartRepoMock.syncCart).toHaveBeenCalledWith(5, [
+      { productId: 10, quantity: 1, unitPrice: 80 },
+    ]);
   });
 
   it('should merge duplicate productId entries into a single summed row before persisting', async () => {

@@ -57,6 +57,27 @@ const insufficientStockErrorSchema = {
   required: ['error', 'code', 'shortages'],
 };
 
+const priceChangeSchema = {
+  type: 'object',
+  properties: {
+    idProduct: { type: 'integer' },
+    productName: { type: 'string' },
+    previousPrice: { type: 'number' },
+    currentPrice: { type: 'number' },
+  },
+  required: ['idProduct', 'productName', 'previousPrice', 'currentPrice'],
+};
+
+const priceChangedErrorSchema = {
+  type: 'object',
+  properties: {
+    error: { type: 'string' },
+    code: { type: 'string', enum: ['PRICE_CHANGED'] },
+    priceChanges: { type: 'array', items: { $ref: '#/components/schemas/PriceChange' } },
+  },
+  required: ['error', 'code', 'priceChanges'],
+};
+
 const categorySchema = {
   type: 'object',
   properties: {
@@ -159,11 +180,17 @@ const shoppingCartLineSchema = {
     idUser: { type: 'integer' },
     idProduct: { type: 'integer' },
     quantity: { type: 'integer' },
-    unitPrice: { type: 'number' },
+    unitPrice: { type: 'number', description: 'Price when the cart was last saved.' },
     status: { type: 'string' },
     hasPriceDrift: {
       type: 'boolean',
       description: 'True when unitPrice no longer matches the live product price.',
+    },
+    availability: {
+      type: 'string',
+      enum: ['available', 'out_of_stock', 'unavailable'],
+      description:
+        'Only available lines count towards the total. Archived products are unavailable.',
     },
     product: { $ref: '#/components/schemas/CartLineProduct' },
   },
@@ -175,6 +202,7 @@ const shoppingCartLineSchema = {
     'unitPrice',
     'status',
     'hasPriceDrift',
+    'availability',
     'product',
   ],
 };
@@ -183,7 +211,7 @@ const cartResultSchema = {
   type: 'object',
   properties: {
     items: { type: 'array', items: { $ref: '#/components/schemas/ShoppingCartLine' } },
-    total: { type: 'number' },
+    total: { type: 'number', description: 'Sum of the available lines at current prices.' },
   },
   required: ['items', 'total'],
 };
@@ -231,6 +259,8 @@ export const openapiSchemas = {
   ErrorWithCode: errorWithCodeSchema,
   StockShortage: stockShortageSchema,
   InsufficientStockError: insufficientStockErrorSchema,
+  PriceChange: priceChangeSchema,
+  PriceChangedError: priceChangedErrorSchema,
   Category: categorySchema,
   Franchise: franchiseSchema,
   Product: productSchema,

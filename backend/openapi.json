@@ -88,6 +88,54 @@
           "shortages"
         ]
       },
+      "PriceChange": {
+        "type": "object",
+        "properties": {
+          "idProduct": {
+            "type": "integer"
+          },
+          "productName": {
+            "type": "string"
+          },
+          "previousPrice": {
+            "type": "number"
+          },
+          "currentPrice": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "idProduct",
+          "productName",
+          "previousPrice",
+          "currentPrice"
+        ]
+      },
+      "PriceChangedError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "PRICE_CHANGED"
+            ]
+          },
+          "priceChanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PriceChange"
+            }
+          }
+        },
+        "required": [
+          "error",
+          "code",
+          "priceChanges"
+        ]
+      },
       "Category": {
         "type": "object",
         "properties": {
@@ -284,7 +332,8 @@
             "type": "integer"
           },
           "unitPrice": {
-            "type": "number"
+            "type": "number",
+            "description": "Price when the cart was last saved."
           },
           "status": {
             "type": "string"
@@ -292,6 +341,15 @@
           "hasPriceDrift": {
             "type": "boolean",
             "description": "True when unitPrice no longer matches the live product price."
+          },
+          "availability": {
+            "type": "string",
+            "enum": [
+              "available",
+              "out_of_stock",
+              "unavailable"
+            ],
+            "description": "Only available lines count towards the total. Archived products are unavailable."
           },
           "product": {
             "$ref": "#/components/schemas/CartLineProduct"
@@ -305,6 +363,7 @@
           "unitPrice",
           "status",
           "hasPriceDrift",
+          "availability",
           "product"
         ]
       },
@@ -318,7 +377,8 @@
             }
           },
           "total": {
-            "type": "number"
+            "type": "number",
+            "description": "Sum of the available lines at current prices."
           }
         },
         "required": [
@@ -1644,7 +1704,7 @@
                 "properties": {
                   "items": {
                     "type": "array",
-                    "description": "Cart the buyer saw. If it differs from the stored cart, no order is created (409 CART_CHANGED).",
+                    "description": "Cart the buyer saw. If it differs from the stored cart, no order is created (409 CART_CHANGED). Lines that are not available may be left out.",
                     "items": {
                       "type": "object",
                       "required": [
@@ -1659,6 +1719,10 @@
                         "quantity": {
                           "type": "integer",
                           "minimum": 1
+                        },
+                        "unitPrice": {
+                          "type": "number",
+                          "description": "Price the buyer saw. If the current price differs, no order is created (409 PRICE_CHANGED)."
                         }
                       }
                     }
@@ -1696,7 +1760,7 @@
             "description": "Authenticated as STAFF or ADMIN, or invalid/missing CSRF token."
           },
           "409": {
-            "description": "Empty cart, cart different from the submitted items, or insufficient stock for one or more items.",
+            "description": "Empty cart, cart or prices different from the submitted ones, or insufficient stock for one or more items.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1706,6 +1770,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/InsufficientStockError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PriceChangedError"
                     }
                   ]
                 }

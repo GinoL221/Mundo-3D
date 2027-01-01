@@ -132,7 +132,7 @@ function makeWorld() {
   const productRepo = {
     adjustStock: jest.fn(async (id: number, delta: number) => {
       state.stock += delta;
-      return { idProduct: id };
+      return { idProduct: id, nameProduct: 'Figura', price: 2500 };
     }),
     restoreStock: jest.fn(async (_id: number, quantity: number) => {
       state.stock += quantity;
@@ -468,6 +468,24 @@ describe('/api/demo checkout', () => {
     expect([mp.status, mp.body.code]).toEqual([409, 'PROVIDER_UNAVAILABLE']);
     expect((await get('/checkout/options')).body).toEqual({ mercadoPago: false });
     expect(world.orders).toHaveLength(0);
+  });
+
+  it('creates no order when the confirmed price is not the current one', async () => {
+    const world = makeWorld();
+    const buy = (unitPrice: unknown, key: string) =>
+      post('/checkout', { ...card(), items: [{ productId: 1, quantity: 2, unitPrice }] }, key);
+
+    const changed = await buy(2000, 'k1');
+    expect([changed.status, changed.body.code]).toEqual([409, 'PRICE_CHANGED']);
+    expect(changed.body.priceChanges).toEqual([
+      { idProduct: 1, productName: 'Figura', previousPrice: 2000, currentPrice: 2500 },
+    ]);
+    expect((await buy('2500', 'k1')).body.code).toBe('INVALID_CHECKOUT');
+    expect(world.orders).toHaveLength(0);
+
+    expect((await buy(2500, 'k1')).status).toBe(201);
+    expect((await buy(2000, 'k1')).status).toBe(201);
+    expect(world.orders).toHaveLength(1);
   });
 
   it('retries a rejected payment idempotently and only while rejected', async () => {

@@ -533,23 +533,95 @@ describe('CreateOrderUseCase', () => {
     expect(callLog).toEqual(['transaction:commit', 'gateway:initiate']);
   });
 
-  it("(f) freezes the order line item price at the cart row's own unit_price, never re-reading the product's current price", async () => {
-    // Product is priced 100 (see `makeProduct`), but the cart row carries a
-    // deliberately different, stale price (80) — simulating a product price
-    // change that happened after the item was added to the cart. The order
-    // must record the cart's price, not the product's current one.
+  it('(f) charges the current price, not the one saved in the cart', async () => {
+    const productA = makeProduct(10, 'Figure A', 5); // 100 each
+    const { useCase } = build([makeCartRow(1, userId, productA, 2, 80)], [productA]);
+
+    const dto = await useCase.execute(userId, 'key-current-price');
+
+    expect(dto.items[0].unitPrice).toBe(100);
+    expect(dto.totalAmount).toBe(200);
+  });
+
+  it.each([80, 120])(
+    'creates no order when the buyer confirmed %d and the price is 100',
+    async (confirmed) => {
+      const productA = makeProduct(10, 'Figure A', 5);
+      const { useCase, orderRepo, productRepo, cartRepo } = build(
+        [makeCartRow(1, userId, productA, 2, confirmed)],
+        [productA],
+      );
+
+      await expect(
+        useCase.execute(userId, 'key-price', [
+          { productId: 10, quantity: 2, unitPrice: confirmed },
+        ]),
+      ).rejects.toMatchObject({
+        name: 'PriceChangedException',
+        priceChanges: [
+          { idProduct: 10, productName: 'Figure A', previousPrice: confirmed, currentPrice: 100 },
+        ],
+      });
+      expect(orderRepo.createWithItemsCalls).toBe(0);
+      expect((await productRepo.findById(10))?.stock).toBe(5);
+      expect(await cartRepo.findActiveForUpdate(userId)).toHaveLength(1);
+
+      const dto = await useCase.execute(userId, 'key-price-2', [
+        { productId: 10, quantity: 2, unitPrice: 100 },
+      ]);
+      expect(dto.totalAmount).toBe(200);
+    },
+  );
+
+  describe('lines that cannot be bought', () => {
     const productA = makeProduct(10, 'Figure A', 5);
-    const staleCartPrice = 80;
-    const cartRows = [makeCartRow(1, userId, productA, 2, staleCartPrice)];
-    const { useCase } = build(cartRows, [productA]);
+    const soldOut = makeProduct(20, 'Figure B', 0);
+    const archived = Object.assign(makeProduct(30, 'Figure C', 5), { archived: true });
+    const rows = () => [
+      makeCartRow(1, userId, productA, 1),
+      makeCartRow(2, userId, soldOut, 1),
+      makeCartRow(3, userId, archived, 1),
+    ];
 
-    const dto = await useCase.execute(userId, 'key-price-freeze');
+    it('stay in the cart when the buyer confirms only the rest', async () => {
+      const { useCase, cartRepo } = build(rows(), [productA, soldOut]);
 
-    expect(dto.items).toHaveLength(1);
-    expect(dto.items[0].unitPrice).toBe(staleCartPrice);
-    expect(dto.items[0].unitPrice).not.toBe(productA.price);
-    expect(dto.items[0].subtotal).toBe(staleCartPrice * 2);
-    expect(dto.totalAmount).toBe(staleCartPrice * 2);
+      const dto = await useCase.execute(userId, 'key-rest', [{ productId: 10, quantity: 1 }]);
+
+      expect(dto.items.map((item) => item.idProduct)).toEqual([10]);
+      const left = await cartRepo.findActiveForUpdate(userId);
+      expect(left.map((row) => row.idProduct)).toEqual([20, 30]);
+    });
+
+    it('reject the order as a shortage when they were confirmed', async () => {
+      const { useCase, orderRepo } = build(rows(), [productA, soldOut]);
+
+      await expect(
+        useCase.execute(
+          userId,
+          'key-all',
+          [10, 20, 30].map((productId) => ({ productId, quantity: 1 })),
+        ),
+      ).rejects.toMatchObject({
+        shortages: [
+          expect.objectContaining({ idProduct: 20, available: 0 }),
+          expect.objectContaining({ idProduct: 30, available: 0 }),
+        ],
+      });
+      expect(orderRepo.createWithItemsCalls).toBe(0);
+    });
+
+    it('must be confirmed again once they are back in stock', async () => {
+      const restocked = makeProduct(20, 'Figure B', 3);
+      const { useCase } = build(
+        [makeCartRow(1, userId, productA, 1), makeCartRow(2, userId, restocked, 1)],
+        [productA, restocked],
+      );
+
+      await expect(
+        useCase.execute(userId, 'key-back', [{ productId: 10, quantity: 1 }]),
+      ).rejects.toThrow(CartChangedException);
+    });
   });
 
   it('swallows a payment gateway failure after commit, logging a warning instead of rethrowing', async () => {

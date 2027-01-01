@@ -17,6 +17,7 @@ describe('mapToShoppingCartDTO', () => {
       unitPrice: 18.5,
       status: 'ACTIVE',
       hasPriceDrift: true, // 18.50 !== 20.00
+      availability: 'available',
       product: {
         idProduct: 10,
         nameProduct: 'Awesome Mug',
