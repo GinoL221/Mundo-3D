@@ -1,4 +1,7 @@
-import { ShoppingCartRepositoryPort } from '../../domain/ports/ShoppingCartRepositoryPort';
+import {
+  type CartLineToSave,
+  ShoppingCartRepositoryPort,
+} from '../../domain/ports/ShoppingCartRepositoryPort';
 import { ProductRepositoryPort } from '../../domain/ports/ProductRepositoryPort';
 import { CartStatus, ShoppingCart } from '../../domain/entities/ShoppingCart';
 
@@ -36,7 +39,7 @@ export class SyncCartUseCase {
       );
     };
 
-    const syncItems: { productId: number; quantity: number; unitPrice: number }[] = [];
+    const syncItems: CartLineToSave[] = [];
 
     for (const [productId, quantity] of mergedItems) {
       const product = await this.productRepo.findById(productId);
@@ -49,7 +52,14 @@ export class SyncCartUseCase {
         continue;
       }
       const archived = await archivedRow(productId);
-      if (archived) syncItems.push({ productId, quantity, unitPrice: archived.unitPrice });
+      if (archived) {
+        syncItems.push({
+          productId,
+          quantity,
+          unitPrice: archived.unitPrice,
+          onlyIfInCart: true,
+        });
+      }
     }
 
     await this.cartRepo.syncCart(userId, syncItems);

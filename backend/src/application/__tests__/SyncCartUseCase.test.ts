@@ -86,7 +86,7 @@ describe('SyncCartUseCase', () => {
     ]);
 
     expect(cartRepoMock.syncCart).toHaveBeenCalledWith(5, [
-      { productId: 10, quantity: 1, unitPrice: 80 },
+      { productId: 10, quantity: 1, unitPrice: 80, onlyIfInCart: true },
     ]);
   });
 

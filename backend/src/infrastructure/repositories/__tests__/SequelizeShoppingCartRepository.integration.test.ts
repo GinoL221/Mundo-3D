@@ -64,6 +64,22 @@ describe('SequelizeShoppingCartRepository.syncCart — real DB concurrency', () 
       await cleanupCartFixture(fixture);
     });
 
+    it('does not bring back a line that another save removed after it was read', async () => {
+      const [archived, other] = fixture.productIds;
+      const keep = { productId: archived, quantity: 1, unitPrice: 10, onlyIfInCart: true };
+      const rest = { productId: other, quantity: 1, unitPrice: 20 };
+      const productIds = async () =>
+        (await readActiveCartRows(fixture.userId)).map((row) => row.idProduct).sort();
+
+      await repository.syncCart(fixture.userId, [{ ...keep, onlyIfInCart: false }, rest]);
+      await repository.syncCart(fixture.userId, [keep, rest]);
+      expect(await productIds()).toEqual([archived, other].sort());
+
+      await repository.syncCart(fixture.userId, [rest]);
+      await repository.syncCart(fixture.userId, [keep, rest]);
+      expect(await productIds()).toEqual([other]);
+    });
+
     it('never corrupts the cart: at least one write wins, no merge, no partial rows', async () => {
       const [p1, p2, p3] = fixture.productIds;
       const payloadA = [
