@@ -14,8 +14,11 @@ export class GetCartByUserIdUseCase {
     // Map to DTOs
     const items = activeEntities.map((item) => mapToShoppingCartDTO(item));
 
-    // Compute total sum: quantity * unitPrice
-    const total = activeEntities.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+    // Current prices, without the lines that cannot be bought now.
+    const cents = activeEntities
+      .filter((item) => item.availability === 'available')
+      .reduce((sum, item) => sum + item.quantity * Math.round(item.currentPrice * 100), 0);
+    const total = cents / 100;
 
     return {
       items,

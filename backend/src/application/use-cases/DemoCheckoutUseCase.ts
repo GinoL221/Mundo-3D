@@ -35,7 +35,7 @@ export interface DemoCheckoutInput {
   address?: DemoCheckoutAddress;
   method: DemoCheckoutMethod;
   outcome?: DemoCheckoutOutcome;
-  items?: { productId: number; quantity: number }[];
+  items?: { productId: number; quantity: number; unitPrice?: number }[];
 }
 
 export interface DemoCheckoutView {

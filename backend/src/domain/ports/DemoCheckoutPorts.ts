@@ -315,7 +315,7 @@ export interface DemoCheckoutOrderPlacerPort {
   place(input: {
     userId: number;
     idempotencyKey: string;
-    confirmedItems?: { productId: number; quantity: number }[];
+    confirmedItems?: { productId: number; quantity: number; unitPrice?: number }[];
     guard: (tx: TransactionContext) => Promise<void>;
     onCreated: (
       order: { idOrder: number; totalAmount: number },

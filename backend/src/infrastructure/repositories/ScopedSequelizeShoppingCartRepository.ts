@@ -1,7 +1,10 @@
 import { QueryTypes, Transaction } from 'sequelize';
 import { ShoppingCart, CartStatus } from '../../domain/entities/ShoppingCart';
 import { Product } from '../../domain/entities/Product';
-import type { ShoppingCartRepositoryPort } from '../../domain/ports/ShoppingCartRepositoryPort';
+import {
+  type CartLineToSave,
+  ShoppingCartRepositoryPort,
+} from '../../domain/ports/ShoppingCartRepositoryPort';
 import type { TransactionContext } from '../../domain/ports/UnitOfWorkPort';
 import type { ShoppingCartInstance, ProductInstance } from '../../database/models/db';
 import { resolveScopedTransaction } from '../persistence/scopedTransactionContext';
@@ -35,6 +38,16 @@ export class ScopedSequelizeShoppingCartRepository implements ShoppingCartReposi
       instance.image,
       instance.idCategory,
       instance.idFranchise,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      instance.stock ?? null,
+      Boolean(instance.archivedAt),
     );
   }
 
@@ -71,12 +84,23 @@ export class ScopedSequelizeShoppingCartRepository implements ShoppingCartReposi
     });
   }
 
-  async syncCart(
-    userId: number,
-    items: { productId: number; quantity: number; unitPrice: number }[],
-  ): Promise<void> {
+  async syncCart(userId: number, items: CartLineToSave[]): Promise<void> {
     const transaction = await this.db.sequelize.transaction();
     try {
+      // Checked here, not by the caller: another save may have removed the line
+      // after the caller read the cart.
+      const conditional = items.filter((item) => item.onlyIfInCart).map((item) => item.productId);
+      const saved =
+        conditional.length === 0
+          ? []
+          : await this.db.ShoppingCart.findAll({
+              attributes: ['idProduct'],
+              where: { idUser: userId, cartStatus: 'ACTIVE', idProduct: conditional },
+              transaction,
+              lock: Transaction.LOCK.UPDATE,
+            });
+      const inCart = new Set(saved.map((row) => row.idProduct));
+
       await this.db.ShoppingCart.destroy({
         where: {
           idUser: userId,
@@ -86,6 +110,7 @@ export class ScopedSequelizeShoppingCartRepository implements ShoppingCartReposi
       });
 
       for (const item of items) {
+        if (item.onlyIfInCart && !inCart.has(item.productId)) continue;
         await this.db.ShoppingCart.create(
           {
             idUser: userId,

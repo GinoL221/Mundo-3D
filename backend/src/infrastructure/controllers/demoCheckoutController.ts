@@ -4,6 +4,7 @@ import type {
   DemoCheckoutUseCase,
 } from '../../application/use-cases/DemoCheckoutUseCase';
 import { CartChangedException } from '../../domain/exceptions/CartChangedException';
+import { PriceChangedException } from '../../domain/exceptions/PriceChangedException';
 import {
   DemoCheckoutException,
   type DemoCheckoutErrorCode,
@@ -57,8 +58,11 @@ function idempotencyKey(req: Request, res: Response): string | null {
 }
 
 const isItem = (item: unknown): boolean => {
-  const { productId, quantity } = (item ?? {}) as Record<string, unknown>;
-  return [productId, quantity].every((n) => Number.isInteger(n) && Number(n) >= 1);
+  const { productId, quantity, unitPrice } = (item ?? {}) as Record<string, unknown>;
+  return (
+    [productId, quantity].every((n) => Number.isInteger(n) && Number(n) >= 1) &&
+    (unitPrice === undefined || (Number.isFinite(unitPrice) && Number(unitPrice) > 0))
+  );
 };
 
 function parseCheckout(body: unknown): DemoCheckoutInput | null {
@@ -84,6 +88,12 @@ function handled(error: unknown, res: Response): boolean {
     res.status(409).json({
       error: 'El carrito cambió desde la última vez que lo viste',
       code: 'CART_CHANGED',
+    });
+  } else if (error instanceof PriceChangedException) {
+    res.status(409).json({
+      error: 'El precio de uno o más productos cambió. Revisá el nuevo total y confirmá la compra.',
+      code: 'PRICE_CHANGED',
+      priceChanges: error.priceChanges,
     });
   } else if (error instanceof InsufficientStockException) {
     res.status(409).json({

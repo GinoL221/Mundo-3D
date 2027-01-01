@@ -58,6 +58,27 @@ describe('GetCartByUserIdUseCase', () => {
 
     expect(result.items).toHaveLength(1);
     expect(result.items[0].hasPriceDrift).toBe(true);
-    expect(result.total).toBe(200.0); // 2 * 100
+    expect(result.total).toBe(240.0); // 2 * 120, the current price
+  });
+
+  it('keeps archived and out-of-stock lines without adding them to the total', async () => {
+    const make = (id: number, stock: number, archived: boolean) =>
+      Object.assign(new Product(id, `Product ${id}`, 0.1, null, null, 1, 2), { stock, archived });
+    const row = (id: number, product: Product) =>
+      new ShoppingCart(id, 5, id, 3, 0.1, CartStatus.ACTIVE, product);
+    repositoryMock.findByUserId.mockResolvedValue([
+      row(1, make(1, 5, false)),
+      row(2, make(2, 0, false)),
+      row(3, make(3, 5, true)),
+    ]);
+
+    const result = await useCase.execute(5);
+
+    expect(result.items.map((item) => item.availability)).toEqual([
+      'available',
+      'out_of_stock',
+      'unavailable',
+    ]);
+    expect(result.total).toBe(0.3);
   });
 });

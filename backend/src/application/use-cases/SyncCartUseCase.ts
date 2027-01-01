@@ -1,6 +1,9 @@
-import { ShoppingCartRepositoryPort } from '../../domain/ports/ShoppingCartRepositoryPort';
+import {
+  type CartLineToSave,
+  ShoppingCartRepositoryPort,
+} from '../../domain/ports/ShoppingCartRepositoryPort';
 import { ProductRepositoryPort } from '../../domain/ports/ProductRepositoryPort';
-import { ShoppingCart } from '../../domain/entities/ShoppingCart';
+import { CartStatus, ShoppingCart } from '../../domain/entities/ShoppingCart';
 
 export class SyncCartUseCase {
   constructor(
@@ -24,7 +27,19 @@ export class SyncCartUseCase {
       ShoppingCart.assertValidQuantity(quantity);
     }
 
-    const syncItems: { productId: number; quantity: number; unitPrice: number }[] = [];
+    // An archived product can stay in the cart that already had it, not be added.
+    let savedRows: ShoppingCart[] | undefined;
+    const archivedRow = async (productId: number): Promise<ShoppingCart | undefined> => {
+      savedRows ??= await this.cartRepo.findByUserId(userId);
+      return savedRows.find(
+        (row) =>
+          row.idProduct === productId &&
+          row.status === CartStatus.ACTIVE &&
+          row.availability === 'unavailable',
+      );
+    };
+
+    const syncItems: CartLineToSave[] = [];
 
     for (const [productId, quantity] of mergedItems) {
       const product = await this.productRepo.findById(productId);
@@ -33,6 +48,16 @@ export class SyncCartUseCase {
           productId,
           quantity,
           unitPrice: product.price,
+        });
+        continue;
+      }
+      const archived = await archivedRow(productId);
+      if (archived) {
+        syncItems.push({
+          productId,
+          quantity,
+          unitPrice: archived.unitPrice,
+          onlyIfInCart: true,
         });
       }
     }

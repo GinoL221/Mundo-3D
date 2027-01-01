@@ -22,8 +22,8 @@ Branches: `fix/api-input-hardening` (T0) → `feat/product-archive` (T1-T2) → 
 - [x] **T0** | inline | `b3c43f19`, `2a105bcb` | Input hardening and ADMIN-only taxonomy writes
 - [x] **T1** (S1, S10) | inline | `archived_at` migration, model, boot check, demo slot allowlist
 - [x] **T2** (S1, S2) | inline | Repository, use cases and commissions honour the archive; delete archives
-- [ ] **T3** (S3, S5, S6, S11) | Cart GET/PUT: availability, stock and current-price total
-- [ ] **T4** (S4-S6, S8-S11) | Real and demo checkout: current price, `PRICE_CHANGED`, skip unavailable lines, OpenAPI
+- [x] **T3** (S3, S5, S6, S11) | inline | Cart GET/PUT: availability, stock and current-price total
+- [x] **T4** (S4-S6, S8-S11) | inline | Real and demo checkout: current price, `PRICE_CHANGED`, skip unavailable lines, OpenAPI
 - [ ] **T5** (S4, S5, S7) | Cart UI: unavailable group, price notice, mini cart, guest refresh, archive copy
 - [ ] **T6** (S8) | Checkout UI: reconfirmation in real and demo checkout
 
@@ -36,3 +36,7 @@ Branches: `fix/api-input-hardening` (T0) → `feat/product-archive` (T1-T2) → 
 - **L5** Deploy order for T1: migrate the main database and every demo slot (`db:sandbox:bootstrap`, with the demo disabled) before starting the new backend. Its queries read `archived_at`.
 - **L6** `development` config ignores `DB_PORT`. Point `DB_HOST` at the disposable container's own IP; `127.0.0.1:3306` can be another project's database.
 - **L7** T1-T2 evidence: backend 2020 tests, 58 integration tests on a disposable MySQL 8.4, 21 demo isolation tests on MySQL 8.0. Until T4, a cart holding an archived product gets `INSUFFICIENT_STOCK` with `available: 0` at checkout.
+- **L8** T1-T2 corrected in `8a8f0c8c`: an edit racing with an archive no longer writes, and the catalogue sync skips archived products.
+- **L9** Checkout contract: the order contains the confirmed lines. Lines that are not available may be left out and stay in the cart; a confirmed line that is no longer available gives `INSUFFICIENT_STOCK` with `available: 0`, which the published frontend already shows. Without `items`, the whole cart is ordered, as before.
+- **L10** T3-T4 evidence: backend 2033 tests, 59 integration tests on a disposable MySQL 8.4, 21 demo tests on MySQL 8.0.
+- **L11** Deploy T1-T4 together. A rollback after archiving would put archived products back on sale.

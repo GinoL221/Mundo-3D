@@ -7,6 +7,7 @@ import { LoggerPort } from '../../domain/ports/LoggerPort';
 import { Order } from '../../domain/entities/Order';
 import { ShoppingCart } from '../../domain/entities/ShoppingCart';
 import { CartChangedException } from '../../domain/exceptions/CartChangedException';
+import { PriceChange, PriceChangedException } from '../../domain/exceptions/PriceChangedException';
 import { EmptyCartException } from '../../domain/exceptions/EmptyCartException';
 import {
   InsufficientStockException,
@@ -21,16 +22,27 @@ const CHECKOUT_CURRENCY = 'ARS';
 export interface ConfirmedCartItem {
   productId: number;
   quantity: number;
+  /** Price the buyer saw. Without it, the current price is charged unconfirmed. */
+  unitPrice?: number;
 }
 
-function matchesCart(confirmed: ConfirmedCartItem[], cartRows: ShoppingCart[]): boolean {
+// The rows being bought, or null if the buyer confirmed a different cart. Rows
+// that cannot be bought may be left out, and then they stay in the cart.
+function confirmedRows(
+  confirmed: ConfirmedCartItem[],
+  cartRows: ShoppingCart[],
+): ShoppingCart[] | null {
   const quantities = new Map(confirmed.map((item) => [item.productId, item.quantity]));
-  return (
-    confirmed.length === cartRows.length &&
-    quantities.size === cartRows.length &&
-    cartRows.every((row) => quantities.get(row.idProduct) === row.quantity)
-  );
+  const rows = cartRows.filter((row) => quantities.has(row.idProduct));
+  const matches =
+    quantities.size === confirmed.length &&
+    rows.length === confirmed.length &&
+    rows.every((row) => quantities.get(row.idProduct) === row.quantity) &&
+    cartRows.every((row) => rows.includes(row) || row.availability !== 'available');
+  return matches ? rows : null;
 }
+
+const toCents = (price: number): number => Math.round(price * 100);
 
 const unavailable = (row: ShoppingCart): StockShortage => ({
   idProduct: row.idProduct,
@@ -42,8 +54,8 @@ const unavailable = (row: ShoppingCart): StockShortage => ({
 // Checkout transaction flow (see design.md's Data Flow section):
 //   1. Idempotency short-circuit outside any transaction.
 //   2. One DB transaction: lock the active cart, decrement stock (collecting
-//      every shortage before failing), persist the order + items at the
-//      cart's frozen price, then flip the cart rows to ORDERED.
+//      every shortage and price change before failing), persist the order +
+//      items at the current price, then flip the bought rows to ORDERED.
 //   3. Post-commit, outside the transaction: initiate payment and persist its
 //      reference. A gateway failure is logged and swallowed — the order is
 //      already committed and must not be lost.
@@ -59,7 +71,7 @@ export class CreateOrderUseCase {
 
   /**
    * `confirmedItems` is the cart the buyer saw when ordering. When present, an
-   * order is created only if it matches the locked cart.
+   * order is created only if it matches the locked cart and its prices.
    */
   async execute(
     userId: number,
@@ -78,11 +90,13 @@ export class CreateOrderUseCase {
       );
     } catch (error) {
       // A concurrent request with the same key may have committed after the
-      // lookup above. The loser then finds either the key taken or the cart
+      // lookup above. The loser then finds either the key taken or its lines
       // already ordered, depending on which one it reaches first.
       if (
         error instanceof DuplicateIdempotencyKeyException ||
-        error instanceof EmptyCartException
+        error instanceof EmptyCartException ||
+        error instanceof CartChangedException ||
+        error instanceof InsufficientStockException
       ) {
         const replay = await this.orderRepo.findByIdempotencyKey(userId, idempotencyKey);
         if (replay) {
@@ -104,19 +118,46 @@ export class CreateOrderUseCase {
     confirmedItems: ConfirmedCartItem[] | undefined,
     tx: TransactionContext,
   ): Promise<Order> {
-    const cartRows = await this.cartRepo.findActiveForUpdate(userId, tx);
-    if (cartRows.length === 0) {
-      throw new EmptyCartException();
-    }
-    if (confirmedItems && !matchesCart(confirmedItems, cartRows)) {
+    const activeRows = await this.cartRepo.findActiveForUpdate(userId, tx);
+    const cartRows = confirmedItems ? confirmedRows(confirmedItems, activeRows) : activeRows;
+    if (activeRows.length > 0 && !cartRows) {
       throw new CartChangedException();
     }
+    if (!cartRows || cartRows.length === 0) {
+      throw new EmptyCartException();
+    }
+    const confirmedPrices = new Map(
+      confirmedItems?.map((item) => [item.productId, item.unitPrice]),
+    );
 
     const shortages: StockShortage[] = [];
+    const priceChanges: PriceChange[] = [];
+    const items: NewOrderItemInput[] = [];
     for (const row of cartRows) {
       try {
         const adjusted = await this.productRepo.adjustStock(row.idProduct, -row.quantity, tx);
-        if (!adjusted) shortages.push(unavailable(row));
+        if (!adjusted) {
+          shortages.push(unavailable(row));
+          continue;
+        }
+        // Read after the stock update, so the product row is locked and this is
+        // the price that holds when the order commits.
+        const { price, nameProduct } = adjusted;
+        const confirmedPrice = confirmedPrices.get(row.idProduct);
+        if (confirmedPrice !== undefined && toCents(confirmedPrice) !== toCents(price)) {
+          priceChanges.push({
+            idProduct: row.idProduct,
+            productName: nameProduct,
+            previousPrice: confirmedPrice,
+            currentPrice: price,
+          });
+        }
+        items.push({
+          idProduct: row.idProduct,
+          productName: nameProduct,
+          quantity: row.quantity,
+          unitPrice: price,
+        });
       } catch (error) {
         const isStockError =
           error instanceof ProductInsufficientStockException ||
@@ -135,13 +176,9 @@ export class CreateOrderUseCase {
     if (shortages.length > 0) {
       throw new InsufficientStockException(shortages);
     }
-
-    const items: NewOrderItemInput[] = cartRows.map((row) => ({
-      idProduct: row.idProduct,
-      productName: row.product?.nameProduct ?? `Product #${row.idProduct}`,
-      quantity: row.quantity,
-      unitPrice: row.unitPrice,
-    }));
+    if (priceChanges.length > 0) {
+      throw new PriceChangedException(priceChanges);
+    }
 
     const order = await this.orderRepo.createWithItems(
       { idUser: userId, idempotencyKey, items },

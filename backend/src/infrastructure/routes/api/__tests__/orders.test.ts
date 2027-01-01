@@ -2,6 +2,7 @@ import request from 'supertest';
 import express, { Express } from 'express';
 import cookieParser from 'cookie-parser';
 import { CartChangedException } from '../../../../domain/exceptions/CartChangedException';
+import { PriceChangedException } from '../../../../domain/exceptions/PriceChangedException';
 import { EmptyCartException } from '../../../../domain/exceptions/EmptyCartException';
 import { InsufficientStockException } from '../../../../domain/exceptions/InsufficientStockException';
 import { IllegalOrderTransitionException } from '../../../../domain/exceptions/IllegalOrderTransitionException';
@@ -144,11 +145,32 @@ describe('api/orders routes', () => {
       expect(res.body.code).toBe('CART_CHANGED');
     });
 
+    it('returns 409 PRICE_CHANGED with the old and new prices', async () => {
+      const priceChanges = [
+        { idProduct: 12, productName: 'Figura', previousPrice: 80, currentPrice: 100 },
+      ];
+      mockCreateOrderExecute.mockRejectedValue(new PriceChangedException(priceChanges));
+      const items = [{ productId: 12, quantity: 2, unitPrice: 80 }];
+
+      const res = await request(app)
+        .post('/api/orders')
+        .set('Cookie', buyer.cookie)
+        .set('X-CSRF-Token', buyer.csrfToken)
+        .set('Idempotency-Key', 'key-1')
+        .send({ items });
+
+      expect(mockCreateOrderExecute).toHaveBeenCalledWith(7, 'key-1', items);
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: expect.any(String), code: 'PRICE_CHANGED', priceChanges });
+    });
+
     it.each([
       ['not a list', 'all'],
       ['zero quantity', [{ productId: 12, quantity: 0 }]],
       ['text product', [{ productId: '12', quantity: 1 }]],
       ['null entry', [null]],
+      ['zero price', [{ productId: 12, quantity: 1, unitPrice: 0 }]],
+      ['text price', [{ productId: 12, quantity: 1, unitPrice: '80' }]],
     ])('returns 400 INVALID_ORDER_ITEMS for %s', async (_case, items) => {
       const res = await request(app)
         .post('/api/orders')

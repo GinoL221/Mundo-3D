@@ -1,4 +1,4 @@
-import { ShoppingCart } from '../../domain/entities/ShoppingCart';
+import { CartAvailability, ShoppingCart } from '../../domain/entities/ShoppingCart';
 
 export interface ShoppingCartDTO {
   idCart: number;
@@ -8,6 +8,7 @@ export interface ShoppingCartDTO {
   unitPrice: number;
   status: string;
   hasPriceDrift: boolean;
+  availability: CartAvailability;
   product: {
     idProduct: number;
     nameProduct: string;
@@ -32,10 +33,11 @@ export function mapToShoppingCartDTO(entity: ShoppingCart): ShoppingCartDTO {
     unitPrice: entity.unitPrice,
     status: entity.status,
     hasPriceDrift: hasDrift,
+    availability: entity.availability,
     product: {
       idProduct: entity.idProduct,
       nameProduct: entity.product ? entity.product.nameProduct : 'Unknown Product',
-      price: entity.product ? entity.product.price : entity.unitPrice,
+      price: entity.currentPrice,
       image: entity.product ? entity.product.image : null,
     },
   };

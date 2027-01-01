@@ -9,6 +9,8 @@ export enum CartStatus {
 
 export const MAX_CART_ITEM_QUANTITY = 99;
 
+export type CartAvailability = 'available' | 'out_of_stock' | 'unavailable';
+
 export class ShoppingCart {
   static assertValidQuantity(quantity: number): void {
     if (!Number.isInteger(quantity)) {
@@ -34,6 +36,16 @@ export class ShoppingCart {
     public readonly product?: Product,
   ) {
     ShoppingCart.assertValidQuantity(quantity);
+  }
+
+  get availability(): CartAvailability {
+    if (this.product?.archived) return 'unavailable';
+    return this.product?.stock === 0 ? 'out_of_stock' : 'available';
+  }
+
+  /** What the line costs now. `unitPrice` is the price when the cart was saved. */
+  get currentPrice(): number {
+    return this.product?.price ?? this.unitPrice;
   }
 
   hasPriceDrift(activeProductPrice: number): boolean {

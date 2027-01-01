@@ -76,13 +76,14 @@ const controller = new OrderApiController(
  *             properties:
  *               items:
  *                 type: array
- *                 description: Cart the buyer saw. If it differs from the stored cart, no order is created (409 CART_CHANGED).
+ *                 description: Cart the buyer saw. If it differs from the stored cart, no order is created (409 CART_CHANGED). Lines that are not available may be left out.
  *                 items:
  *                   type: object
  *                   required: [productId, quantity]
  *                   properties:
  *                     productId: { type: integer, minimum: 1 }
  *                     quantity: { type: integer, minimum: 1 }
+ *                     unitPrice: { type: number, description: 'Price the buyer saw. If the current price differs, no order is created (409 PRICE_CHANGED).' }
  *     responses:
  *       '201':
  *         description: Order created.
@@ -97,13 +98,14 @@ const controller = new OrderApiController(
  *       '401': { description: Not authenticated. }
  *       '403': { description: 'Authenticated as STAFF or ADMIN, or invalid/missing CSRF token.' }
  *       '409':
- *         description: Empty cart, cart different from the submitted items, or insufficient stock for one or more items.
+ *         description: Empty cart, cart or prices different from the submitted ones, or insufficient stock for one or more items.
  *         content:
  *           application/json:
  *             schema:
  *               oneOf:
  *                 - $ref: '#/components/schemas/ErrorWithCode'
  *                 - $ref: '#/components/schemas/InsufficientStockError'
+ *                 - $ref: '#/components/schemas/PriceChangedError'
  *   get:
  *     summary: List all orders (ADMIN/STAFF)
  *     tags: [Orders]
