@@ -66,7 +66,7 @@ import { ProductSearch } from '../domains/products';
 <script>
   import { DEMO_SESSION_EVENT, getSessionUser, isOperationalRole } from '../config';
   import { CartService } from '../domains/cart';
-  import { showCartNotice } from '../scripts/cartNotice';
+  import { showCartNotice, showQuickAddFeedback } from '../scripts/cartNotice';
 
   const catalogMain = document.getElementById('catalog-main');
 
@@ -91,8 +91,7 @@ import { ProductSearch } from '../domains/products';
 
     CartService.addToCart({ id, name, price, image }, 1, () => {
       showCartNotice({ name, image }, target);
-      target.classList.add('is-added');
-      window.setTimeout(() => target.classList.remove('is-added'), 1500);
+      showQuickAddFeedback(target, 1500);
     });
   });
 </script>

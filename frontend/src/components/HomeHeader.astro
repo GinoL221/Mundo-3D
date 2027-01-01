@@ -147,26 +147,30 @@ const registerIsCurrent = currentPath === '/register';
     </div>
 
     <div class="home-header__utility">
-      <form class="home-header__search" action="/products" method="get" role="search" aria-label="Buscar en el catálogo">
-        <svg class="home-header__search-icon" width="18" height="18" aria-hidden="true">
-          <use href="#i-search" />
-        </svg>
-        <label class="sr-only" for="header-catalog-search">Buscá una pieza</label>
-        <input
-          id="header-catalog-search"
-          class="home-header__search-input"
-          type="search"
-          name="search"
-          placeholder="Buscá una pieza"
-          autocomplete="off"
-        />
-      </form>
+      {!productsIsCurrent && (
+        <>
+          <form class="home-header__search" action="/products" method="get" role="search" aria-label="Buscar en el catálogo">
+            <svg class="home-header__search-icon" width="18" height="18" aria-hidden="true">
+              <use href="#i-search" />
+            </svg>
+            <label class="sr-only" for="header-catalog-search">Buscá una pieza</label>
+            <input
+              id="header-catalog-search"
+              class="home-header__search-input"
+              type="search"
+              name="search"
+              placeholder="Buscá una pieza"
+              autocomplete="off"
+            />
+          </form>
 
-      <a class="home-header__search-mobile" href="/products" aria-label="Buscar en el catálogo" title="Buscar">
-        <svg class="home-header__icon" width="22" height="22" aria-hidden="true">
-          <use href="#i-search" />
-        </svg>
-      </a>
+          <a class="home-header__search-mobile" href="/products" aria-label="Buscar en el catálogo" title="Buscar">
+            <svg class="home-header__icon" width="22" height="22" aria-hidden="true">
+              <use href="#i-search" />
+            </svg>
+          </a>
+        </>
+      )}
 
       <div class="home-header__account-section">
         <ul class="home-header__auth-links">
