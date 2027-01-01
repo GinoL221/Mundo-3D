@@ -121,6 +121,17 @@ export function detectPriceDrift(local: CartItem[], server: CartItem[]): PriceDr
   return drifts;
 }
 
+// A line off sale shows no price, so the buyer has not seen a new one. Keeping
+// the last seen price lets the change be announced once it can be bought again.
+function keepSeenPrices(seen: CartItem[], current: CartItem[]): CartItem[] {
+  const seenById = new Map(seen.map((item) => [item.productId, item.unitPrice]));
+  return current.map((item) =>
+    isPurchasable(item)
+      ? item
+      : { ...item, unitPrice: seenById.get(item.productId) ?? item.unitPrice },
+  );
+}
+
 interface CatalogueProductDTO {
   idProduct: number;
   nameProduct: string;
@@ -153,8 +164,9 @@ export async function refreshGuestCart(): Promise<PriceDrift[]> {
         availability: product.stock === 0 ? 'out_of_stock' : 'available',
       };
     });
-    cartItems.set(refreshed);
-    persistCart(refreshed);
+    const adopted = keepSeenPrices(current, refreshed);
+    cartItems.set(adopted);
+    persistCart(adopted);
     return detectPriceDrift(current, refreshed);
   } catch {
     return [];
@@ -283,6 +295,7 @@ export async function hydrateFromServer(options?: {
       if (purchasableItems(server).length > 0) invalidateCheckoutAttempt();
 
       const priceDrifts = detectPriceDrift(initialLocal, server);
+      server = keepSeenPrices(initialLocal, server);
       claimCart(server);
       cartItems.set(server);
       persistCart(server);

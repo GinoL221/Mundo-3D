@@ -544,7 +544,7 @@ html:has(.home-header:focus-within) {
   text-decoration: none;
 }
 
-.mini-cart__name:hover {
+a.mini-cart__name:hover {
   color: var(--link-text);
   text-decoration: underline;
 }

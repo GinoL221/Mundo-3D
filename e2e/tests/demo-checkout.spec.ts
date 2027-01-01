@@ -82,6 +82,86 @@ test('shows shipping before paying and never follows an untrusted payment link o
   );
 });
 
+test('asks to confirm the demo purchase again when the price changes', async ({ page }) => {
+  const product = homeProducts[0];
+  const newPrice = product.price + 1000;
+  const submitted: { items: unknown }[] = [];
+
+  await page.route('**/api/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
+
+    if (pathname === '/api/demo/status') return json({ enabled: true });
+    if (pathname === '/api/demo/session') {
+      return json({
+        active: true,
+        role: 'USER',
+        user: { idUser: 1, firstName: 'Demo', lastName: 'Buyer', email: '' },
+        lease: {},
+      });
+    }
+    if (pathname === '/api/demo/cart') {
+      return json({
+        items: [{ idProduct: product.idProduct, quantity: 1, unitPrice: product.price, product }],
+        total: product.price,
+      });
+    }
+    if (pathname === '/api/demo/orders/checkout/options') return json({ mercadoPago: false });
+    if (pathname === '/api/demo/orders/checkout') {
+      submitted.push(route.request().postDataJSON());
+      if (submitted.length === 1) {
+        const change = { previousPrice: product.price, currentPrice: newPrice };
+        return json(
+          {
+            error: 'x',
+            code: 'PRICE_CHANGED',
+            priceChanges: [
+              { idProduct: product.idProduct, productName: product.nameProduct, ...change },
+            ],
+          },
+          409,
+        );
+      }
+      return json(
+        {
+          orderId: 102,
+          status: 'approved',
+          delivery: 'pickup',
+          method: 'card',
+          shipping: 0,
+          total: newPrice,
+        },
+        201,
+      );
+    }
+    return route.continue();
+  });
+
+  await page.goto('/');
+  await page
+    .context()
+    .addCookies([{ name: 'm3d_demo_csrf', value: 'demo.sig', url: new URL(page.url()).origin }]);
+  await page.goto('/cart');
+  await page.locator('.cart__btn-checkout').click();
+
+  const amount = (value: number) => value.toLocaleString('es-AR');
+  const pay = page.locator('#demo-submit');
+  await expect(pay).toContainText(amount(product.price));
+  await pay.click();
+  await expect(page.locator('#demo-error-text')).toContainText('ahora $');
+  await expect(page.locator('#demo-total')).toContainText(amount(newPrice));
+  await expect(pay).toContainText(amount(newPrice));
+  expect(submitted).toHaveLength(1);
+
+  await pay.click();
+  await expect(page.locator('#demo-result')).toBeVisible();
+  const line = { productId: product.idProduct, quantity: 1 };
+  expect(submitted.map(({ items }) => items)).toEqual([
+    [{ ...line, unitPrice: product.price }],
+    [{ ...line, unitPrice: newPrice }],
+  ]);
+});
+
 const ORDER = {
   idOrder: 102,
   status: 'AWAITING_PAYMENT',

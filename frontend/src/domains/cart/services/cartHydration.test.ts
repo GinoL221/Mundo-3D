@@ -302,6 +302,35 @@ describe('hydrateFromServer', () => {
   }
 
   describe('availability', () => {
+    it('announces a price that changed while a saved line was out of stock', async () => {
+      stubCookie(`m3d_user=${encodeURIComponent(JSON.stringify({ idUser: 1, idRole: 2 }))}`);
+      cartItems.set([{ productId: 1, name: 'A', image: '', unitPrice: 100, quantity: 1 }]);
+      const respond = (availability: ServerCartItemDTO['availability']) =>
+        fetchMock.mockResolvedValueOnce({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              items: [
+                {
+                  idProduct: 1,
+                  quantity: 1,
+                  unitPrice: 100,
+                  availability,
+                  product: { idProduct: 1, nameProduct: 'A', price: 130, image: null },
+                },
+              ],
+              total: 0,
+            }),
+        });
+
+      respond('out_of_stock');
+      expect((await drain(hydrateFromServer())).priceDrifts).toEqual([]);
+      respond('available');
+      expect((await drain(hydrateFromServer())).priceDrifts).toEqual([
+        { name: 'A', oldPrice: 100, newPrice: 130 },
+      ]);
+    });
+
     it('maps what the server reports and ignores price changes of lines off sale', () => {
       const dto = (idProduct: number, availability?: ServerCartItemDTO['availability']) => ({
         idProduct,
@@ -350,6 +379,22 @@ describe('hydrateFromServer', () => {
         { productId: 2, availability: 'out_of_stock' },
         { productId: 3, unitPrice: 100, availability: 'unavailable' },
       ]);
+    });
+
+    it('announces a price that changed while the product was out of stock', async () => {
+      cartItems.set([row(1)]);
+      const respond = (stock: number) =>
+        fetchMock.mockResolvedValueOnce({
+          ok: true,
+          json: () =>
+            Promise.resolve({ products: [{ idProduct: 1, nameProduct: 'P1', price: 130, stock }] }),
+        });
+
+      respond(0);
+      expect(await refreshGuestCart()).toEqual([]);
+      respond(3);
+      expect(await refreshGuestCart()).toEqual([{ name: 'P1', oldPrice: 100, newPrice: 130 }]);
+      expect(cartItems.get()).toMatchObject([{ unitPrice: 130, availability: 'available' }]);
     });
 
     it.each([
