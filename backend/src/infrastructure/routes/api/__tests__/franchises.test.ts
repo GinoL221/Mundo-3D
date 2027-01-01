@@ -127,15 +127,26 @@ describe('api/franchises routes', () => {
   });
 
   it.each([
-    ['ADMIN', adminAuth],
-    ['STAFF', staffAuth],
-  ])('creates for %s', async (_role, auth) => {
+    ['POST', '/api/franchises', mockCreateExecute],
+    ['PUT', '/api/franchises/1', mockUpdateExecute],
+  ] as const)('rejects %s for STAFF', async (method, url, execute) => {
+    const res = await request(app)
+      [method === 'POST' ? 'post' : 'put'](url)
+      .set('Cookie', staffAuth.cookie)
+      .set('X-CSRF-Token', staffAuth.csrfToken)
+      .send({ nameFranchise: 'Studio Ghibli' });
+
+    expect(res.status).toBe(403);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('creates for ADMIN', async () => {
     mockCreateExecute.mockResolvedValue({ idFranchise: 1, nameFranchise: 'Studio Ghibli' });
 
     const res = await request(app)
       .post('/api/franchises')
-      .set('Cookie', auth.cookie)
-      .set('X-CSRF-Token', auth.csrfToken)
+      .set('Cookie', adminAuth.cookie)
+      .set('X-CSRF-Token', adminAuth.csrfToken)
       .send({ nameFranchise: 'Studio Ghibli' });
 
     expect(res.status).toBe(201);
@@ -200,10 +211,7 @@ describe('api/franchises routes', () => {
     expect(mockUpdateExecute).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['ADMIN', adminAuth],
-    ['STAFF', staffAuth],
-  ])('updates for %s and maps a missing franchise to 404', async (_role, auth) => {
+  it('updates for ADMIN and maps a missing franchise to 404', async () => {
     mockUpdateExecute
       .mockResolvedValueOnce({ idFranchise: 1, nameFranchise: 'Updated' })
       .mockResolvedValueOnce(null);
@@ -212,8 +220,8 @@ describe('api/franchises routes', () => {
       (
         await request(app)
           .put('/api/franchises/1')
-          .set('Cookie', auth.cookie)
-          .set('X-CSRF-Token', auth.csrfToken)
+          .set('Cookie', adminAuth.cookie)
+          .set('X-CSRF-Token', adminAuth.csrfToken)
           .send({ nameFranchise: 'Updated' })
       ).status,
     ).toBe(200);
@@ -221,8 +229,8 @@ describe('api/franchises routes', () => {
       (
         await request(app)
           .put('/api/franchises/999')
-          .set('Cookie', auth.cookie)
-          .set('X-CSRF-Token', auth.csrfToken)
+          .set('Cookie', adminAuth.cookie)
+          .set('X-CSRF-Token', adminAuth.csrfToken)
           .send({ nameFranchise: 'Updated' })
       ).status,
     ).toBe(404);

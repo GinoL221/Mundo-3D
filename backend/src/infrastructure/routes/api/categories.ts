@@ -6,9 +6,8 @@ import { CreateCategoryUseCase } from '../../../application/use-cases/CreateCate
 import { UpdateCategoryUseCase } from '../../../application/use-cases/UpdateCategoryUseCase';
 import { DeleteCategoryUseCase } from '../../../application/use-cases/DeleteCategoryUseCase';
 import { CategoryApiController } from '../../controllers/CategoryApiController';
-import { apiAuthMiddleware, adminGuard, requireRoles } from '../../middlewares/auth';
+import { apiAuthMiddleware, adminGuard } from '../../middlewares/auth';
 import { csrfGuard } from '../../middlewares/csrf';
-import { Role } from '../../../domain/Role';
 import {
   categoryCreateValidators,
   categoryUpdateValidators,
@@ -46,7 +45,7 @@ const controller = new CategoryApiController(
  *           application/json:
  *             schema: { type: array, items: { $ref: '#/components/schemas/Category' } }
  *   post:
- *     summary: Create a category (ADMIN/STAFF)
+ *     summary: Create a category (ADMIN only)
  *     tags: [Categories]
  *     security: [{ cookieAuth: [], csrfHeader: [] }]
  *     requestBody:
@@ -65,7 +64,7 @@ const controller = new CategoryApiController(
  *             schema: { $ref: '#/components/schemas/Category' }
  *       '400': { description: Validation error (missing/blank nameCategory). }
  *       '401': { description: Not authenticated. }
- *       '403': { description: Authenticated but not ADMIN/STAFF. }
+ *       '403': { description: Authenticated but not ADMIN. }
  *       '409': { description: DUPLICATE_CATEGORY_NAME. }
  * /categories/{id}:
  *   get:
@@ -85,7 +84,7 @@ const controller = new CategoryApiController(
  *       '400': { description: Non-numeric id. }
  *       '404': { description: Category not found. }
  *   put:
- *     summary: Update a category (ADMIN/STAFF)
+ *     summary: Update a category (ADMIN only)
  *     tags: [Categories]
  *     security: [{ cookieAuth: [], csrfHeader: [] }]
  *     parameters:
@@ -109,7 +108,7 @@ const controller = new CategoryApiController(
  *             schema: { $ref: '#/components/schemas/Category' }
  *       '400': { description: Non-numeric id or validation error. }
  *       '401': { description: Not authenticated. }
- *       '403': { description: Authenticated but not ADMIN/STAFF. }
+ *       '403': { description: Authenticated but not ADMIN. }
  *       '404': { description: Category not found. }
  *       '409': { description: DUPLICATE_CATEGORY_NAME. }
  *   delete:
@@ -136,7 +135,7 @@ router.post(
   '/categories',
   apiAuthMiddleware,
   csrfGuard,
-  requireRoles(Role.ADMIN, Role.STAFF),
+  adminGuard,
   categoryCreateValidators,
   handleValidationErrors,
   controller.create,
@@ -146,7 +145,7 @@ router.put(
   '/categories/:id',
   apiAuthMiddleware,
   csrfGuard,
-  requireRoles(Role.ADMIN, Role.STAFF),
+  adminGuard,
   categoryUpdateValidators,
   handleValidationErrors,
   controller.update,

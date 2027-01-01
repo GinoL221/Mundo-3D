@@ -8,6 +8,10 @@ import {
 } from '../../../domain/entities/Product';
 import { MAX_PAGE_SIZE } from '../../../application/use-cases/SearchProductsUseCase';
 
+// Prices are stored as DECIMAL(10,2): anything lower is rounded to 0.00, which
+// the Product entity rejects on every later read.
+const MIN_PRODUCT_PRICE = 0.01;
+
 // Image is required on create; optional on update (only validated if a file
 // was actually uploaded, since PUT allows updating a product without
 // replacing its image).
@@ -112,7 +116,7 @@ const productCreateBaseValidators = [
     .isNumeric()
     .withMessage('Debe ingresar un número')
     .bail()
-    .custom((value) => Number(value) > 0)
+    .custom((value) => Number(value) >= MIN_PRODUCT_PRICE)
     .withMessage('El precio debe ser mayor a 0'),
 
   body('descriptionProduct')
@@ -142,10 +146,15 @@ export const createProductCreateValidators = (options: { requireImage?: boolean 
 
 export const productCreateValidators = createProductCreateValidators({ requireImage: true });
 
+// `nameProduct` and `price` may be omitted, but not sent empty: the controller
+// writes every field that is present.
 export const productUpdateValidators = [
   body('nameProduct')
-    .optional({ values: 'falsy' })
+    .optional()
     .trim()
+    .notEmpty()
+    .withMessage('Debe ingresar un nombre')
+    .bail()
     .isString()
     .withMessage('Tienes que ingresar un nombre válido')
     .bail()
@@ -153,12 +162,15 @@ export const productUpdateValidators = [
     .withMessage('Tiene que tener entre 5 y 20 caracteres'),
 
   body('price')
-    .optional({ values: 'falsy' })
+    .optional()
     .trim()
+    .notEmpty()
+    .withMessage('El precio no puede estar vacío')
+    .bail()
     .isNumeric()
     .withMessage('Debe ingresar un número')
     .bail()
-    .custom((value) => Number(value) > 0)
+    .custom((value) => Number(value) >= MIN_PRODUCT_PRICE)
     .withMessage('El precio debe ser mayor a 0'),
 
   body('descriptionProduct')

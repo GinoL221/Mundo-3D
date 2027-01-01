@@ -204,21 +204,12 @@ describe('normalizeLoginBody (Email/Password casing normalization)', () => {
     });
   });
 
-  it('prefers the capitalized field when both casings are present (controller-level fallback wins)', async () => {
-    // NOTE: normalizeLoginBody itself only copies Email/Password into
-    // email/password when the lowercase field is ABSENT (`!req.body.email`),
-    // so when both are sent it leaves req.body.email untouched. But
-    // UserApiController.login independently re-derives the credentials via
-    // `req.body.Email || req.body.email`, which prefers the capitalized
-    // field. That controller-level extraction is what actually determines
-    // the value passed to AuthenticateUserUseCase, so capitalized wins
-    // end-to-end. This is a pre-existing double-normalization inconsistency
-    // (two layers disagree on precedence) — documented here, not fixed,
-    // since both fields being sent simultaneously is not a real client
-    // scenario today and fixing it would mean touching the controller too.
+  it('authenticates the lowercase fields when both casings are present', async () => {
+    // Validation and accountLoginLimiter read the lowercase fields. Authenticating
+    // any other value would let a decoy `email` spend the throttling budget.
     mockAuthenticateUserExecute.mockResolvedValue({
       idUser: 1,
-      email: 'capitalized@test.com',
+      email: 'lower@test.com',
       category: 'User',
       idRole: 2,
     });
@@ -231,8 +222,8 @@ describe('normalizeLoginBody (Email/Password casing normalization)', () => {
     });
 
     expect(mockAuthenticateUserExecute).toHaveBeenCalledWith({
-      email: 'capitalized@test.com',
-      password: 'capitalizedPass1',
+      email: 'lower@test.com',
+      password: 'lowerPassword1',
     });
   });
 
