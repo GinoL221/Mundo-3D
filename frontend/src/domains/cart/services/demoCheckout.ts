@@ -7,6 +7,7 @@ import {
   demoCredentialGeneration,
   hasLiveDemoLease,
   safeMercadoPagoUrl,
+  demoGatewayPath,
 } from '../../../config';
 import { clearPurchasedItems, demoCartEdit, purchasableItems } from './cartState';
 import { acceptPriceChanges, refreshRejectedCart, type PriceChange } from './priceChange';
@@ -350,6 +351,9 @@ const STATUS_TEXTS: Record<DemoPaymentStatus, string> = {
 
 /** Result copy of a registered order, with the next step when one is needed. */
 export function demoResultText(order: DemoCheckoutOrder): string {
+  if (demoGatewayPath(order)) {
+    return 'Registramos tu pedido. Elegí la tarjeta y las cuotas en la pasarela de prueba para pagarlo.';
+  }
   if (order.status === 'pending' && order.method === 'cash') {
     return 'Registramos tu pedido. Pagás en efectivo cuando lo retires.';
   }
@@ -370,7 +374,8 @@ export function demoResultText(order: DemoCheckoutOrder): string {
 
 /** Label of the link from the result to the registered order. */
 export function demoOrderLinkText(order: DemoCheckoutOrder): string {
-  return order.status === 'pending' && order.method === 'qr' ? 'Ir a pagar' : 'Seguir mi pedido';
+  const unpaid = order.status === 'pending' && order.method === 'qr';
+  return unpaid || demoGatewayPath(order) ? 'Ir a pagar' : 'Seguir mi pedido';
 }
 
 /** `POST /api/demo/orders/checkout`, with the same retry rules as `checkout()`. */

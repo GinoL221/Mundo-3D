@@ -83,7 +83,7 @@ for (const scenario of ['reset-409', 'refresh-401', 'renew-401', 'unknown-reload
       await expect(page.locator('#demo-checkout-notice-orders')).toHaveAttribute('href', '/orders');
       await page.getByRole('button', { name: 'Ya revisé mis pedidos, continuar' }).click();
       await expect(notice).toBeHidden();
-      await expect(page.getByRole('button', { name: /^Pagar / })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Continuar al pago' })).toBeVisible();
       expect(submissions).toEqual([]);
       return;
     }
@@ -178,7 +178,7 @@ for (const ordering of ['before', 'after'] as const) {
     );
     await page.goto('/cart');
     await page.locator('.cart__btn-checkout').click();
-    await page.getByRole('button', { name: /^Pagar / }).click();
+    await page.getByRole('button', { name: 'Continuar al pago' }).click();
     await expect.poll(() => submissions).toBe(1);
     if (ordering === 'before') {
       releaseCart();
@@ -262,7 +262,7 @@ for (const trigger of ['quantity', 'submit', 'silent'] as const) {
     if (trigger === 'submit') {
       await page.locator('.cart__btn-checkout').click();
       // Expire at submission, not while the dialog is loading payment options.
-      const pay = page.getByRole('button', { name: /^Pagar / });
+      const pay = page.getByRole('button', { name: 'Continuar al pago' });
       await expect(pay).toBeVisible();
       await expect(pay).toBeEnabled();
       expired = true;

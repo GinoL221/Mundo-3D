@@ -146,11 +146,10 @@ test('asks to confirm the demo purchase again when the price changes', async ({ 
 
   const amount = (value: number) => value.toLocaleString('es-AR');
   const pay = page.locator('#demo-submit');
-  await expect(pay).toContainText(amount(product.price));
+  await expect(page.locator('#demo-total')).toContainText(amount(product.price));
   await pay.click();
   await expect(page.locator('#demo-error-text')).toContainText('ahora $');
   await expect(page.locator('#demo-total')).toContainText(amount(newPrice));
-  await expect(pay).toContainText(amount(newPrice));
   expect(submitted).toHaveLength(1);
 
   await pay.click();
@@ -262,16 +261,16 @@ test('retries a rejected payment on the same order until it is approved', async 
   const retry = page.getByRole('button', { name: /Reintentar pago/ });
   await retry.click();
   await expect(page.locator('#order-payment-error')).toContainText('No pudimos confirmar');
-  await expect(page.getByRole('radio', { name: 'Pago aprobado' })).toBeDisabled();
+  await expect(page.getByRole('radio', { name: 'Tarjeta' })).toBeDisabled();
   await page.reload();
-  await expect(page.getByRole('radio', { name: 'Pago aprobado' })).toBeDisabled();
+  await expect(page.getByRole('radio', { name: 'Tarjeta' })).toBeDisabled();
   await retry.click();
 
   await expect(page.getByRole('heading', { name: 'Pago aprobado' })).toBeFocused();
   await expect(page.locator('#order-status')).toHaveText('Confirmado (demo)');
   await expect(retry).toBeHidden();
   expect(retries).toHaveLength(2);
-  expect(retries[0]).toMatchObject({ csrf: 'demo.sig', body: { outcome: 'approved' } });
+  expect(retries[0]).toMatchObject({ csrf: 'demo.sig', body: { method: 'card', outcome: 'pending' } });
   expect(retries[0].idempotency).not.toBe('');
   expect(retries[1]).toEqual(retries[0]);
   expect(posts.every((path) => path === '/api/demo/orders/102/payment/retry')).toBe(true);
@@ -295,9 +294,7 @@ test('switches a rejected payment to another method on the same order', async ({
   const methods = page.getByRole('group', { name: '¿Cómo querés pagar?' });
   await expect(methods.getByRole('radio', { name: 'Tarjeta' })).toBeChecked();
   await expect(methods.getByRole('radio')).toHaveCount(4);
-  await expect(page.locator('#order-payment-outcome')).toBeVisible();
   await methods.getByRole('radio', { name: 'Efectivo al retirar' }).check();
-  await expect(page.locator('#order-payment-outcome')).toBeHidden();
   expect(await overflows(page)).toBe(false);
   await page.locator('#order-payment-submit').click();
   await expect(page.getByRole('heading', { name: 'Pago pendiente' })).toBeFocused();
@@ -391,7 +388,6 @@ test('offers no cash with shipping and no switch away from Mercado Pago', async 
   await page.reload();
   await expect(page.locator('#order-payment-submit')).toBeVisible();
   await expect(methods).toBeHidden();
-  await expect(page.locator('#order-payment-outcome')).toBeHidden();
 });
 
 test('refreshes a pending payment without trusting the URL or an unsafe link', async ({ page }) => {
@@ -607,7 +603,7 @@ test('ignores a retry response and gateway link after the reviewed lease changes
   await expect(page).toHaveURL(/\/order\?id=102/);
 });
 
-test('replacement demo does not replay the old retry key or outcome on the same order', async ({
+test('replacement demo does not replay the old retry key or method on the same order', async ({
   page,
 }) => {
   let lease = '2027-01-01T00:00:00Z';
@@ -629,7 +625,6 @@ test('replacement demo does not replay the old retry key or outcome on the same 
     () => lease,
   );
   await page.goto('/order?id=102');
-  await page.getByRole('radio', { name: 'Pago aprobado' }).check();
   await page.locator('#order-payment-submit').click();
   await expect(page.locator('#order-payment-error')).toBeVisible();
   lease = '2027-01-02T00:00:00Z';
@@ -637,13 +632,13 @@ test('replacement demo does not replay the old retry key or outcome on the same 
     .context()
     .addCookies([{ name: 'm3d_demo_csrf', value: 'new.sig', url: new URL(page.url()).origin }]);
   await page.reload();
-  await page.getByRole('radio', { name: 'Pago rechazado' }).check();
+  await page.getByRole('radio', { name: 'Transferencia bancaria' }).check();
   await page.locator('#order-payment-submit').click();
   await expect(page.locator('#order-payment-error')).toBeVisible();
   expect(retries).toHaveLength(2);
   expect(retries[1].key).not.toBe(retries[0].key);
-  expect(retries[0].body).toEqual({ method: 'card', outcome: 'approved' });
-  expect(retries[1].body).toEqual({ method: 'card', outcome: 'rejected' });
+  expect(retries[0].body).toEqual({ method: 'card', outcome: 'pending' });
+  expect(retries[1].body).toEqual({ method: 'transfer' });
 });
 
 test('requires a fresh session check to open a rendered gateway', async ({ page }) => {
@@ -758,9 +753,9 @@ for (const matched of [true, false]) {
     );
     await page.goto('/order?id=102');
     const submit = page.locator('#order-payment-submit');
-    const approved = page.locator('input[name="outcome"][value="approved"]');
-    await expect(approved).toBeDisabled();
-    await expect(approved).toBeHidden();
+    const transfer = page.getByLabel('Transferencia bancaria');
+    await expect(transfer).toBeDisabled();
+    await expect(transfer).toBeHidden();
     await expect(submit).toHaveText('Recuperar el pago anterior');
     await submit.click();
     if (!matched) {
@@ -770,8 +765,7 @@ for (const matched of [true, false]) {
       await page.locator('#order-payment-submit').click();
       await expect(page.locator('#order-payment-fresh')).toBeVisible();
       await expect(submit).toBeHidden();
-      await expect(approved).toBeEnabled();
-      await page.locator('input[name="outcome"][value="rejected"]').check();
+      await transfer.check();
       expect(posts).toHaveLength(0);
       await page.locator('#order-payment-fresh').evaluate((button: HTMLButtonElement) => {
         button.click();
@@ -785,7 +779,7 @@ for (const matched of [true, false]) {
     if (matched) expect(posts[0]).toEqual({ key: 'legacy-key', body: { outcome: 'pending' } });
     else {
       expect(posts[0].key).not.toBe('legacy-key');
-      expect(posts[0].body).toEqual({ method: 'card', outcome: 'rejected' });
+      expect(posts[0].body).toEqual({ method: 'transfer' });
     }
   });
 }

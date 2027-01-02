@@ -370,7 +370,15 @@ describe('demoCheckout', () => {
       expect(demoResultText({ ...order, status })).not.toContain('QR');
       expect(demoOrderLinkText({ ...order, status })).toBe('Seguir mi pedido');
     }
-    expect(demoOrderLinkText({ ...ORDER, status: 'pending' })).toBe('Seguir mi pedido');
+    const transfer = { ...ORDER, method: 'transfer', status: 'pending' } as const;
+    expect(demoOrderLinkText(transfer)).toBe('Seguir mi pedido');
+  });
+
+  it('sends an unpaid card order to the gateway', () => {
+    const order: DemoCheckoutOrder = { ...ORDER, status: 'pending' };
+    expect(demoResultText(order)).toContain('pasarela de prueba');
+    expect(demoOrderLinkText(order)).toBe('Ir a pagar');
+    expect(demoOrderLinkText({ ...order, status: 'approved' })).toBe('Seguir mi pedido');
   });
 
   it('charges the fixed shipping only when shipping', () => {

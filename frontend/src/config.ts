@@ -9,6 +9,16 @@
 export { API_URL } from './lib/http/apiBase';
 export { safeMercadoPagoUrl } from './lib/http/demoPaymentRedirect';
 export {
+  demoCardLabel,
+  demoGatewayPath,
+  describePlan,
+  isDemoCardView,
+  parseDemoCardOptions,
+  type DemoCardChoice,
+  type DemoCardOptions,
+  type DemoCardView,
+} from './lib/demoCards';
+export {
   BACKEND_SLEEPING_CODE,
   readBackendSleepingInfo,
   sanitizeExternalHttpUrl,

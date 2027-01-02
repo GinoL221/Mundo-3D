@@ -6,6 +6,7 @@ import {
   legacyRetrySnapshot,
   clearDemoRetry,
   getUnresolvedDemoRetry,
+  payDemoOrder,
   presentDemoPayment,
   reconcileDemoPayment,
   retryDemoPayment,
@@ -192,6 +193,61 @@ describe('demo payment service', () => {
     await retryDemoPayment(41, { method: 'qr' });
     expect(idempotencyOf(1)).toBe(idempotencyOf(0));
     expect(JSON.parse(sent(1)[1].body as string)).toEqual({ method: 'transfer' });
+  });
+
+  const CARD = {
+    id: 'litoral-credit',
+    name: 'Crédito Litoral',
+    type: 'credit' as const,
+    lastDigits: '7305',
+    installments: 6,
+    installmentAmount: 1629.17,
+    financedTotal: 9775,
+  };
+  const UNPAID: DemoPayment = { ...REJECTED, status: 'pending' };
+
+  it('pays at the gateway and reads back a lost or refused answer', async () => {
+    const request = { card: { id: CARD.id, installments: 6 }, outcome: 'approved' as const };
+    const paid: DemoPayment = { ...REJECTED, status: 'approved', card: CARD };
+    fetchMock.mockResolvedValueOnce(respond(200, paid));
+    expect(await payDemoOrder(41, request)).toEqual({ ok: true, payment: paid });
+    expect(sent(0)[0]).toMatch(/\/api\/demo\/orders\/41\/payment\/card$/);
+    expect(JSON.parse(sent(0)[1].body as string)).toEqual(request);
+
+    fetchMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(respond(200, paid));
+    expect(await payDemoOrder(41, request)).toEqual({ ok: true, payment: paid });
+    fetchMock.mockResolvedValueOnce(respond(409, {})).mockResolvedValueOnce(respond(200, paid));
+    expect(await payDemoOrder(41, request)).toEqual({ ok: true, payment: paid });
+
+    fetchMock.mockResolvedValueOnce(respond(500, {})).mockResolvedValueOnce(respond(200, UNPAID));
+    const unknown = await payDemoOrder(41, request);
+    expect(unknown).toMatchObject({ ok: false });
+    expect(!unknown.ok && unknown.message).toContain('una sola vez');
+    fetchMock.mockResolvedValueOnce(respond(401, {}));
+    const expired = await payDemoOrder(41, request);
+    expect(!expired.ok && expired.message).toContain('venció');
+  });
+
+  it('shows the card and its installments without changing the total', () => {
+    const view = presentDemoPayment({ ...REJECTED, card: CARD }, (amount) => `$${amount}`);
+    expect(view).toMatchObject({
+      methodLabel: 'Crédito Litoral, terminada en 7305',
+      planLabel: '6 de $1629.17',
+      financedLabel: '$9775',
+      totalLabel: '$8500',
+      cardGateway: null,
+    });
+    const single = { ...CARD, installments: 1, installmentAmount: 8500, financedTotal: 8500 };
+    expect(presentDemoPayment({ ...REJECTED, card: single }, String).planLabel).toBeUndefined();
+    expect(presentDemoPayment(REJECTED, String).methodLabel).toBe('Tarjeta');
+  });
+
+  it('sends only an unpaid card order to the gateway', () => {
+    const path = (payment: DemoPayment) => presentDemoPayment(payment, String).cardGateway;
+    expect(path(UNPAID)).toBe('/demo-pay?id=41');
+    expect(path({ ...UNPAID, card: CARD })).toBeNull();
+    expect(path({ ...UNPAID, method: 'transfer' })).toBeNull();
+    expect(path(REJECTED)).toBeNull();
   });
 
   it('offers cash only on pickup and nothing else for Mercado Pago', () => {

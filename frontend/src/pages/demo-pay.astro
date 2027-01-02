@@ -1,0 +1,38 @@
+---
+// Deliberately without `Layout`: a payment gateway is a separate site from the store.
+import DemoGateway from '../domains/orders/components/DemoGateway.astro';
+import '../styles/tokens/colors.css';
+import '../styles/tokens/typography.css';
+import '../styles/fonts.css';
+import '../styles/tokens/spacing.css';
+import '../styles/tokens/semantic.css';
+import '../styles/components/demo-gateway.css';
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" type="image/svg+xml" href="/img/brand/Mundo3D_Isotipo.svg" />
+    <title>Pasarela de prueba · Mundo 3D</title>
+    <script is:inline>
+      (function () {
+        let stored = null;
+        try {
+          stored = localStorage.getItem('theme');
+        } catch {
+          // Follows the system below.
+        }
+        const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.dataset.theme =
+          stored === 'dark' || stored === 'light' ? stored : dark ? 'dark' : 'light';
+      })();
+    </script>
+  </head>
+  <body>
+    <DemoGateway />
+  </body>
+</html>

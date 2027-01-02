@@ -84,7 +84,6 @@ async function pendingQr(page: Page) {
   await page.goto('/cart');
   await page.locator('.cart__btn-checkout').click();
   await page.getByRole('radio', { name: /Pago con QR/ }).check();
-  await expect(page.locator('#demo-outcome')).toBeHidden();
   await page.getByRole('button', { name: 'Confirmar pedido' }).click();
   await expect(page.getByRole('heading', { name: 'Pago pendiente' })).toBeVisible();
   expect(submitted).toEqual({

@@ -2,8 +2,19 @@
   flex: 0 0 auto;
   padding: 48px 0 32px;
   border-top: 1px solid var(--home-brand-line);
-  background: var(--home-brand-surface);
+  background: var(--surface-subtle);
   color: var(--home-brand-ink);
+}
+
+/* The footer contrasts with whatever ends the page: white after a mist background. */
+body:has(
+    .orders-page,
+    .auth-page,
+    .my-commissions,
+    main > .ws-band--mist:last-child
+  )
+  .home-footer {
+  background: var(--home-brand-surface);
 }
 
 .home-footer__inner {
