@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Runs on the PC: asks the VPS for its health or for an approved deployment.
+#   mundo3d-deploy health
+#   mundo3d-deploy deploy sha256:<digest>
+set -euo pipefail
+[[ $* =~ ^(health|deploy\ sha256:[0-9a-f]{64})$ ]] || {
+  echo 'usage: mundo3d-deploy health | deploy sha256:<64 hexadecimal digits>' >&2
+  exit 2
+}
+# The alias gives the address and port; the key only works for this account.
+exec ssh -T -l mundo3d-deploy -i "$HOME/.ssh/id_ed25519_mundo3d_deploy" -o IdentitiesOnly=yes \
+  -o IdentityAgent=none -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 \
+  -o ControlPath=none "${MUNDO3D_VPS:-vps-hostgator}" "$*"

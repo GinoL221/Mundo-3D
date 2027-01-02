@@ -1,6 +1,7 @@
-# Restricted deployment interface — local preparation only
+# Restricted deployment interface
 
-This is **not installed or authorized for production**. It accepts exactly `health` or
+Lets one SSH key on the PC deploy the backend image that an administrator approved on the VPS,
+and nothing else. It accepts exactly `health` or
 `deploy sha256:<64 lowercase hexadecimal characters>` through a forced SSH command.
 The client receives only one of the fixed results below; neither Docker output nor runtime
 configuration is returned. The root helper independently checks its arguments and an
@@ -22,16 +23,16 @@ then validate real SSH, sudo, Docker, Compose and the existing project identity 
 The local tests use mocks and do not prove those controls work on a VPS. Do not use the
 media-backup account or give this account Docker-group membership or general sudo.
 
-The proposed interface assumes Python 3.9+ at `/usr/bin/python3`, sudo at `/usr/bin/sudo`,
+The interface assumes Python 3.9+ at `/usr/bin/python3`, sudo at `/usr/bin/sudo`,
 Docker at `/usr/bin/docker`, a trusted Docker Compose plugin, Linux `flock`, and the backend
-image's Node runtime. No packages are installed by this preparation. All executable files,
+image's Node runtime. The installer adds no packages. All executable files,
 interpreter and libraries, Docker/plugin configuration, Compose file, runtime file and each
 parent directory must be root-owned, not group/world writable, and not symlinks. The helper
 requires a regular, single-link runtime file with no group/world permissions; it never reads
 or prints that file itself. Docker/Compose necessarily reads it. Protect the Docker daemon,
 its socket, and the account's SSH configuration independently.
 
-The fixed host layout to be reviewed is:
+The fixed host layout is:
 
 | Path | Purpose |
 | --- | --- |
@@ -141,6 +142,48 @@ Only an authorized operator may select another Compose operation, after its own 
 review. Never use these examples as approval to deploy, recover, or change the pin.
 Human intervention after a failure must reconcile the marker, staging file, persistent pin,
 actual running image, migration state and backup before separately authorizing recovery.
+
+## Daily use
+
+On the VPS, a person with a recent database backup approves one image:
+
+```sh
+sudo mundo3d approve sha256:<digest>
+```
+
+On the PC, the deployment key installs it and waits until the backend is ready:
+
+```sh
+deploy/vps/restricted-deploy/pc/mundo3d-deploy deploy sha256:<digest>
+```
+
+| Command on the VPS | Use |
+| --- | --- |
+| `sudo mundo3d status` | Selected and approved images, unresolved deployment and health |
+| `sudo mundo3d approve <digest>` | Asks for the backup confirmation and approves that single image |
+| `sudo mundo3d config` | Edits the runtime settings, asks, restarts and checks the backend |
+
+## Installation
+
+It changes accounts and permissions on the VPS, so a person reviews it and runs it once, in a
+terminal of the PC:
+
+```sh
+deploy/vps/restricted-deploy/pc/install-on-vps
+```
+
+It creates the key, copies the files and checks the server without changing it. Then it shows the
+plan and installs only after typing `INSTALL`. `install.sh` on the VPS:
+
+- Copies the runtime settings to `/opt/mundo3d`, readable only by root. The old copy stays in the
+  stack directory, unused, until a person deletes it.
+- Renames the old `compose.yaml`, so plain Compose cannot bring an old image back.
+- Creates the account `mundo3d-deploy`, without password or Docker access. Its key works only from
+  the PC address and only for the two commands.
+- Does not restart the backend. If a step fails, it undoes everything.
+
+To go back, run `install.sh --stack <stack directory> --uninstall` as root on the VPS. It keeps
+later settings and the running image, and does not restart the backend.
 
 ## Local validation
 

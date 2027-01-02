@@ -40,13 +40,12 @@ before `docker compose up`; treat its output as secret. After installation use t
 interface's canonical context and do not print Compose config or logs. Stop the container if it
 enters a crash loop: each restart re-runs migrations.
 
-## Restricted deployment preparation
+## Restricted deployment
 
-A proposed bounded SSH deployment interface and its local-only tests are documented in
-[`restricted-deploy/README.md`](restricted-deploy/README.md). It is not installed or approved
-for production. Installation, digest approval, backup confirmation, and real host
-validation each remain human-controlled. After installation, the nonsecret persistent pin and
-canonical Compose context replace the legacy manual image-interpolation procedure below.
+[`restricted-deploy/README.md`](restricted-deploy/README.md) lets one SSH key deploy the image a
+person approved, without a shell, Docker or access to the settings. It explains daily use,
+installation and recovery. A person installs it, confirms the backup and approves each image.
+Once installed, its commands replace the manual procedure below.
 
 ## Updates and rollback
 
