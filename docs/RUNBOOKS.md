@@ -218,15 +218,13 @@ Use the root `Dockerfile` when deploying as a container image (Render **New → 
 2. Leave Render's command/entrypoint unset and configure health check `/health/ready`.
 3. Provide the same environment variables listed in step 4 above in the Render dashboard (`PUBLIC_API_URL` is not needed by the backend container).
 
-### Prepared restricted SSH deployment (not installed)
+### Restricted SSH deployment to the VPS
 
-The proposed [`restricted deployment interface`](../deploy/vps/restricted-deploy/README.md)
-requires separate installation approval and real host verification. Before each deployment,
-a person confirms a usable backup and reviews image provenance and migrations; a separate
-administrator approves the digest. If an operation leaves an uncertain marker, stop and
-inspect the host state before any separately authorized recovery. Mock tests do not prove
-SSH, sudo, Docker, or host isolation, and the interface performs no automatic rollback or
-sandbox bootstrap.
+With [`deploy/vps/restricted-deploy`](../deploy/vps/restricted-deploy/README.md) installed, a
+person approves each image with `sudo mundo3d approve <digest>`, after confirming a recent
+database backup, and the PC deploys it. If a deployment stays unresolved, run
+`sudo mundo3d status` and review the host before recovering. It never rolls back, retries or
+resets the demo by itself.
 
 ### Self-managed VPS alternative — Docker + Caddy (`deploy/vps/`)
 

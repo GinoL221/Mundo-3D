@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Run once on the PC, in a terminal: prepares the key, copies the installer to the VPS, checks
+# the server and asks before installing. sudo asks for the VPS password there.
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+vps=${MUNDO3D_VPS:-vps-hostgator}
+key=$HOME/.ssh/id_ed25519_mundo3d_deploy
+
+[[ $# -eq 0 ]] || { echo 'usage: install-on-vps' >&2; exit 2; }
+
+# The key will only work from the address this PC shows to the VPS.
+# shellcheck disable=SC2016 # Expanded on the VPS.
+address=$(ssh "$vps" 'echo "${SSH_CONNECTION%% *}"')
+[[ $address =~ ^[0-9a-fA-F:.]+$ ]] || { echo 'the VPS did not report the address of this PC' >&2; exit 1; }
+
+[[ -f $key ]] || ssh-keygen -q -t ed25519 -N '' -C mundo3d-deploy -f "$key"
+
+# A new private directory; only the files copied here are deleted afterwards.
+remote=$(ssh "$vps" mktemp -d)
+[[ $remote =~ ^/tmp/[A-Za-z0-9._-]+$ ]] || { echo 'unexpected temporary directory on the VPS' >&2; exit 1; }
+clean() {
+  # shellcheck disable=SC2029 # The path was validated above.
+  ssh "$vps" "cd $remote && rm -f install.sh mundo3d helper.py frontend.py compose.yaml deploy-key.pub && rmdir $remote"
+}
+trap clean EXIT
+scp -q "$here/install.sh" "$here/mundo3d" "$here/helper.py" "$here/frontend.py" "$here/../compose.yaml" "$vps:$remote/"
+scp -q "$key.pub" "$vps:$remote/deploy-key.pub"
+
+run="sudo bash $remote/install.sh --stack \"\$HOME/stacks/mundo-3d\" --from $address"
+# shellcheck disable=SC2029 # Only $HOME expands on the VPS.
+ssh -t "$vps" "$run"
+read -rp 'Install it now? Type INSTALL: ' answer
+[[ $answer == INSTALL ]] || { echo 'Nothing was installed.'; exit 1; }
+# shellcheck disable=SC2029
+ssh -t "$vps" "$run --apply"
+
+printf 'Checking from this PC: '
+MUNDO3D_VPS=$vps "$here/pc/mundo3d-deploy" health || {
+  echo 'Installed, but this PC cannot use it. To undo it, run on the VPS: sudo mundo3d uninstall' >&2
+  exit 1
+}

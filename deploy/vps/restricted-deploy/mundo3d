@@ -1,0 +1,117 @@
+#!/bin/bash -p
+# Administrator side of the restricted deployment. Run with sudo.
+#   mundo3d status             what is running, approved and pending
+#   mundo3d approve DIGEST     lets the deployment key install that image
+#   mundo3d config             edits the runtime file and applies it
+#   mundo3d config previous    returns to the last settings that worked
+#   mundo3d uninstall          returns to the plain Compose stack
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+umask 077
+
+CONF=/etc/mundo3d/restricted-deploy
+STATE=/var/lib/mundo3d/restricted-deploy
+APP=/opt/mundo3d
+HELPER=/usr/local/lib/mundo3d-restricted-deploy/helper.py
+fail() { echo "STOP: $*" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || fail 'run it with sudo'
+# An interrupted uninstall may already have deleted the state.
+[[ -f $STATE/image.env || ${1:-} == uninstall ]] || fail 'the restricted deployment is not installed'
+
+take_lock() {
+  exec 9<>"$STATE/lock"
+  flock -n 9 || fail 'a deployment is running; try again in a few minutes'
+  [[ ! -e $STATE/uncertain ]] || fail 'an unresolved deployment needs review: sudo mundo3d status'
+}
+
+# Installs $1 as the runtime file. PREVIOUS keeps the last settings seen healthy: while
+# UNCONFIRMED exists, the current ones never worked and must not replace it.
+PREVIOUS=$APP/.env.previous
+UNCONFIRMED=$APP/settings-unconfirmed
+apply_settings() {
+  if [[ ! -e $UNCONFIRMED ]]; then
+    cat "$APP/.env" > "$PREVIOUS.next"
+    mv "$PREVIOUS.next" "$PREVIOUS"
+  fi
+  : > "$UNCONFIRMED"
+  mv "$1" "$APP/.env"
+  if env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C DOCKER_CONFIG="$CONF/docker" \
+    /usr/bin/docker compose --project-name mundo-3d --project-directory "$APP" \
+    --env-file "$STATE/image.env" -f "$APP/compose.yaml" up -d --no-deps mundo-3d-backend; then
+    echo started > "$UNCONFIRMED"
+    # The health check takes the same lock.
+    exec 9>&-
+    for _ in {1..40}; do
+      if [[ $(/usr/bin/python3 -I "$HELPER" health 2>/dev/null) == ok ]]; then
+        rm -f "$UNCONFIRMED"
+        echo 'Applied. The backend is healthy.'
+        return 0
+      fi
+      sleep 3
+    done
+  fi
+  fail 'the backend is not healthy with these settings. Fix them with: sudo mundo3d config
+      or return to the last ones that worked with: sudo mundo3d config previous'
+}
+
+# A backend that became healthy after the wait also confirms its settings, but only if Compose
+# did start it with them. Called without the lock: the health check takes it.
+confirm_settings() {
+  if [[ -s $UNCONFIRMED && $(/usr/bin/python3 -I "$HELPER" health 2>/dev/null) == ok ]]; then
+    rm -f "$UNCONFIRMED"
+  fi
+}
+
+case ${1:-} in
+  status)
+    [[ $# -eq 1 ]] || fail 'usage: mundo3d status'
+    confirm_settings
+    sed 's/^MUNDO3D_BACKEND_IMAGE=/selected: /' "$STATE/image.env"
+    sed 's/^/approved: /' "$CONF/approved-digest"
+    if [[ -e $STATE/uncertain ]]; then
+      echo 'UNRESOLVED deployment:'
+      sed 's/^/  /' "$STATE/uncertain"
+    fi
+    [[ ! -e $UNCONFIRMED ]] || echo 'settings: the last change was never seen healthy'
+    echo "health:   $(/usr/bin/python3 -I "$HELPER" health 2>&1 || true)"
+    ;;
+  approve)
+    [[ $# -eq 2 && $2 =~ ^sha256:[0-9a-f]{64}$ ]] || fail 'usage: mundo3d approve sha256:<64 hexadecimal digits>'
+    echo "Running:  $(sed 's/^.*@//' "$STATE/image.env")"
+    echo "Approve:  $2"
+    echo 'New versions may change the database when they start.'
+    read -rp 'Type BACKUP OK if there is a recent, usable database backup: ' answer
+    [[ $answer == 'BACKUP OK' ]] || fail 'not approved; nothing changed'
+    take_lock
+    printf '%s\n' "$2" > "$CONF/approved-digest.next"
+    mv "$CONF/approved-digest.next" "$CONF/approved-digest"
+    echo 'Approved. The deployment key can now install it.'
+    ;;
+  config)
+    [[ $# -eq 1 || ($# -eq 2 && $2 == previous) ]] || fail 'usage: mundo3d config [previous]'
+    confirm_settings
+    take_lock
+    draft=$(mktemp "$APP/.env.XXXXXX")
+    trap 'rm -f "$draft"' EXIT
+    if [[ ${2:-} == previous ]]; then
+      [[ -f $PREVIOUS ]] || fail 'there are no previous settings'
+      cat "$PREVIOUS" > "$draft"
+    else
+      cat "$APP/.env" > "$draft"
+      "${EDITOR:-nano}" "$draft"
+    fi
+    if [[ ! -e $UNCONFIRMED ]] && cmp -s "$draft" "$APP/.env"; then
+      echo 'No changes.'
+      exit 0
+    fi
+    read -rp 'Apply the changes and restart the backend? Type YES: ' answer
+    [[ $answer == YES ]] || fail 'discarded; nothing changed'
+    apply_settings "$draft"
+    ;;
+  uninstall)
+    [[ $# -eq 1 ]] || fail 'usage: mundo3d uninstall'
+    confirm_settings
+    exec /bin/bash -p "${HELPER%/*}/install.sh" --stack "$(<"$CONF/stack")" --uninstall
+    ;;
+  *) fail 'usage: mundo3d status | approve DIGEST | config [previous] | uninstall' ;;
+esac
