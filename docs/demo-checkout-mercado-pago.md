@@ -98,6 +98,31 @@ the other methods cannot switch to it: a hosted link may still charge after a re
 A method that does not fit the order returns `400 INVALID_CHECKOUT`; reusing a key with
 another method returns `409 IDEMPOTENCY_KEY_CONFLICT`.
 
+## Simulated card gateway
+
+The checkout creates card orders with `outcome: "pending"` and opens `/demo-pay?id=<order>`.
+That page pays them with `POST /api/demo/orders/:id/payment/card`:
+
+```json
+{ "card": { "id": "aurora-credit", "installments": 3 }, "outcome": "approved" }
+```
+
+`GET /api/demo/orders/checkout/options` lists the valid `cards` and `installmentPlans`.
+
+- Debit cards accept only one installment. An unknown card, or a plan it does not accept,
+  returns `400 INVALID_CHECKOUT`.
+- Each attempt takes one decision. Sending the same card, plan and outcome again returns the
+  current payment; anything else returns `409 PAYMENT_NOT_PAYABLE`, as do orders that are not
+  pending card payments.
+- To pay after a rejection, open a new attempt with the retry (`method: "card"`,
+  `outcome: "pending"`) and pay that one.
+- The payment returns the chosen `card` with `installments`, `installmentAmount` and
+  `financedTotal`. Interest never changes `total`. A pending card payment without `card` has not
+  been paid at the gateway yet.
+
+The gateway needs a backend with this endpoint. Merging to `main` publishes the frontend, so
+deploy the backend before merging. Otherwise card orders cannot be paid until it is deployed.
+
 ## Cancellation
 
 Cancelling an order does not close its link at Mercado Pago. `POST /api/demo/orders/:id/cancel`

@@ -18,7 +18,13 @@ import {
   isExternallySettled,
   type DemoCheckoutFenceSnapshot,
   type DemoCheckoutMethod,
+  type DemoCheckoutOutcome,
 } from '../../domain/ports/DemoCheckoutPorts';
+import {
+  DEMO_CARDS,
+  DEMO_INSTALLMENT_PLANS,
+  isDemoCardChoice,
+} from '../../domain/entities/DemoCard';
 import { Role } from '../../domain/Role';
 import { createDemoCheckout } from '../demoCheckout/composition';
 import { getDemoCheckoutProvider } from '../demoCheckout/provider';
@@ -36,6 +42,7 @@ const ERRORS: Record<DemoCheckoutErrorCode, [number, string]> = {
   PROVIDER_UNAVAILABLE: [409, 'Mercado Pago no está disponible en esta demo'],
   PAYMENT_NOT_FOUND: [404, 'Pago no encontrado'],
   PAYMENT_NOT_RETRYABLE: [409, 'El pago no admite un nuevo intento'],
+  PAYMENT_NOT_PAYABLE: [409, 'Este pago ya no se puede completar. Revisá el estado del pedido.'],
   INVALID_CHECKOUT: [400, 'El medio o el resultado elegido no es válido para este pedido'],
   IDEMPOTENCY_KEY_CONFLICT: [409, 'La clave de idempotencia ya fue usada'],
   SANDBOX_RESET: [409, 'La demo se reinició; vuelve a comenzar'],
@@ -165,7 +172,11 @@ const orderIdOf = (req: Request): number => {
 
 export const demoCheckoutController = {
   options: ((_req, res) => {
-    res.status(200).json({ mercadoPago: getDemoCheckoutProvider().isEnabled() });
+    res.status(200).json({
+      mercadoPago: getDemoCheckoutProvider().isEnabled(),
+      cards: DEMO_CARDS,
+      installmentPlans: DEMO_INSTALLMENT_PLANS,
+    });
   }) as RequestHandler,
 
   create: route(async (req, res, useCase, fence) => {
@@ -211,6 +222,22 @@ export const demoCheckoutController = {
     if (!snapshot) return;
     const { userId, idRole } = req.user!;
     res.json(await cancellation(snapshot).execute(id, userId, idRole === Role.ADMIN));
+  }),
+
+  payByCard: route(async (req, res, useCase, fence) => {
+    const { card, outcome } = (req.body ?? {}) as Record<string, unknown>;
+    if (!isDemoCardChoice(card) || !oneOf(OUTCOMES, outcome)) {
+      return invalid(
+        res,
+        'La tarjeta, las cuotas o el resultado no son válidos',
+        'INVALID_CHECKOUT',
+      );
+    }
+    const orderId = orderIdOf(req);
+    const snapshot = await fence();
+    if (!snapshot) return;
+    const payment = { card, outcome: outcome as DemoCheckoutOutcome };
+    res.json(await useCase.payByCard(req.user!.userId, orderId, payment, snapshot));
   }),
 
   retry: route(async (req, res, useCase, fence) => {

@@ -1,3 +1,4 @@
+import type { DemoCardChoice } from '../entities/DemoCard';
 import { OrderStatus } from '../entities/Order';
 import { IllegalOrderTransitionException } from '../exceptions/IllegalOrderTransitionException';
 import type { OrderRepositoryPort } from './OrderRepositoryPort';
@@ -22,6 +23,8 @@ export interface DemoCheckoutAttempt {
   readonly attempt: number;
   /** Immutable method selected when this attempt was created. */
   readonly method: DemoCheckoutMethod;
+  /** Chosen at the simulated gateway; absent until the attempt is paid there, never null. */
+  readonly card?: DemoCardChoice;
   /** Null for the initial attempt. */
   readonly retryKey: string | null;
   /** Outcome as requested, kept to compare replays; null when none was sent. */

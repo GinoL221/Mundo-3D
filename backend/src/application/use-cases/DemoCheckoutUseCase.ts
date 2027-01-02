@@ -1,3 +1,8 @@
+import {
+  describeDemoCard,
+  type DemoCardChoice,
+  type DemoCardView,
+} from '../../domain/entities/DemoCard';
 import type { Order } from '../../domain/entities/Order';
 import { DemoCheckoutException } from '../../domain/exceptions/DemoCheckoutException';
 import {
@@ -10,6 +15,7 @@ import {
   markOrderPaid,
   newAttempt,
   withAttemptResult,
+  withCurrentAttempt,
   type DemoCheckoutAttempt,
   type DemoCheckoutAddress,
   type DemoCheckoutDelivery,
@@ -44,6 +50,8 @@ export interface DemoCheckoutView {
   delivery: DemoCheckoutDelivery;
   address?: DemoCheckoutAddress;
   method: DemoCheckoutMethod;
+  /** A pending card payment without one still has to be paid at the gateway. */
+  card?: DemoCardView;
   shipping: number;
   total: number;
   redirectUrl?: string;
@@ -97,18 +105,19 @@ function initialStatus(
   return outcome ?? (method === 'card' ? 'approved' : 'pending');
 }
 
-// The initial outcome is not stored: simulated statuses only change through a retry,
-// which requires a rejected payment. Externally settled methods have no outcome to compare.
+// A requested outcome is journaled, because the gateway changes the status afterwards.
+// Without one, simulated statuses only change through a retry, which requires a rejected
+// payment. Externally settled methods have no outcome to compare.
 function initialRequestMatches(input: DemoCheckoutInput, payment: DemoCheckoutPayment): boolean {
-  const initialMethod =
-    payment.attempts?.find((entry) => entry.attempt === 1)?.method ?? payment.method;
+  const initial = payment.attempts?.find((entry) => entry.attempt === 1);
+  const initialMethod = initial?.method ?? payment.method;
+  const requested =
+    initial?.requestedOutcome ?? (payment.attempt === 1 ? payment.status : 'rejected');
   return (
     input.delivery === payment.delivery &&
     (input.address ?? null) === payment.address &&
     input.method === initialMethod &&
-    (isExternallySettled(initialMethod) ||
-      initialStatus(input.method, input.outcome) ===
-        (payment.attempt === 1 ? payment.status : 'rejected'))
+    (isExternallySettled(initialMethod) || initialStatus(input.method, input.outcome) === requested)
   );
 }
 
@@ -185,7 +194,8 @@ export class DemoCheckoutUseCase {
     const entry = this.owned(userId, await this.store.find(orderId));
     const { payment } = entry;
     const status = effectiveStatus(entry);
-    const { preferenceExpiresAt } = currentAttempt(payment);
+    const { preferenceExpiresAt, card } = currentAttempt(payment);
+    const cardView = card && describeDemoCard(card, payment.total);
     const expired = preferenceExpiresAt !== null && Date.parse(preferenceExpiresAt) <= Date.now();
     return {
       orderId,
@@ -193,6 +203,7 @@ export class DemoCheckoutUseCase {
       delivery: payment.delivery,
       ...(payment.address && { address: payment.address }),
       method: payment.method,
+      ...(cardView && { card: cardView }),
       shipping: payment.shipping,
       total: payment.total,
       ...(status === 'pending' &&
@@ -284,6 +295,41 @@ export class DemoCheckoutUseCase {
       if (status === 'approved') await markOrderPaid(this.orders, orderId, tx);
     });
     await this.preference.execute(orderId, fence);
+    return this.get(userId, orderId);
+  }
+
+  /**
+   * Pays a pending card order at the simulated gateway. Each attempt takes one decision;
+   * sending the same one again only returns it, so a lost answer can be repeated.
+   */
+  async payByCard(
+    userId: number,
+    orderId: number,
+    { card, outcome }: { card: DemoCardChoice; outcome: DemoCheckoutOutcome },
+    fence: DemoCheckoutFenceSnapshot,
+  ): Promise<DemoCheckoutView> {
+    await this.fenced(fence, async (tx) => {
+      const entry = this.owned(userId, await this.store.lock(orderId, tx));
+      const { payment } = entry;
+      const { card: paid, status } = currentAttempt(payment);
+      const repeated =
+        paid?.id === card.id && paid.installments === card.installments && status === outcome;
+      if (repeated) return;
+      if (
+        paid ||
+        payment.method !== 'card' ||
+        payment.leaseId !== this.lease.leaseId ||
+        effectiveStatus(entry) !== 'pending'
+      ) {
+        throw new DemoCheckoutException('PAYMENT_NOT_PAYABLE');
+      }
+      const choice = { id: card.id, installments: card.installments };
+      await this.store.save(
+        withCurrentAttempt({ ...payment, status: outcome }, { status: outcome, card: choice }),
+        tx,
+      );
+      if (outcome === 'approved') await markOrderPaid(this.orders, orderId, tx);
+    });
     return this.get(userId, orderId);
   }
 

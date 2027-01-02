@@ -90,6 +90,32 @@ describe('SequelizeDemoCheckoutStore', () => {
     );
   });
 
+  it('round-trips the optional card of an attempt and refuses an invalid one', async () => {
+    const { store, inTx, payment } = makeStore();
+    const paid = (card?: unknown) => ({
+      ...attempt(1),
+      method: 'card',
+      ...(card !== undefined && { card }),
+    });
+    const load = (entry: unknown) => {
+      payment.attempts = JSON.stringify([entry]);
+      return inTx((t) => store.lock(7, t));
+    };
+    const card = { id: 'aurora-credit', installments: 3 };
+    expect((await load(paid(card)))!.payment.attempts).toEqual([paid(card)]);
+    expect((await load(paid()))!.payment.attempts).toEqual([paid()]);
+    for (const entry of [
+      paid(null),
+      paid({ id: 'aurora-credit' }),
+      paid({ ...card, extra: 1 }),
+      paid({ ...card, installments: 0 }),
+      { ...paid(card), method: 'transfer' },
+      { ...paid(), extra: 1 },
+    ]) {
+      await expect(load(entry)).rejects.toThrow('Invalid demo checkout attempt journal');
+    }
+  });
+
   it('S3 reads the real result of each payment, surviving a broken journal', async () => {
     const { store, paymentModel } = makeStore();
     const row = (orderId: number, attempts: unknown) => ({

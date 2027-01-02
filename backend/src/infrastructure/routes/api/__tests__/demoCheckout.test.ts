@@ -466,7 +466,7 @@ describe('/api/demo checkout', () => {
     expect((await post('/checkout', card(), 'k', { ...buyer, csrf: 'no' })).status).toBe(403);
     const mp = await post('/checkout', { delivery: 'pickup', method: 'mercadopago' }, 'k');
     expect([mp.status, mp.body.code]).toEqual([409, 'PROVIDER_UNAVAILABLE']);
-    expect((await get('/checkout/options')).body).toEqual({ mercadoPago: false });
+    expect((await get('/checkout/options')).body).toMatchObject({ mercadoPago: false });
     expect(world.orders).toHaveLength(0);
   });
 
@@ -615,6 +615,148 @@ describe('/api/demo checkout', () => {
       (await post('/checkout', { delivery: 'pickup', method: 'transfer' }, 'original-method'))
         .status,
     ).toBe(409);
+  });
+
+  const pay = (id: string, installments: number, outcome = 'approved', who = buyer) =>
+    post('/1/payment/card', { card: { id, installments }, outcome }, undefined, who);
+
+  it('offers the fictitious cards and the plans each one accepts', async () => {
+    makeWorld();
+    const { cards, installmentPlans } = (await get('/checkout/options')).body;
+    expect(cards.map((c: { type: string }) => c.type)).toEqual([
+      'credit',
+      'credit',
+      'debit',
+      'debit',
+    ]);
+    expect(installmentPlans).toEqual([
+      { installments: 1, interestRate: 0 },
+      { installments: 3, interestRate: 0 },
+      { installments: 6, interestRate: 0.15 },
+      { installments: 12, interestRate: 0.35 },
+    ]);
+    for (const { id, type } of cards) {
+      for (const { installments } of installmentPlans) {
+        makeWorld();
+        await post('/checkout', card('pending'), 'k1');
+        const res = await pay(id, installments);
+        expect(res.status).toBe(type === 'credit' || installments === 1 ? 200 : 400);
+      }
+    }
+  });
+
+  it('pays a pending order at the gateway without changing its total', async () => {
+    const world = makeWorld();
+    const pending = await post('/checkout', card('pending'), 'k1');
+    expect(pending.body).toMatchObject({ status: 'pending', total: 5000 });
+    expect(pending.body).not.toHaveProperty('card');
+    const res = await pay('litoral-credit', 6);
+    expect([res.status, res.body]).toEqual([
+      200,
+      {
+        ...pending.body,
+        status: 'approved',
+        card: {
+          id: 'litoral-credit',
+          name: 'Crédito Litoral',
+          type: 'credit',
+          lastDigits: '7305',
+          installments: 6,
+          installmentAmount: 958.33,
+          financedTotal: 5750,
+        },
+      },
+    ]);
+    expect(world.orders[0]!.status).toBe(OrderStatus.PAID);
+    expect((await get('/1/payment')).body).toEqual(res.body);
+    expect((await pay('litoral-credit', 6)).body).toEqual(res.body);
+    // The checkout request is still the one that created the order.
+    expect((await post('/checkout', card('pending'), 'k1')).status).toBe(201);
+    expect((await post('/checkout', card('approved'), 'k1')).status).toBe(409);
+    expect(world.orders).toHaveLength(1);
+  });
+
+  it('pays again with another card after a rejection', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('pending'), 'k1');
+    expect((await pay('aurora-credit', 12, 'rejected')).body.status).toBe('rejected');
+    expect((await pay('litoral-debit', 1)).body.code).toBe('PAYMENT_NOT_PAYABLE');
+    const retry = { method: 'card', outcome: 'pending' };
+    const opened = await post('/1/payment/retry', retry, 'r1');
+    expect(opened.body.status).toBe('pending');
+    expect(opened.body).not.toHaveProperty('card');
+    expect((await pay('litoral-debit', 1)).body).toMatchObject({
+      status: 'approved',
+      card: { id: 'litoral-debit', installments: 1, financedTotal: 5000 },
+    });
+    expect((await post('/1/payment/retry', retry, 'r1')).status).toBe(200);
+    expect(world.payments.get(1)!.attempts!.map((a) => [a.status, a.card?.id])).toEqual([
+      ['rejected', 'aurora-credit'],
+      ['approved', 'litoral-debit'],
+    ]);
+    expect((await post('/checkout', card('pending'), 'k1')).status).toBe(201);
+  });
+
+  it('takes one decision per attempt', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('pending'), 'k1');
+    const results = await Promise.all([
+      pay('aurora-credit', 3, 'pending'),
+      pay('aurora-debit', 1, 'approved'),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(world.payments.get(1)!.attempts).toHaveLength(1);
+  });
+
+  it('leaves a pending result to the workshop', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('pending'), 'k1');
+    await pay('aurora-credit', 3, 'pending');
+    expect((await pay('aurora-credit', 3, 'approved')).status).toBe(409);
+    expect((await pay('aurora-credit', 3, 'pending')).body.status).toBe('pending');
+    expect(world.orders[0]!.status).toBe(OrderStatus.AWAITING_PAYMENT);
+  });
+
+  it('refuses gateway payments that do not fit, changing nothing', async () => {
+    const world = makeWorld();
+    await post('/checkout', card('pending'), 'k1');
+    const before = structuredClone([world.payments.get(1), world.orders]);
+    const valid = { card: { id: 'aurora-credit', installments: 1 }, outcome: 'approved' };
+    for (const body of [
+      {},
+      { outcome: 'approved' },
+      { ...valid, outcome: undefined },
+      { ...valid, outcome: 'cancelled' },
+      { ...valid, card: null },
+      { ...valid, card: { id: 'unknown', installments: 1 } },
+      { ...valid, card: { id: 'aurora-credit', installments: 2 } },
+      { ...valid, card: { id: 'aurora-credit', installments: '3' } },
+      { ...valid, card: { id: 'aurora-debit', installments: 3 } },
+    ]) {
+      const res = await post('/1/payment/card', body);
+      expect([res.status, res.body.code]).toEqual([400, 'INVALID_CHECKOUT']);
+    }
+    expect((await pay('aurora-credit', 1, 'approved', creds(9))).status).toBe(404);
+    expect((await pay('aurora-credit', 1, 'approved', creds(2, Role.ADMIN))).status).toBe(403);
+    const noCsrf = await pay('aurora-credit', 1, 'approved', { ...buyer, csrf: 'no' });
+    expect(noCsrf.status).toBe(403);
+    expect([world.payments.get(1), world.orders]).toEqual(before);
+
+    world.state.resetOnNextTx = true;
+    expect((await pay('aurora-credit', 1)).body.code).toBe('SANDBOX_RESET');
+    expect([world.payments.get(1), world.orders]).toEqual(before);
+  });
+
+  it('only pays pending card orders', async () => {
+    for (const body of [card('approved'), { delivery: 'pickup', method: 'transfer' }]) {
+      makeWorld();
+      await post('/checkout', body, 'k1');
+      expect((await pay('aurora-credit', 1)).status).toBe(409);
+    }
+    makeWorld();
+    await post('/checkout', card('pending'), 'k1');
+    await post('/1/cancel', {});
+    expect((await pay('aurora-credit', 1)).status).toBe(409);
   });
 
   it('S1 journals the original attempt before retrying a null legacy history', async () => {
