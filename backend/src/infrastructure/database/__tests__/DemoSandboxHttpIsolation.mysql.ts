@@ -726,7 +726,7 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
     expect(foreign.status).toBe(401);
 
     const options = await send('get', '/api/demo/orders/checkout/options', { ck: auth });
-    expect([options.status, options.body]).toEqual([200, { mercadoPago: false }]);
+    expect([options.status, options.body.mercadoPago]).toEqual([200, false]);
     const cart = await send('put', '/api/demo/cart', { ...write, body: { items } });
     expect(cart.status).toBe(200);
 
@@ -757,15 +757,32 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
       send('post', `/api/demo/orders/${orderId}/payment/retry`, {
         ...write,
         idem,
-        body: { outcome: 'approved' },
+        body: { outcome: 'pending' },
       });
-    const approved = await retry('demo-retry-1');
-    expect([approved.status, approved.body]).toEqual([
+    const reopened = await retry('demo-retry-1');
+    expect([reopened.status, reopened.body]).toEqual([
       200,
-      { ...rejected.body, status: 'approved' },
+      { ...rejected.body, status: 'pending' },
     ]);
     const retryReplay = await retry('demo-retry-1');
-    expect([retryReplay.status, retryReplay.body]).toEqual([200, approved.body]);
+    expect([retryReplay.status, retryReplay.body]).toEqual([200, reopened.body]);
+    const card = { id: 'aurora-credit', installments: 3 };
+    const pay = () =>
+      send('post', `/api/demo/orders/${orderId}/payment/card`, {
+        ...write,
+        body: { card, outcome: 'approved' },
+      });
+    const approved = await pay();
+    expect([approved.status, approved.body]).toEqual([
+      200,
+      {
+        ...rejected.body,
+        status: 'approved',
+        card: expect.objectContaining({ ...card, financedTotal: total }),
+      },
+    ]);
+    const payReplay = await pay();
+    expect([payReplay.status, payReplay.body]).toEqual([200, approved.body]);
     // Reads the stored journal back: the same key with another outcome is a conflict.
     const changedReplay = await send('post', `/api/demo/orders/${orderId}/payment/retry`, {
       ...write,
@@ -815,9 +832,10 @@ describe('Demo Sandbox HTTP & MySQL 8.0 isolation', () => {
       },
       {
         ...unhosted,
+        card,
         attempt: 2,
         retryKey: 'demo-retry-1',
-        requestedOutcome: 'approved',
+        requestedOutcome: 'pending',
         status: 'approved',
       },
     ]);

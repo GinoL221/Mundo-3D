@@ -80,7 +80,19 @@ const isMethod: Check = (value) =>
   value === 'mercadopago' ||
   value === 'qr';
 
-const ATTEMPT_FIELDS: Record<keyof DemoCheckoutAttempt, Check> = {
+// Shape only: a card that is no longer offered must not make its order unreadable.
+const isCard: Check = (value) => {
+  if (typeof value !== 'object' || value === null) return false;
+  const { id, installments, ...rest } = value as Record<string, unknown>;
+  return (
+    boundedText(64)(id) &&
+    Number.isInteger(installments) &&
+    Number(installments) >= 1 &&
+    Object.keys(rest).length === 0
+  );
+};
+
+const ATTEMPT_FIELDS: Record<Exclude<keyof DemoCheckoutAttempt, 'card'>, Check> = {
   method: isMethod,
   attempt: (value) =>
     Number.isInteger(value) && Number(value) >= 1 && Number(value) <= DEMO_CHECKOUT_MAX_ATTEMPTS,
@@ -98,7 +110,8 @@ const ATTEMPT_FIELDS: Record<keyof DemoCheckoutAttempt, Check> = {
 
 function isAttempt(value: unknown): value is DemoCheckoutAttempt {
   if (typeof value !== 'object' || value === null) return false;
-  const entry = value as Record<string, unknown>;
+  const { card, ...entry } = value as Record<string, unknown>;
+  if (Object.hasOwn(value, 'card') && !(entry.method === 'card' && isCard(card))) return false;
   const fields = Object.entries(ATTEMPT_FIELDS);
   if (Object.keys(entry).length !== fields.length) return false;
   if (!fields.every(([name, check]) => check(entry[name]))) return false;

@@ -193,6 +193,7 @@ export function createDemoRouter(o: DemoRouterOptions = {}): Router {
     checkout.verifyRetry,
   );
   router.get('/orders/:id/payment', auth, buyerOnly, checkout.show);
+  router.post('/orders/:id/payment/card', ...write, buyerOnly, checkout.payByCard);
   router.post('/orders/:id/payment/retry', ...write, buyerOnly, checkout.retry);
   router.post('/orders/:id/payment/reconcile', ...write, buyerOnly, recLim, checkout.reconcile);
   router.post('/custom-commission-requests', ...write, cmLim, ...commVal, commErr, hComm);
