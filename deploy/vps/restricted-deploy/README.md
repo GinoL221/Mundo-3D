@@ -162,6 +162,8 @@ deploy/vps/restricted-deploy/pc/mundo3d-deploy deploy sha256:<digest>
 | `sudo mundo3d status` | Selected and approved images, unresolved deployment and health |
 | `sudo mundo3d approve <digest>` | Asks for the backup confirmation and approves that single image |
 | `sudo mundo3d config` | Edits the runtime settings, asks, restarts and checks the backend |
+| `sudo mundo3d config previous` | Returns to the last settings that worked |
+| `sudo mundo3d uninstall` | Returns to the plain Compose stack |
 
 ## Installation
 
@@ -182,8 +184,8 @@ plan and installs only after typing `INSTALL`. `install.sh` on the VPS:
   the PC address and only for the two commands.
 - Does not restart the backend. If a step fails, it undoes everything.
 
-To go back, run `install.sh --stack <stack directory> --uninstall` as root on the VPS. It keeps
-later settings and the running image, and does not restart the backend.
+`sudo mundo3d uninstall` keeps later settings and the running image, and does not restart the
+backend. If it is interrupted, run it again.
 
 ## Local validation
 

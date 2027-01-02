@@ -1,20 +1,17 @@
 #!/usr/bin/env bash
 # Run once on the PC, in a terminal: prepares the key, copies the installer to the VPS, checks
 # the server and asks before installing. sudo asks for the VPS password there.
-#   install-on-vps [PC address as the VPS sees it]
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 vps=${MUNDO3D_VPS:-vps-hostgator}
 key=$HOME/.ssh/id_ed25519_mundo3d_deploy
 
-# The media backup already records this address.
-backup_config=$HOME/.config/mundo-3d-media-backup/config
-if [[ -r $backup_config ]]; then
-  # shellcheck source=/dev/null
-  source "$backup_config"
-fi
-address=${1:-${PC_ADDRESS:-}}
-[[ $address =~ ^[0-9a-fA-F:.]+$ ]] || { echo 'usage: install-on-vps <PC address as the VPS sees it>' >&2; exit 2; }
+[[ $# -eq 0 ]] || { echo 'usage: install-on-vps' >&2; exit 2; }
+
+# The key will only work from the address this PC shows to the VPS.
+# shellcheck disable=SC2016 # Expanded on the VPS.
+address=$(ssh "$vps" 'echo "${SSH_CONNECTION%% *}"')
+[[ $address =~ ^[0-9a-fA-F:.]+$ ]] || { echo 'the VPS did not report the address of this PC' >&2; exit 1; }
 
 [[ -f $key ]] || ssh-keygen -q -t ed25519 -N '' -C mundo3d-deploy -f "$key"
 
@@ -38,4 +35,7 @@ read -rp 'Install it now? Type INSTALL: ' answer
 ssh -t "$vps" "$run --apply"
 
 printf 'Checking from this PC: '
-MUNDO3D_VPS=$vps "$here/pc/mundo3d-deploy" health
+MUNDO3D_VPS=$vps "$here/pc/mundo3d-deploy" health || {
+  echo 'Installed, but this PC cannot use it. To undo it, run on the VPS: sudo mundo3d uninstall' >&2
+  exit 1
+}

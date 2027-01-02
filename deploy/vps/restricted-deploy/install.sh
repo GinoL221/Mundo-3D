@@ -2,7 +2,8 @@
 # Installs the restricted deployment interface on the VPS. Run as root from this directory.
 #   install.sh --stack DIR --from ADDRESS            checks only, changes nothing
 #   install.sh --stack DIR --from ADDRESS --apply    installs without restarting the backend
-#   install.sh --stack DIR --uninstall               returns to the plain Compose stack
+#   install.sh --stack DIR --uninstall               returns to the plain Compose stack;
+#                                                    once installed: sudo mundo3d uninstall
 # Never prints the runtime file.
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
@@ -45,29 +46,33 @@ running_backend() {
   docker inspect -f '{{.Config.Image}}' "$ids"
 }
 
-remove_installed() {
-  rm -f "$SUDOERS" "$SUDOERS.tmp" "$ADMIN"
-  if id "$ACCOUNT" >/dev/null 2>&1; then
+# A session that is still closing keeps the account busy for a moment.
+remove_account() {
+  rm -f "$SUDOERS" "$SUDOERS.tmp"
+  for _ in {1..20}; do
+    id "$ACCOUNT" >/dev/null 2>&1 || return 0
     pkill -KILL -u "$ACCOUNT" 2>/dev/null || true
-    userdel "$ACCOUNT"
-  fi
-  rm -rf "$LIB" "$CONF" "$STATE" "$APP"
+    userdel "$ACCOUNT" 2>/dev/null || sleep 0.5
+  done
+  ! id "$ACCOUNT" >/dev/null 2>&1
 }
 
 if [[ $mode == uninstall ]]; then
   [[ -f $APP/.env && -f $STATE/restricted-deploy/image.env ]] || fail 'it is not installed'
-  [[ -f $stack/$PARKED && ! -e $stack/compose.yaml ]] || fail "missing $stack/$PARKED"
+  [[ -f $stack/$PARKED || -f $stack/compose.yaml ]] || fail "missing $stack/$PARKED"
   exec 9<>"$STATE/restricted-deploy/lock"
   flock -n 9 || fail 'a deployment is running'
   [[ ! -e $STATE/restricted-deploy/uncertain ]] || fail 'an unresolved deployment needs review first'
   image=$(running_backend)
+  # Each step can be repeated, so an interrupted run is finished by running it again.
+  remove_account || fail "the account $ACCOUNT is still in use; run it again"
   # Keep later edits of the runtime file, with the image that is running now.
   next=$(mktemp "$stack/.env.XXXXXX")
   { grep -v '^MUNDO3D_BACKEND_IMAGE=' "$APP/.env" || true; echo "MUNDO3D_BACKEND_IMAGE=$image"; } > "$next"
-  chown --reference="$stack/$PARKED" "$next"
+  chown --reference="$stack" "$next"
   mv "$next" "$stack/.env"
-  mv "$stack/$PARKED" "$stack/compose.yaml"
-  remove_installed
+  [[ ! -f $stack/$PARKED ]] || mv "$stack/$PARKED" "$stack/compose.yaml"
+  rm -rf "$LIB" "$CONF" "$APP" "$STATE" "$ADMIN"
   echo 'Uninstalled. The backend was not restarted; use docker compose in the stack again.'
   exit 0
 fi
@@ -144,10 +149,14 @@ fi
 
 # --- apply: undo everything if any step fails
 undo() {
-  trap - ERR EXIT INT TERM HUP
+  # A lost terminal must not stop the cleanup: ignore signals and failed messages.
+  trap - ERR EXIT
+  trap '' INT TERM HUP PIPE
+  set +e
   echo 'Undoing the installation...' >&2
   [[ ! -f $stack/$PARKED ]] || mv "$stack/$PARKED" "$stack/compose.yaml"
-  remove_installed
+  remove_account || echo "STOP: delete the account $ACCOUNT by hand" >&2
+  rm -rf "$LIB" "$CONF" "$APP" "$STATE" "$ADMIN"
   echo 'STOP: nothing was installed; the backend was not touched.' >&2
   exit 1
 }
@@ -155,7 +164,8 @@ trap undo ERR EXIT INT TERM HUP
 
 install -d -m 755 "$LIB" "$CONF" "$STATE" "$APP" "$CONF/restricted-deploy" "$CONF/restricted-deploy/docker"
 install -d -m 700 "$STATE/restricted-deploy"
-install -m 644 "$here/helper.py" "$here/frontend.py" "$LIB/"
+install -m 644 "$here/helper.py" "$here/frontend.py" "$here/install.sh" "$LIB/"
+printf '%s\n' "$stack" > "$CONF/restricted-deploy/stack"
 install -m 644 "$here/compose.yaml" "$APP/compose.yaml"
 install -m 600 "$stack/.env" "$APP/.env"
 printf '%s\n' "$repository" > "$CONF/restricted-deploy/repository"

@@ -3,6 +3,8 @@
 #   mundo3d status             what is running, approved and pending
 #   mundo3d approve DIGEST     lets the deployment key install that image
 #   mundo3d config             edits the runtime file and applies it
+#   mundo3d config previous    returns to the last settings that worked
+#   mundo3d uninstall          returns to the plain Compose stack
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 umask 077
@@ -21,6 +23,35 @@ take_lock() {
   [[ ! -e $STATE/uncertain ]] || fail 'an unresolved deployment needs review: sudo mundo3d status'
 }
 
+# Installs $1 as the runtime file. PREVIOUS keeps the last settings seen healthy: while
+# UNCONFIRMED exists, the current ones never worked and must not replace it.
+PREVIOUS=$APP/.env.previous
+UNCONFIRMED=$APP/settings-unconfirmed
+apply_settings() {
+  if [[ ! -e $UNCONFIRMED ]]; then
+    cat "$APP/.env" > "$PREVIOUS.next"
+    mv "$PREVIOUS.next" "$PREVIOUS"
+    : > "$UNCONFIRMED"
+  fi
+  mv "$1" "$APP/.env"
+  if env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C DOCKER_CONFIG="$CONF/docker" \
+    /usr/bin/docker compose --project-name mundo-3d --project-directory "$APP" \
+    --env-file "$STATE/image.env" -f "$APP/compose.yaml" up -d --no-deps mundo-3d-backend; then
+    # The health check takes the same lock.
+    exec 9>&-
+    for _ in {1..40}; do
+      if [[ $(/usr/bin/python3 -I "$HELPER" health 2>/dev/null) == ok ]]; then
+        rm -f "$UNCONFIRMED"
+        echo 'Applied. The backend is healthy.'
+        return 0
+      fi
+      sleep 3
+    done
+  fi
+  fail 'the backend is not healthy with these settings. Fix them with: sudo mundo3d config
+      or return to the last ones that worked with: sudo mundo3d config previous'
+}
+
 case ${1:-} in
   status)
     [[ $# -eq 1 ]] || fail 'usage: mundo3d status'
@@ -30,6 +61,7 @@ case ${1:-} in
       echo 'UNRESOLVED deployment:'
       sed 's/^/  /' "$STATE/uncertain"
     fi
+    [[ ! -e $UNCONFIRMED ]] || echo 'settings: the last change was never seen healthy'
     echo "health:   $(/usr/bin/python3 -I "$HELPER" health 2>&1 || true)"
     ;;
   approve)
@@ -45,33 +77,28 @@ case ${1:-} in
     echo 'Approved. The deployment key can now install it.'
     ;;
   config)
-    [[ $# -eq 1 ]] || fail 'usage: mundo3d config'
+    [[ $# -eq 1 || ($# -eq 2 && $2 == previous) ]] || fail 'usage: mundo3d config [previous]'
     take_lock
     draft=$(mktemp "$APP/.env.XXXXXX")
     trap 'rm -f "$draft"' EXIT
-    cat "$APP/.env" > "$draft"
-    "${EDITOR:-nano}" "$draft"
-    if cmp -s "$draft" "$APP/.env"; then
+    if [[ ${2:-} == previous ]]; then
+      [[ -f $PREVIOUS ]] || fail 'there are no previous settings'
+      cat "$PREVIOUS" > "$draft"
+    else
+      cat "$APP/.env" > "$draft"
+      "${EDITOR:-nano}" "$draft"
+    fi
+    if [[ ! -e $UNCONFIRMED ]] && cmp -s "$draft" "$APP/.env"; then
       echo 'No changes.'
       exit 0
     fi
     read -rp 'Apply the changes and restart the backend? Type YES: ' answer
     [[ $answer == YES ]] || fail 'discarded; nothing changed'
-    cat "$APP/.env" > "$APP/.env.previous"
-    mv "$draft" "$APP/.env"
-    env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C DOCKER_CONFIG="$CONF/docker" \
-      /usr/bin/docker compose --project-name mundo-3d --project-directory "$APP" \
-      --env-file "$STATE/image.env" -f "$APP/compose.yaml" up -d --no-deps mundo-3d-backend
-    # The health check takes the same lock.
-    exec 9>&-
-    for _ in {1..40}; do
-      if [[ $(/usr/bin/python3 -I "$HELPER" health 2>/dev/null) == ok ]]; then
-        echo 'Applied. The backend is healthy.'
-        exit 0
-      fi
-      sleep 3
-    done
-    fail "the backend is not healthy; the previous settings are in $APP/.env.previous"
+    apply_settings "$draft"
     ;;
-  *) fail 'usage: mundo3d status | approve DIGEST | config' ;;
+  uninstall)
+    [[ $# -eq 1 ]] || fail 'usage: mundo3d uninstall'
+    exec /bin/bash -p "${HELPER%/*}/install.sh" --stack "$(<"$CONF/stack")" --uninstall
+    ;;
+  *) fail 'usage: mundo3d status | approve DIGEST | config [previous] | uninstall' ;;
 esac

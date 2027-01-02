@@ -27,16 +27,16 @@ test('privileged helper isolated unit fixtures', () => {
 });
 
 // Runs a script with fake commands first in PATH; every ssh and scp call is recorded.
-function runOnPc(script, args, { input = '', home } = {}) {
+function runOnPc(script, args, { input = '', address = '192.0.2.20', health = 0 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'restricted-deploy-'));
   const trace = path.join(dir, 'trace');
   fs.writeFileSync(trace, '');
   const fake = (name, body) => fs.writeFileSync(path.join(dir, name), `#!/bin/bash\necho "${name} $*" >> "$TRACE"\n${body}`, { mode: 0o700 });
-  fake('ssh', 'case "$*" in *"mktemp -d"*) echo /tmp/tmp.test ;; *health*) echo ok ;; esac\n');
+  fake('ssh', 'case "$*" in *SSH_CONNECTION*) echo "$FAKE_ADDRESS" ;; *"mktemp -d"*) echo /tmp/tmp.test ;; *health*) echo ok; exit "$FAKE_HEALTH" ;; esac\n');
   fake('scp', '');
   fake('ssh-keygen', 'while (($#)); do [[ $1 != -f ]] || touch "$2" "$2.pub"; shift; done\n');
   const result = spawnSync('/bin/bash', [path.join(__dirname, '../pc', script), ...args], {
-    encoding: 'utf8', input, env: { PATH: `${dir}:/usr/bin:/bin`, HOME: home ?? dir, TRACE: trace },
+    encoding: 'utf8', input, env: { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, TRACE: trace, FAKE_ADDRESS: address, FAKE_HEALTH: String(health) },
   });
   const calls = fs.readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean);
   fs.rmSync(dir, { recursive: true, force: true });
@@ -60,14 +60,14 @@ test('the PC command sends only the two accepted requests', () => {
 });
 
 test('the installer checks first and applies only after the confirmation', () => {
-  const refused = runOnPc('install-on-vps', ['192.0.2.20'], { input: 'yes\n' });
+  const refused = runOnPc('install-on-vps', [], { input: 'yes\n' });
   assert.equal(refused.status, 1);
   assert.match(refused.stdout, /Nothing was installed/);
   assert.equal(refused.calls.filter((call) => call.includes('install.sh --stack')).length, 1);
   assert.ok(!refused.calls.some((call) => call.includes('--apply')));
   assert.match(refused.calls.at(-1), /rmdir \/tmp\/tmp\.test$/);
 
-  const accepted = runOnPc('install-on-vps', ['192.0.2.20'], { input: 'INSTALL\n' });
+  const accepted = runOnPc('install-on-vps', [], { input: 'INSTALL\n' });
   assert.equal(accepted.status, 0, accepted.stderr);
   assert.match(accepted.stdout, /Checking from this PC: ok/);
   const runs = accepted.calls.filter((call) => call.includes('install.sh --stack'));
@@ -77,12 +77,19 @@ test('the installer checks first and applies only after the confirmation', () =>
   assert.ok(!accepted.calls.some((call) => call.startsWith('scp') && /mundo3d_deploy(?!\.pub)/.test(call)));
 });
 
-test('the installer refuses a missing or unsafe address before connecting', () => {
-  for (const args of [[], ['192.0.2.20; id'], ['$(id)']]) {
-    const result = runOnPc('install-on-vps', args);
-    assert.equal(result.status, 2);
-    assert.deepEqual(result.calls, []);
+test('the installer stops without a valid address or arguments', () => {
+  assert.equal(runOnPc('install-on-vps', ['x']).status, 2);
+  for (const address of ['', '192.0.2.20; id', '$(id)']) {
+    const result = runOnPc('install-on-vps', [], { address, input: 'INSTALL\n' });
+    assert.equal(result.status, 1);
+    assert.equal(result.calls.length, 1);
   }
+});
+
+test('the installer explains how to undo it when this PC cannot use it', () => {
+  const result = runOnPc('install-on-vps', [], { input: 'INSTALL\n', health: 1 });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /sudo mundo3d uninstall/);
 });
 
 test('the server scripts refuse to run without root', { skip: process.getuid?.() === 0 }, () => {
