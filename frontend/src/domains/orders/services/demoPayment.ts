@@ -8,6 +8,14 @@ import {
   hasLiveDemoLease,
   getDemoSession,
   isDemoSessionActive,
+  demoCardLabel,
+  demoGatewayPath,
+  describePlan,
+  isDemoCardView,
+  parseDemoCardOptions,
+  type DemoCardChoice,
+  type DemoCardOptions,
+  type DemoCardView,
 } from '../../../config';
 import type { AmountFormatter } from './orderPresenter';
 import { METHOD_NAMES } from './paymentLabels';
@@ -24,6 +32,8 @@ export interface DemoPayment {
   delivery: 'pickup' | 'shipping';
   address?: 'centro' | 'norte';
   method: 'card' | 'transfer' | 'cash' | 'mercadopago' | 'qr';
+  /** Chosen at the gateway; a pending card payment without one is still to be paid there. */
+  card?: DemoCardView;
   shipping: number;
   /** Shipping included. */
   total: number;
@@ -139,6 +149,7 @@ function isPayment(value: unknown): value is DemoPayment {
     Object.hasOwn(STATUS_TITLES, String(payment.status)) &&
     ['pickup', 'shipping'].includes(payment.delivery as string) &&
     Object.hasOwn(METHOD_NAMES, String(payment.method)) &&
+    (payment.card === undefined || isDemoCardView(payment.card)) &&
     Number.isFinite(payment.shipping) &&
     Number.isFinite(payment.total)
   );
@@ -393,8 +404,58 @@ export async function retryDemoPayment(
   return { ok: true, payment: body };
 }
 
+/** Cards and plans of the gateway; empty when they cannot be read. */
+export async function fetchDemoCardOptions(): Promise<DemoCardOptions> {
+  try {
+    const res = await authFetch(`${API_URL}/api/demo/orders/checkout/options`, { method: 'GET' });
+    return parseDemoCardOptions(res.ok ? await res.json() : null);
+  } catch {
+    return parseDemoCardOptions(null);
+  }
+}
+
+/** Pays a pending card order. The server takes one decision, so a lost answer is read back. */
+export async function payDemoOrder(
+  orderId: number,
+  request: { card: DemoCardChoice; outcome: DemoRetryOutcome },
+): Promise<DemoReconcileResult> {
+  const binding = captureDemoPaymentLease();
+  if (!binding) return { ok: false, message: SESSION_EXPIRED };
+  let status = 0;
+  let body: unknown = null;
+  try {
+    const res = await authFetch(`${paymentUrl(orderId)}/card`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    });
+    status = res.status;
+    body = await res.json();
+  } catch {
+    // Read back below.
+  }
+  if (status === 401 || !isDemoPaymentLeaseCurrent(binding)) {
+    return { ok: false, message: SESSION_EXPIRED };
+  }
+  if (status === 200 && isPayment(body)) return { ok: true, payment: body };
+  const lookup = await fetchDemoPayment(orderId);
+  if (!isDemoPaymentLeaseCurrent(binding)) return { ok: false, message: SESSION_EXPIRED };
+  if (lookup.kind === 'ok' && !demoGatewayPath(lookup.payment)) {
+    return { ok: true, payment: lookup.payment };
+  }
+  return {
+    ok: false,
+    message:
+      status >= 400 && status < 500
+        ? readApiErrorMessage(body ?? {}, 'No pudimos procesar el pago.')
+        : 'No pudimos confirmar el pago. Volvé a intentar: el pedido se paga una sola vez.',
+  };
+}
+
 export function presentDemoPayment(payment: DemoPayment, formatAmount: AmountFormatter) {
-  const { status, method, delivery } = payment;
+  const { status, method, card, delivery } = payment;
+  const plan = card && card.installments > 1 && describePlan(card, payment.total, formatAmount);
+  const cardGateway = demoGatewayPath(payment);
   const pendingUrl =
     method === 'mercadopago' && status === 'pending' ? payment.redirectUrl : undefined;
   const gatewayUrl = safeMercadoPagoUrl(pendingUrl);
@@ -403,6 +464,7 @@ export function presentDemoPayment(payment: DemoPayment, formatAmount: AmountFor
   if (status === 'rejected' && retryMethods(payment).length > 0) {
     text = 'El pedido quedó sin pago. Podés reintentar con el mismo medio o elegir otro.';
   }
+  if (cardGateway) text = 'Falta elegir la tarjeta y pagar en la pasarela de prueba.';
   if (status === 'pending' && method === 'cash') text = 'Pagás en efectivo cuando lo retires.';
   if (status === 'pending' && method === 'qr') {
     text = 'Pagá con QR desde la billetera de demostración. No se mueve dinero real.';
@@ -422,7 +484,10 @@ export function presentDemoPayment(payment: DemoPayment, formatAmount: AmountFor
       delivery === 'pickup'
         ? 'Retiro en el taller'
         : `Envío simulado${address ? ` a ${address}` : ''}`,
-    methodLabel: METHOD_NAMES[method],
+    methodLabel: card ? demoCardLabel(card) : METHOD_NAMES[method],
+    planLabel: plan ? plan.summary : undefined,
+    financedLabel: plan ? plan.financed : undefined,
+    cardGateway,
     subtotalLabel: formatAmount(Math.round((payment.total - payment.shipping) * 100) / 100),
     shippingLabel: payment.shipping ? formatAmount(payment.shipping) : 'Gratis',
     totalLabel: formatAmount(payment.total),

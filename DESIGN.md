@@ -26,6 +26,7 @@ Mundo 3D uses a **workshop-store** aesthetic (_Tienda de taller_, inspired by mo
 
 - **Refusals (hard constraints):** never look childish/toy-shop, dark gamer/tech, generic store template, or let technical demo framing bury the storefront.
 - **Section rhythm:** deliberate alternation across bright studio white (`#FFFFFF`), cool workshop mist (`#ECEFF4`), and dark graphite workshop bands (`#1B1A1D` Hero cover, `#22252B` Materials showcase), with cohesive dark-graphite theme tokens when dark mode is selected.
+- **Footer:** contrasts with the end of the page: mist after white or graphite, white after mist (`home-footer.css`). Add a page that ends in mist to that rule.
 - **Honesty over decoration:** demo disclosures stay clear and concise without fabricating customers, orders, quotes, shipping, or payment capture.
 
 ## Design tokens

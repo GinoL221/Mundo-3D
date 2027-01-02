@@ -729,9 +729,10 @@
 }
 
 /* ── Section 8: Signature Rounded Commission Card ──────────── */
+/* Continues the white band above it, so the gray footer stands apart. */
 .home-ask {
-  padding: 56px 0;
-  background: var(--surface-subtle);
+  padding: 0 0 64px;
+  background: var(--home-paper);
 }
 
 .home-ask__card {
@@ -986,9 +987,12 @@
   .home-cats,
   .home-materials,
   .home-franq,
-  .home-make,
-  .home-ask {
+  .home-make {
     padding: 40px 0 44px;
+  }
+
+  .home-ask {
+    padding: 0 0 44px;
   }
 
   .home-pla__media {

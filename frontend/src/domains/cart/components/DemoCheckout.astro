@@ -49,7 +49,7 @@
         <legend>Medio de pago</legend>
         <label class="demo-checkout__option">
           <input type="radio" name="method" value="card" checked />
-          <span>Tarjeta de crédito o débito <small>Simulada: no pedimos datos</small></span>
+          <span>Tarjeta de crédito o débito <small>La elegís en la pasarela de prueba, sin cargar datos</small></span>
         </label>
         <label class="demo-checkout__option">
           <input type="radio" name="method" value="transfer" />
@@ -66,22 +66,6 @@
         <label class="demo-checkout__option" id="demo-mercadopago" hidden>
           <input type="radio" name="method" value="mercadopago" />
           <span>Mercado Pago <small>Modo de prueba, en su sitio</small></span>
-        </label>
-      </fieldset>
-
-      <fieldset class="demo-checkout__group" id="demo-outcome">
-        <legend>Resultado que querés probar</legend>
-        <label class="demo-checkout__option">
-          <input type="radio" name="outcome" value="approved" checked />
-          <span>Pago aprobado</span>
-        </label>
-        <label class="demo-checkout__option">
-          <input type="radio" name="outcome" value="pending" />
-          <span>Pago pendiente</span>
-        </label>
-        <label class="demo-checkout__option">
-          <input type="radio" name="outcome" value="rejected" />
-          <span>Pago rechazado</span>
         </label>
       </fieldset>
     </div>
@@ -142,7 +126,6 @@
     getOrphanedDemoNotice,
     getUnresolvedDemoChoices,
     getUnverifiableDemoNotice,
-    hasSimulatedOutcome,
     isSameDemoLease,
     safeMercadoPagoUrl,
     type DemoCheckoutChoices,
@@ -151,11 +134,10 @@
     type DemoMethod,
     type DemoLease,
     type DemoNotice,
-    type DemoOutcome,
     type DemoPaymentStatus,
   } from '../services/demoCheckout';
   import { formatPrice } from '../../../lib/format/price';
-  import { DEMO_SESSION_EVENT } from '../../../config';
+  import { DEMO_SESSION_EVENT, demoGatewayPath } from '../../../config';
 
   const ADDRESS_NAMES = { centro: 'Centro', norte: 'Norte' } as const;
   const METHOD_NAMES: Record<DemoMethod, string> = {
@@ -204,7 +186,8 @@
       delivery,
       address: (data.get('address') ?? 'centro') as DemoCheckoutChoices['address'],
       method,
-      outcome: (data.get('outcome') ?? 'approved') as DemoOutcome,
+      // The result is decided at the gateway; until then the order waits for payment.
+      outcome: 'pending',
     };
   }
 
@@ -229,7 +212,6 @@
     form?.querySelectorAll('fieldset').forEach((group) => (group.disabled = locked));
     if (cash) cash.disabled = shipping;
     setHidden('demo-address', !shipping);
-    setHidden('demo-outcome', !hasSimulatedOutcome(choices.method));
 
     const cost = demoShippingCost(choices.delivery);
     const total = cartTotal.get() + cost;
@@ -254,7 +236,7 @@
       submit.disabled = busy;
       if (busy) submit.textContent = 'Procesando…';
       else if (unresolved) submit.textContent = 'Reintentar';
-      else if (choices.method === 'card') submit.textContent = `Pagar ${formatPrice(total)}`;
+      else if (choices.method === 'card') submit.textContent = 'Continuar al pago';
       else if (choices.method === 'mercadopago') submit.textContent = 'Continuar a Mercado Pago';
       else submit.textContent = 'Confirmar pedido';
     }
@@ -343,8 +325,9 @@
     setText('demo-result-shipping', order.shipping ? formatPrice(order.shipping) : 'Gratis');
     setText('demo-result-total', formatPrice(order.total));
     const link = byId<HTMLAnchorElement>('demo-order-link');
+    const cardGateway = demoGatewayPath(order);
     if (link) {
-      link.href = `/order?id=${order.orderId}`;
+      link.href = cardGateway ?? `/order?id=${order.orderId}`;
       link.textContent = demoOrderLinkText(order);
     }
     const gatewayLink = byId<HTMLAnchorElement>('demo-gateway-link');
@@ -354,7 +337,8 @@
     setHidden('demo-checkout-form', true);
     setHidden('demo-result', false);
     byId('demo-result-title')?.focus();
-    if (safeUrl) window.location.assign(safeUrl);
+    const next = safeUrl ?? cardGateway;
+    if (next) window.location.assign(next);
   }
 
   window.addEventListener('demo-checkout-open', () => void open());

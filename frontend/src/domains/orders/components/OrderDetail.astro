@@ -101,6 +101,8 @@ import OrderQr from './OrderQr.astro';
         <dl class="demo-payment__facts">
           <div><dt>Entrega</dt><dd id="order-delivery"></dd></div>
           <div><dt>Medio de pago</dt><dd id="order-method"></dd></div>
+          <div id="order-plan-row" hidden><dt>Cuotas</dt><dd id="order-plan" class="orders-tabular"></dd></div>
+          <div id="order-financed-row" hidden><dt>Total con interés</dt><dd id="order-financed" class="orders-tabular"></dd></div>
           <div><dt>Subtotal</dt><dd id="order-subtotal" class="orders-tabular"></dd></div>
           <div><dt>Envío</dt><dd id="order-shipping" class="orders-tabular"></dd></div>
         </dl>
@@ -120,17 +122,12 @@ import OrderQr from './OrderQr.astro';
             <label><input type="radio" name="method" value="cash" /> Efectivo al retirar</label>
             <label><input type="radio" name="method" value="qr" /> Pago con QR</label>
           </fieldset>
-          <fieldset id="order-payment-outcome">
-            <legend>Resultado que querés probar</legend>
-            <label><input type="radio" name="outcome" value="approved" checked /> Pago aprobado</label>
-            <label><input type="radio" name="outcome" value="pending" /> Pago pendiente</label>
-            <label><input type="radio" name="outcome" value="rejected" /> Pago rechazado</label>
-          </fieldset>
           <button id="order-payment-submit" type="submit" class="ui-btn ui-btn--primary"></button>
         </form>
         <button id="order-payment-fresh" type="button" class="ui-btn ui-btn--secondary" hidden>
           Revisar pedido e iniciar un pago nuevo
         </button>
+        <a id="order-payment-card" class="ui-btn ui-btn--primary" href="/orders" hidden>Ir a pagar</a>
         <button id="order-payment-gateway" type="button" class="ui-btn ui-btn--primary" hidden>
           Ir a Mercado Pago
         </button>
@@ -256,7 +253,6 @@ import OrderQr from './OrderQr.astro';
 
   const retryForm = byId<HTMLFormElement>('order-payment-retry');
   const methodGroup = byId<HTMLFieldSetElement>('order-payment-method');
-  const outcomeGroup = byId<HTMLFieldSetElement>('order-payment-outcome');
   const submitBtn = byId<HTMLButtonElement>('order-payment-submit');
   const refreshBtn = byId<HTMLButtonElement>('order-payment-refresh');
   const checkBtn = byId<HTMLButtonElement>('order-payment-check');
@@ -292,6 +288,7 @@ import OrderQr from './OrderQr.astro';
     orderQr.stop();
     setPaying(false);
     setHidden(byId('order-payment-gateway'), true);
+    setHidden(byId('order-payment-card'), true);
     setHidden(retryForm, true);
     setHidden(checkBtn, true);
     setHidden(refreshBtn, true);
@@ -384,28 +381,19 @@ import OrderQr from './OrderQr.astro';
 
   function retryChoice(): DemoRetryChoice {
     const method = checkedMethod()?.value as DemoRetryChoice['method'];
-    if (method !== 'card') return { method };
-    const outcome = outcomeGroup?.querySelector<HTMLInputElement>('input:checked')?.value;
-    return { method, outcome: outcome as DemoRetryChoice['outcome'] };
+    // The card and the result are chosen at the gateway, so the new attempt starts unpaid.
+    return method === 'card' ? { method, outcome: 'pending' } : { method };
   }
 
   function renderRetryControls(current: DemoPayment): void {
     const attempt = getUnresolvedDemoRetry(current.orderId);
-    // A recovery repeats the saved method and outcome, so choosing them belongs only to a new payment.
+    // A recovery repeats the saved method, so choosing one belongs only to a new payment.
     const choosingFresh = recoverySnapshot !== null;
     const recovering = !choosingFresh && legacyRetrySnapshot(current.orderId) !== null;
     if (attempt?.method) selectMethod(current, attempt.method);
     if (methodGroup) {
       methodGroup.hidden = retryMethods(current).length === 0 || recovering;
       methodGroup.disabled = paymentBusy || attempt !== null || recovering;
-    }
-    if (attempt?.outcome) {
-      const input = outcomeGroup?.querySelector<HTMLInputElement>(`input[value="${attempt.outcome}"]`);
-      if (input) input.checked = true;
-    }
-    if (outcomeGroup) {
-      outcomeGroup.hidden = checkedMethod()?.value !== 'card' || recovering;
-      outcomeGroup.disabled = paymentBusy || attempt !== null || recovering;
     }
     if (submitBtn) {
       submitBtn.hidden = choosingFresh;
@@ -443,6 +431,10 @@ import OrderQr from './OrderQr.astro';
     setHidden(document.querySelector<HTMLElement>('.demo-payment__facts'), !view);
     setText('order-delivery', view?.deliveryLabel ?? '');
     setText('order-method', view?.methodLabel ?? '');
+    setText('order-plan', view?.planLabel ?? '');
+    setHidden(byId('order-plan-row'), !view?.planLabel);
+    setText('order-financed', view?.financedLabel ?? '');
+    setHidden(byId('order-financed-row'), !view?.financedLabel);
     setText('order-subtotal', view?.subtotalLabel ?? '');
     setText('order-shipping', view?.shippingLabel ?? '');
     if (view) setText('order-total', view.totalLabel);
@@ -458,6 +450,9 @@ import OrderQr from './OrderQr.astro';
     setHidden(checkBtn, !view?.canCheck);
 
     setHidden(byId('order-payment-gateway'), !view?.gatewayUrl);
+    const cardLink = byId<HTMLAnchorElement>('order-payment-card');
+    if (cardLink && view?.cardGateway) cardLink.href = view.cardGateway;
+    setHidden(cardLink, !view?.cardGateway);
   }
 
   // Only the latest badge read for the displayed order may update it.
@@ -682,6 +677,12 @@ import OrderQr from './OrderQr.astro';
     if (payment?.status === 'rejected') renderRetryControls(payment);
   });
 
+  function openGateway(current: DemoPayment): void {
+    const { gatewayUrl, cardGateway } = presentDemoPayment(current, formatPrice);
+    const next = gatewayUrl ?? cardGateway;
+    if (next && requireReviewedLease()) window.location.assign(next);
+  }
+
   retryForm?.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!payment || paymentBusy || !requireReviewedLease()) return;
@@ -717,8 +718,7 @@ import OrderQr from './OrderQr.astro';
       if (!requireReviewedLease()) return;
       renderPayment({ kind: 'ok', payment: result.payment });
       byId('order-payment-title')?.focus();
-      const { gatewayUrl } = presentDemoPayment(result.payment, formatPrice);
-      if (gatewayUrl && requireReviewedLease()) window.location.assign(gatewayUrl);
+      openGateway(result.payment);
     } finally {
       paymentBusy = false;
       if (checkBtn) checkBtn.disabled = false;
@@ -764,6 +764,7 @@ import OrderQr from './OrderQr.astro';
       if (!requireReviewedLease()) return;
       renderPayment({ kind: 'ok', payment: result.payment });
       byId('order-payment-title')?.focus();
+      openGateway(result.payment);
     } finally {
       paymentBusy = false;
       freshBtn.disabled = false;

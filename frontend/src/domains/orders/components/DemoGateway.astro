@@ -1,0 +1,268 @@
+---
+// Simulated card gateway: pays one pending demo order and returns to it.
+---
+
+<main class="gateway" id="gateway" aria-busy="true">
+  <header class="gateway__head">
+    <p class="gateway__name">Pasarela de prueba</p>
+    <p class="gateway__notice">Es una simulación: no se cobra dinero real ni se piden datos de tarjetas.</p>
+  </header>
+
+  <dl class="gateway__order" id="gateway-order" hidden>
+    <div><dt>Comercio</dt><dd>Mundo 3D</dd></div>
+    <div><dt>Pedido</dt><dd id="gateway-number"></dd></div>
+    <div class="gateway__total"><dt>Total</dt><dd id="gateway-total"></dd></div>
+    <div id="gateway-plan-row" hidden><dt>Cuotas</dt><dd id="gateway-plan"></dd></div>
+    <div id="gateway-financed-row" hidden>
+      <dt>Total con interés</dt><dd id="gateway-financed"></dd>
+    </div>
+  </dl>
+
+  <section class="gateway__step">
+    <h1 id="gateway-title" tabindex="-1">Cargando el pago</h1>
+    <p id="gateway-text" role="status">Estamos buscando tu pedido.</p>
+    <noscript><p>Para usar la pasarela de prueba necesitás activar JavaScript.</p></noscript>
+
+    <form id="gateway-form" hidden>
+      <fieldset id="gateway-cards">
+        <legend>Tarjeta</legend>
+        <div data-options></div>
+      </fieldset>
+      <fieldset id="gateway-installments" hidden>
+        <legend>Cuotas</legend>
+        <div data-options></div>
+      </fieldset>
+      <fieldset id="gateway-outcome">
+        <legend>Resultado que querés probar</legend>
+        <div>
+          <label class="gateway__option">
+            <input type="radio" name="outcome" value="approved" checked /><span>Pago aprobado</span>
+          </label>
+          <label class="gateway__option">
+            <input type="radio" name="outcome" value="pending" /><span>Pago pendiente</span>
+          </label>
+          <label class="gateway__option">
+            <input type="radio" name="outcome" value="rejected" /><span>Pago rechazado</span>
+          </label>
+        </div>
+      </fieldset>
+      <p class="gateway__error" id="gateway-error" role="alert" hidden></p>
+      <button type="submit" class="gateway__button gateway__button--primary" id="gateway-submit"
+      ></button>
+    </form>
+
+    <div class="gateway__actions">
+      <button
+        type="button"
+        class="gateway__button gateway__button--primary"
+        id="gateway-again"
+        hidden>Probar con otra tarjeta</button
+      >
+      <button type="button" class="gateway__button" id="gateway-reload" hidden
+        >Volver a intentar</button
+      >
+      <a class="gateway__link" id="gateway-back" href="/orders">Volver a mis pedidos</a>
+    </div>
+  </section>
+</main>
+
+<script>
+  import { hydrateDemoSession, isDemoSessionActive } from '../../../config';
+  import { demoCardLabel, type PlanText } from '../../../lib/demoCards';
+  import { mountDemoCardPicker } from '../../../lib/demoCardPicker';
+  import { formatPrice } from '../../../lib/format/price';
+  import {
+    captureDemoPaymentLease,
+    fetchDemoCardOptions,
+    fetchDemoPayment,
+    isDemoPaymentLeaseCurrent,
+    payDemoOrder,
+    presentDemoPayment,
+    retryDemoPayment,
+    type DemoPayment,
+    type DemoRetryOutcome,
+  } from '../services/demoPayment';
+
+  const byId = <T extends HTMLElement = HTMLElement>(id: string): T | null =>
+    document.getElementById(`gateway${id}`) as T | null;
+  const setText = (id: string, text: string): void => {
+    const element = byId(id);
+    if (element) element.textContent = text;
+  };
+  const setHidden = (id: string, hidden: boolean): void => {
+    const element = byId(id);
+    if (element) element.hidden = hidden;
+  };
+
+  const rawId = new URLSearchParams(window.location.search).get('id') ?? '';
+  const orderId = /^[1-9]\d{0,8}$/.test(rawId) ? Number(rawId) : null;
+  const form = byId<HTMLFormElement>('-form');
+  const submit = byId<HTMLButtonElement>('-submit');
+  const again = byId<HTMLButtonElement>('-again');
+  const picker = mountDemoCardPicker(
+    byId<HTMLFieldSetElement>('-cards'),
+    byId<HTMLFieldSetElement>('-installments'),
+    'gateway__option',
+  );
+  let payment: DemoPayment | null = null;
+  let lease: ReturnType<typeof captureDemoPaymentLease> = null;
+  let busy = false;
+
+  function showError(message: string): void {
+    setText('-error', message);
+    setHidden('-error', message === '');
+  }
+
+  function showPlan(plan?: Pick<PlanText, 'summary' | 'financed'>): void {
+    setText('-plan', plan?.summary ?? '');
+    setHidden('-plan-row', !plan);
+    setText('-financed', plan?.financed ?? '');
+    setHidden('-financed-row', !plan?.financed);
+  }
+
+  /** Replaces the step: a heading, its text and the one action that fits. */
+  function showStep(title: string, text: string, action?: 'form' | 'again' | 'reload'): void {
+    byId('')?.setAttribute('aria-busy', 'false');
+    setText('-title', title);
+    setText('-text', text);
+    setHidden('-form', action !== 'form');
+    setHidden('-again', action !== 'again');
+    setHidden('-reload', action !== 'reload');
+    byId('-title')?.focus();
+  }
+
+  function renderForm(): void {
+    if (!payment) return;
+    picker.update(payment.total, busy);
+    const outcome = byId<HTMLFieldSetElement>('-outcome');
+    if (outcome) outcome.disabled = busy;
+    const plan = picker.plan(payment.total);
+    showPlan(plan);
+    if (submit) {
+      submit.disabled = busy;
+      if (busy) submit.textContent = 'Procesando el pago…';
+      else if (plan) submit.textContent = `Pagar en ${picker.read()?.installments} cuotas`;
+      else submit.textContent = `Pagar ${formatPrice(payment.total)}`;
+    }
+  }
+
+  function showUnavailable(): void {
+    showStep(
+      'No pudimos abrir la pasarela',
+      'Tu pedido está guardado. Probá de nuevo en unos instantes.',
+      'reload',
+    );
+  }
+
+  function render(current: DemoPayment): void {
+    payment = current;
+    const view = presentDemoPayment(current, formatPrice);
+    setText('-number', `#${current.orderId}`);
+    setText('-total', formatPrice(current.total));
+    setHidden('-order', false);
+    const back = byId<HTMLAnchorElement>('-back');
+    if (back) {
+      back.href = `/order?id=${current.orderId}`;
+      back.textContent = view.cardGateway ? 'Salir sin pagar' : 'Volver a mi pedido';
+    }
+    if (view.cardGateway) {
+      form?.reset();
+      renderForm();
+      // Without cards there is nothing to choose: reloading asks for them again.
+      if (!picker.read()) return showUnavailable();
+      showStep('Elegí cómo pagar', 'Usá una de estas tarjetas ficticias.', 'form');
+      return;
+    }
+    showPlan(view.planLabel ? { summary: view.planLabel, financed: view.financedLabel } : undefined);
+    if (current.method !== 'card') {
+      showStep('Este pedido no se paga con tarjeta', 'Volvé a tu pedido para ver cómo pagarlo.');
+      return;
+    }
+    const card = current.card ? ` con ${demoCardLabel(current.card)}` : '';
+    const texts = {
+      approved: `El pago simulado${card} se aprobó.`,
+      pending: `El pago simulado${card} quedó en revisión.`,
+      rejected: `El pago simulado${card} se rechazó. Tu pedido sigue guardado.`,
+      cancelled: 'Este pedido está cancelado y ya no se puede pagar.',
+    };
+    showStep(
+      view.title,
+      texts[current.status],
+      current.status === 'rejected' ? 'again' : undefined,
+    );
+  }
+
+  async function load(): Promise<void> {
+    if (orderId === null) {
+      showStep('No encontramos este pago', 'Entrá a tus pedidos y volvé a abrirlo desde ahí.');
+      return;
+    }
+    await hydrateDemoSession();
+    lease = isDemoSessionActive() ? captureDemoPaymentLease() : null;
+    if (!lease) {
+      showStep('Tu sesión demo venció', 'Iniciá una nueva demo desde la tienda para seguir probando.');
+      return;
+    }
+    const [lookup, options] = await Promise.all([fetchDemoPayment(orderId), fetchDemoCardOptions()]);
+    if (lookup.kind === 'none') {
+      showStep('No encontramos este pago', 'Entrá a tus pedidos y volvé a abrirlo desde ahí.');
+    } else if (lookup.kind === 'unknown') {
+      showUnavailable();
+    } else {
+      picker.setOptions(options);
+      render(lookup.payment);
+    }
+  }
+
+  // Another tab may have ended or replaced the demo.
+  function sessionEnded(): boolean {
+    if (isDemoPaymentLeaseCurrent(lease)) return false;
+    setHidden('-order', true);
+    showStep('Tu sesión demo cambió', 'Volvé a la tienda y abrí el pedido otra vez.');
+    return true;
+  }
+
+  form?.addEventListener('change', renderForm);
+
+  form?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const card = picker.read();
+    const outcome = new FormData(form).get('outcome') as DemoRetryOutcome;
+    if (busy || !payment || !card || sessionEnded()) return;
+    busy = true;
+    showError('');
+    renderForm();
+    const result = await payDemoOrder(payment.orderId, { card, outcome });
+    busy = false;
+    if (sessionEnded()) return;
+    if (result.ok) {
+      render(result.payment);
+      return;
+    }
+    renderForm();
+    showError(result.message);
+    submit?.focus();
+  });
+
+  again?.addEventListener('click', async () => {
+    if (busy || !payment || sessionEnded()) return;
+    busy = true;
+    again.disabled = true;
+    const result = await retryDemoPayment(payment.orderId, { method: 'card', outcome: 'pending' });
+    busy = false;
+    again.disabled = false;
+    if (sessionEnded()) return;
+    if (result.ok) render(result.payment);
+    else setText('-text', result.message);
+  });
+
+  const reload = byId<HTMLButtonElement>('-reload');
+  reload?.addEventListener('click', async () => {
+    reload.disabled = true;
+    setText('-text', 'Estamos buscando tu pedido.');
+    await load();
+    reload.disabled = false;
+  });
+
+  void load();
+</script>

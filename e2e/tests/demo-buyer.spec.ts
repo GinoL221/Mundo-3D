@@ -60,6 +60,7 @@ test('completes full Buyer demo flow over /api/demo/* with m3d_demo_csrf and cle
   let sessionDeleted = false;
   let checkoutBody: unknown = null;
   let checkoutKey = '';
+  let paymentStatus = 'pending';
   const csrfObserved: string[] = [];
 
   await page.route('**/api/**', async (route) => {
@@ -118,7 +119,13 @@ test('completes full Buyer demo flow over /api/demo/* with m3d_demo_csrf and cle
       return json(route, 200, { ok: true });
     }
     if (pathname === '/api/demo/orders/checkout/options' && method === 'GET') {
-      return json(route, 200, { mercadoPago: false });
+      return json(route, 200, {
+        mercadoPago: false,
+        cards: [
+          { id: 'aurora-credit', name: 'Crédito Aurora', type: 'credit', lastDigits: '4021' },
+        ],
+        installmentPlans: [{ installments: 1, interestRate: 0 }],
+       });
     }
     if (pathname === '/api/demo/orders/checkout' && method === 'POST') {
       const hdr = req.headers()['x-csrf-token'] ?? '';
@@ -144,7 +151,7 @@ test('completes full Buyer demo flow over /api/demo/* with m3d_demo_csrf and cle
       checkoutKey = req.headers()['idempotency-key'] ?? '';
       return json(route, 201, {
         orderId: 101,
-        status: 'approved',
+        status: paymentStatus,
         delivery: 'pickup',
         method: 'card',
         shipping: 0,
@@ -154,10 +161,14 @@ test('completes full Buyer demo flow over /api/demo/* with m3d_demo_csrf and cle
     if (pathname === '/api/demo/orders/101' && method === 'GET') {
       return createdOrder ? json(route, 200, createdOrder) : json(route, 404, { error: 'Missing' });
     }
-    if (pathname === '/api/demo/orders/101/payment' && method === 'GET') {
+    if (pathname === '/api/demo/orders/101/payment/card' && method === 'POST') {
+      csrfObserved.push(`POST_PAY:${req.headers()['x-csrf-token'] ?? ''}`);
+      paymentStatus = 'approved';
+    }
+    if (pathname.startsWith('/api/demo/orders/101/payment')) {
       return json(route, 200, {
         orderId: 101,
-        status: 'approved',
+        status: paymentStatus,
         delivery: 'pickup',
         method: 'card',
         shipping: 0,
@@ -229,18 +240,20 @@ test('completes full Buyer demo flow over /api/demo/* with m3d_demo_csrf and cle
   await checkoutBtn.click();
   await expect(page.getByRole('heading', { name: 'Revisá tu compra' })).toBeFocused();
   await expect(page.getByRole('radio', { name: /Mercado Pago/ })).toBeHidden();
+  await page.getByRole('button', { name: 'Continuar al pago' }).click();
+  await expect(page).toHaveURL(/\/demo-pay\?id=101$/);
   await page.getByRole('button', { name: /^Pagar / }).click();
   await expect(page.getByRole('heading', { name: 'Pago aprobado' })).toBeFocused();
   expect(checkoutBody).toEqual({
     delivery: 'pickup',
     method: 'card',
-    outcome: 'approved',
+    outcome: 'pending',
     items: [
       { productId: homeProducts[0].idProduct, quantity: 1, unitPrice: homeProducts[0].price },
     ],
   });
   expect(checkoutKey).not.toBe('');
-  await page.getByRole('link', { name: 'Seguir mi pedido' }).click();
+  await page.getByRole('link', { name: 'Volver a mi pedido' }).click();
   await expect(page).toHaveURL(/\/order\?id=101$/);
   await expect(page.getByRole('heading', { name: 'Pago aprobado' })).toBeVisible();
   await expect(page.locator('#order-payment')).toContainText('Retiro en el taller');
@@ -270,6 +283,7 @@ test('completes full Buyer demo flow over /api/demo/* with m3d_demo_csrf and cle
   expect(csrfObserved).toEqual([
     `PUT_CART:${DEMO_CSRF}`,
     `POST_ORDER:${DEMO_CSRF}`,
+    `POST_PAY:${DEMO_CSRF}`,
     `POST_COMM:${DEMO_CSRF}`,
     `DELETE:${DEMO_CSRF}`,
   ]);
