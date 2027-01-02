@@ -197,6 +197,11 @@ test('explains what cannot be paid and sends nothing', async ({ page }) => {
   await page.goto('/demo-pay?id=102');
   await expect(page.getByRole('button', { name: 'Volver a intentar' })).toBeVisible();
   await expect(page.locator('#gateway-form')).toBeHidden();
+  Object.assign(open(), { status: 'rejected' });
+  await page.goto('/demo-pay?id=102');
+  await page.getByRole('button', { name: 'Probar con otra tarjeta' }).click();
+  await expect(page.getByRole('button', { name: 'Volver a intentar' })).toBeVisible();
+  await expect(page.locator('#gateway-form')).toBeHidden();
   // Only the form needs the cards: a settled or different payment is still explained.
   Object.assign(open(), { status: 'approved' });
   await page.getByRole('button', { name: 'Volver a intentar' }).click();

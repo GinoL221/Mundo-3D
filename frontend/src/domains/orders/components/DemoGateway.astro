@@ -146,6 +146,14 @@
     }
   }
 
+  function showUnavailable(): void {
+    showStep(
+      'No pudimos abrir la pasarela',
+      'Tu pedido está guardado. Probá de nuevo en unos instantes.',
+      'reload',
+    );
+  }
+
   function render(current: DemoPayment): void {
     payment = current;
     const view = presentDemoPayment(current, formatPrice);
@@ -160,6 +168,8 @@
     if (view.cardGateway) {
       form?.reset();
       renderForm();
+      // Without cards there is nothing to choose: reloading asks for them again.
+      if (!picker.read()) return showUnavailable();
       showStep('Elegí cómo pagar', 'Usá una de estas tarjetas ficticias.', 'form');
       return;
     }
@@ -196,15 +206,8 @@
     const [lookup, options] = await Promise.all([fetchDemoPayment(orderId), fetchDemoCardOptions()]);
     if (lookup.kind === 'none') {
       showStep('No encontramos este pago', 'Entrá a tus pedidos y volvé a abrirlo desde ahí.');
-    } else if (
-      lookup.kind === 'unknown' ||
-      (options.cards.length === 0 && presentDemoPayment(lookup.payment, formatPrice).cardGateway)
-    ) {
-      showStep(
-        'No pudimos abrir la pasarela',
-        'Tu pedido está guardado. Probá de nuevo en unos instantes.',
-        'reload',
-      );
+    } else if (lookup.kind === 'unknown') {
+      showUnavailable();
     } else {
       picker.setOptions(options);
       render(lookup.payment);
