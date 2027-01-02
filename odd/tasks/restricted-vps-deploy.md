@@ -10,7 +10,7 @@ Branch: `feat/restricted-vps-deploy` from `6b97c418`; delivery: ask-on-risk; run
 ## Tasks
 - T1 [S1-S3] route=gentle-ai-worker (context backstop), corrections inline; done; commits `4c68a8f2`, `d12c429a`; evidence L15-L16.
 - T2 [S1-S3] route=gentle-ai-verify + native review; done for local and CI scope; evidence L13, L16. Real host validation not authorized.
-- T3 [S1-S3] installer and administrator command; rehearsed; review and real installation pending. The user runs it.
+- T3 [S1-S3] installer and administrator command; rehearsed, reviewed and installed on the VPS by the user; evidence L18-L21.
 
 ## Log
 - L1 Original request: "no hay una forma segura de hacer esto mas automatizado? conectarme por mcp a la vps o algo similar? para no tener que hacer esto manual a cada rato?"
@@ -32,3 +32,5 @@ Branch: `feat/restricted-vps-deploy` from `6b97c418`; delivery: ask-on-risk; run
 - L17 2027-01-02. User: "pero no habiamos quedado en automatizar eso?", then chose to install the automation now and use it for the next deployment. Writing an installer that copies the runtime settings on the server was approved explicitly; its contents are never shown or sent.
 - L18 Added `install.sh` (check, apply, uninstall), `mundo3d` (status, approve, config) and the PC commands `install-on-vps` and `mundo3d-deploy`. Rehearsed on a disposable Ubuntu 24.04 with real SSH, sudo and Docker and the production images: 72 checks passed, covering refusals, a failure halfway, account limits, deployment, settings, a version that does not start and uninstallation. Installation does not restart the backend.
 - L19 Native review approved (review-ed2195a588bffcd3, 11 advisories). Fixed before touching the server: settings keep the last version seen healthy and can return to it, uninstalling stays available on the server and can be repeated, the PC address is detected, and a lost connection still undoes the installation. Rehearsal repeated with those cases: 83 checks passed. The rehearsal script is not in the repository; CI covers the PC commands with fakes.
+- L20 2027-01-02. The user installed `45b45989` on the VPS and approved `sha256:e31f5ed6c37f5a33215bfb0cbdb6296072189b06a079a3ea91c1e2d0ccaba595`. Deployed from the PC in 28 seconds; health, catalogue and a simulated card purchase checked in production.
+- L21 Review of `45b45989` approved (review-a521bb2b6c66887f, 6 advisories about uninstalling and unconfirmed settings). Corrected and rehearsed again: 89 checks passed. The VPS still runs the `45b45989` files; updating them needs the user.

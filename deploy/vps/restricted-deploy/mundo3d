@@ -15,7 +15,8 @@ APP=/opt/mundo3d
 HELPER=/usr/local/lib/mundo3d-restricted-deploy/helper.py
 fail() { echo "STOP: $*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || fail 'run it with sudo'
-[[ -f $STATE/image.env ]] || fail 'the restricted deployment is not installed'
+# An interrupted uninstall may already have deleted the state.
+[[ -f $STATE/image.env || ${1:-} == uninstall ]] || fail 'the restricted deployment is not installed'
 
 take_lock() {
   exec 9<>"$STATE/lock"
@@ -31,12 +32,13 @@ apply_settings() {
   if [[ ! -e $UNCONFIRMED ]]; then
     cat "$APP/.env" > "$PREVIOUS.next"
     mv "$PREVIOUS.next" "$PREVIOUS"
-    : > "$UNCONFIRMED"
   fi
+  : > "$UNCONFIRMED"
   mv "$1" "$APP/.env"
   if env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C DOCKER_CONFIG="$CONF/docker" \
     /usr/bin/docker compose --project-name mundo-3d --project-directory "$APP" \
     --env-file "$STATE/image.env" -f "$APP/compose.yaml" up -d --no-deps mundo-3d-backend; then
+    echo started > "$UNCONFIRMED"
     # The health check takes the same lock.
     exec 9>&-
     for _ in {1..40}; do
@@ -52,9 +54,18 @@ apply_settings() {
       or return to the last ones that worked with: sudo mundo3d config previous'
 }
 
+# A backend that became healthy after the wait also confirms its settings, but only if Compose
+# did start it with them. Called without the lock: the health check takes it.
+confirm_settings() {
+  if [[ -s $UNCONFIRMED && $(/usr/bin/python3 -I "$HELPER" health 2>/dev/null) == ok ]]; then
+    rm -f "$UNCONFIRMED"
+  fi
+}
+
 case ${1:-} in
   status)
     [[ $# -eq 1 ]] || fail 'usage: mundo3d status'
+    confirm_settings
     sed 's/^MUNDO3D_BACKEND_IMAGE=/selected: /' "$STATE/image.env"
     sed 's/^/approved: /' "$CONF/approved-digest"
     if [[ -e $STATE/uncertain ]]; then
@@ -78,6 +89,7 @@ case ${1:-} in
     ;;
   config)
     [[ $# -eq 1 || ($# -eq 2 && $2 == previous) ]] || fail 'usage: mundo3d config [previous]'
+    confirm_settings
     take_lock
     draft=$(mktemp "$APP/.env.XXXXXX")
     trap 'rm -f "$draft"' EXIT
@@ -98,6 +110,7 @@ case ${1:-} in
     ;;
   uninstall)
     [[ $# -eq 1 ]] || fail 'usage: mundo3d uninstall'
+    confirm_settings
     exec /bin/bash -p "${HELPER%/*}/install.sh" --stack "$(<"$CONF/stack")" --uninstall
     ;;
   *) fail 'usage: mundo3d status | approve DIGEST | config [previous] | uninstall' ;;

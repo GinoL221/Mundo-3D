@@ -58,8 +58,22 @@ remove_account() {
 }
 
 if [[ $mode == uninstall ]]; then
+  clean_up() {
+    rm -rf "$APP" "$STATE"
+    rm -rf "$CONF" "$LIB" "$ADMIN"
+    echo 'Uninstalled. The backend was not restarted; use docker compose in the stack again.'
+    exit 0
+  }
+  # An earlier run restored the stack and was interrupted while deleting.
+  if [[ -d $LIB && ! -e $APP/.env && -f $stack/compose.yaml && ! -e $stack/$PARKED ]]; then
+    clean_up
+  fi
   [[ -f $APP/.env && -f $STATE/restricted-deploy/image.env ]] || fail 'it is not installed'
   [[ -f $stack/$PARKED || -f $stack/compose.yaml ]] || fail "missing $stack/$PARKED"
+  [[ ! -f $stack/$PARKED || ! -e $stack/compose.yaml ]] ||
+    fail "$stack has a new compose.yaml besides $PARKED; keep only one"
+  [[ ! -e $APP/settings-unconfirmed ]] ||
+    fail 'the last settings were never seen healthy; fix them first, or run: sudo mundo3d config previous'
   exec 9<>"$STATE/restricted-deploy/lock"
   flock -n 9 || fail 'a deployment is running'
   [[ ! -e $STATE/restricted-deploy/uncertain ]] || fail 'an unresolved deployment needs review first'
@@ -69,12 +83,12 @@ if [[ $mode == uninstall ]]; then
   # Keep later edits of the runtime file, with the image that is running now.
   next=$(mktemp "$stack/.env.XXXXXX")
   { grep -v '^MUNDO3D_BACKEND_IMAGE=' "$APP/.env" || true; echo "MUNDO3D_BACKEND_IMAGE=$image"; } > "$next"
-  chown --reference="$stack" "$next"
+  owner=$stack
+  [[ ! -f $stack/.env ]] || owner=$stack/.env
+  chown --reference="$owner" "$next"
   mv "$next" "$stack/.env"
   [[ ! -f $stack/$PARKED ]] || mv "$stack/$PARKED" "$stack/compose.yaml"
-  rm -rf "$LIB" "$CONF" "$APP" "$STATE" "$ADMIN"
-  echo 'Uninstalled. The backend was not restarted; use docker compose in the stack again.'
-  exit 0
+  clean_up
 fi
 
 # --- checks: nothing below changes the host until --apply
